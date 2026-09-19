@@ -1,0 +1,204 @@
+"""faylo command line. `python3 -m faylo <command>`; see `--help` on each."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import artifacts, decisions, gate, index, status, tier, verify, orchestrator
+
+
+def _p(obj) -> None:
+    print(json.dumps(obj, indent=2, sort_keys=True))
+
+
+def cmd_init(a) -> int:
+    root = Path(a.root)
+    sr = artifacts.state_root(root)
+    for d in ("epics", "stories", "reviews", ".ledger"):
+        (sr / d).mkdir(parents=True, exist_ok=True)
+    cfgp = sr / "config.json"
+    if not cfgp.exists():
+        cfgp.write_text(json.dumps({
+            "product": a.product or root.resolve().name,
+            "require_ac_verification": True,
+            "tier_default": "async-review",
+            "verify_timeout_sec": 600,
+            "operator_signoff_for": ["hard-gate"],
+        }, indent=2) + "\n")
+    index.write(root)
+    print(f"initialised {sr}")
+    return 0
+
+
+def cmd_new(a) -> int:
+    fields = {}
+    for kv in a.field or []:
+        k, _, v = kv.partition("=")
+        fields[k] = v
+    if a.epic:
+        fields["Epic"] = a.epic
+    if a.tier:
+        fields["Tier"] = a.tier
+    if a.story:
+        fields["Story"] = a.story
+    if a.author:
+        fields["Author"] = a.author
+    if a.reviewer:
+        fields["Reviewer"] = a.reviewer
+    if a.verdict:
+        fields["Verdict"] = a.verdict
+    acs = None
+    if a.kind == "story":
+        verifies = a.verify or []
+        acs = [(t, verifies[i] if i < len(verifies) else None) for i, t in enumerate(a.ac or [])]
+    art = artifacts.new_artifact(Path(a.root), a.kind, a.title, fields=fields, acs=acs, body=a.body or "")
+    index.write(Path(a.root))
+    _p({"id": art.id, "path": str(art.path)})
+    return 0
+
+
+def cmd_index(a) -> int:
+    if a.check:
+        errs = index.check(Path(a.root))
+        for e in errs:
+            print(f"  [FAIL] {e}")
+        return 1 if errs else 0
+    print(f"wrote {index.write(Path(a.root))}")
+    return 0
+
+
+def cmd_status(a) -> int:
+    root = Path(a.root)
+    stories = artifacts.load_all(root, "story")
+    by = {}
+    for s in stories:
+        by[s.status] = by.get(s.status, 0) + 1
+    open_dec = [d for d in decisions.load(root) if d["status"] == "open"]
+    print(f"epics={len(artifacts.load_all(root, 'epic'))} stories={len(stories)} "
+          f"{' '.join(f'{k}={v}' for k, v in sorted(by.items()))} reviews={len(artifacts.load_all(root, 'review'))} "
+          f"open_decisions={len(open_dec)}")
+    for s in stories:
+        v = sum(1 for ac in s.acs if ac.passed)
+        print(f"  {s.id}  {s.status:<12} {s.tier or '-':<13} ACs {v}/{len(s.acs)}  {s.title}")
+    return 0
+
+
+def cmd_transition(a) -> int:
+    errs = status.transition(Path(a.root), a.id, a.status)
+    for e in errs:
+        print(f"  [FAIL] {e}")
+    if not errs:
+        index.write(Path(a.root))
+        print(f"{a.id} -> {a.status}")
+    return 1 if errs else 0
+
+
+def cmd_verify(a) -> int:
+    root = Path(a.root)
+    if a.sub == "mark":
+        verify.mark_manual(root, a.id, a.ac, a.by)
+        index.write(root)
+        print(f"{a.id} AC{a.ac} marked by {a.by}")
+        return 0
+    story = artifacts.find(root, a.id)
+    rep = verify.run_story(root, story)
+    index.write(root)
+    for r in rep["results"]:
+        label = 'PASS' if r['pass'] else ('PENDING - needs `faylo verify mark`' if r['kind'] == 'manual' else 'FAIL')
+        print(f"  AC{r['ac']}: {label} ({r['kind']})" + (f"  {r.get('cmd')}" if r.get("cmd") else ""))
+        for line in r.get("tail", []) if not r["pass"] else []:
+            print(f"      {line}")
+    print(f"verify: {'PASS' if rep['all_pass'] else 'FAIL'} ({story.id})")
+    return 0 if rep["all_pass"] else 1
+
+
+def cmd_decision(a) -> int:
+    root = Path(a.root)
+    if a.sub == "defer":
+        _p(decisions.defer(root, a.story, a.question, a.option or [], asked_by=a.by))
+    elif a.sub == "list":
+        rows = [d for d in decisions.load(root) if a.all or d["status"] == "open"]
+        if not rows:
+            print("no open decisions")
+        for d in rows:
+            print(f"  {d['id']}  [{d['status']}]  {d['story']}  {d['question']}")
+            for o in d["options"]:
+                print(f"      - {o}")
+            if d["answer"]:
+                print(f"      => {d['answer']} ({d['answered_by']}, {d['answered']})")
+    elif a.sub == "resolve":
+        _p(decisions.resolve(root, a.id, a.answer, by=a.by))
+    return 0
+
+
+def cmd_tier_gate(a) -> int:
+    errs = tier.check(Path(a.root))
+    for e in errs:
+        print(f"  [FAIL] {e}")
+    print(f"tier-gate: {'PASS' if not errs else 'FAIL'}")
+    return 1 if errs else 0
+
+
+def cmd_gate(a) -> int:
+    errs = gate.run(Path(a.root), release=a.release)
+    for e in errs:
+        print(f"  [FAIL] {e}")
+    print(f"gate{' --release' if a.release else ''}: {'PASS' if not errs else 'FAIL'} ({len(errs)} violation(s))")
+    return 1 if errs else 0
+
+
+def cmd_run(a) -> int:
+    orchestrator.run(Path(a.root), epic_id=getattr(a, 'epic', None), continuous=getattr(a, 'continuous', False))
+    return 0
+
+
+def build() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="faylo", description=__doc__)
+    ap.add_argument("--root", default=".", help="product repo root (default: .)")
+    sp = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sp.add_parser("init", help="create faylo-sdlc/ in a product repo"); p.add_argument("--product"); p.set_defaults(f=cmd_init)
+
+    p = sp.add_parser("new", help="create an epic, story or review (ids are allocated here, never by hand)")
+    p.add_argument("kind", choices=["epic", "story", "review"]); p.add_argument("title")
+    p.add_argument("--epic"); p.add_argument("--tier", choices=list(artifacts.TIERS))
+    p.add_argument("--ac", action="append", help="acceptance criterion (repeat; pairs positionally with --verify)")
+    p.add_argument("--verify", action="append", help="'shell <cmd>' or 'manual' for the AC at the same position")
+    p.add_argument("--story"); p.add_argument("--author"); p.add_argument("--reviewer"); p.add_argument("--verdict")
+    p.add_argument("--field", action="append", help="extra header field key=value"); p.add_argument("--body")
+    p.set_defaults(f=cmd_new)
+
+    p = sp.add_parser("index", help="regenerate INDEX.md from the files"); p.add_argument("--check", action="store_true"); p.set_defaults(f=cmd_index)
+    p = sp.add_parser("status", help="one-screen summary"); p.set_defaults(f=cmd_status)
+    p = sp.add_parser("transition", help="change a story's status, enforcing invariants")
+    p.add_argument("id"); p.add_argument("status", choices=list(artifacts.STATUSES)); p.set_defaults(f=cmd_transition)
+
+    p = sp.add_parser("verify", help="execute Verify: lines / mark a manual AC")
+    v = p.add_subparsers(dest="sub", required=True)
+    r = v.add_parser("run"); r.add_argument("id")
+    m = v.add_parser("mark"); m.add_argument("id"); m.add_argument("--ac", type=int, required=True); m.add_argument("--by", required=True)
+    p.set_defaults(f=cmd_verify)
+
+    p = sp.add_parser("decision", help="defer / list / resolve human decisions")
+    d = p.add_subparsers(dest="sub", required=True)
+    x = d.add_parser("defer"); x.add_argument("story"); x.add_argument("question"); x.add_argument("--option", action="append"); x.add_argument("--by", default="agent")
+    x = d.add_parser("list"); x.add_argument("--all", action="store_true")
+    x = d.add_parser("resolve"); x.add_argument("id"); x.add_argument("answer"); x.add_argument("--by", required=True)
+    p.set_defaults(f=cmd_decision)
+
+    p = sp.add_parser("tier-gate", help="tier monotonicity check"); p.set_defaults(f=cmd_tier_gate)
+    p = sp.add_parser("gate", help="all invariants; --release adds re-verify and sign-off"); p.add_argument("--release", action="store_true"); p.set_defaults(f=cmd_gate)
+    p = sp.add_parser("run", help="execute the multi-agent orchestrator"); p.add_argument("--epic", help="Optional Epic ID to focus on"); p.add_argument("--continuous", action="store_true", help="Run the orchestrator continuously as a daemon"); p.set_defaults(f=cmd_run)
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    a = build().parse_args(argv)
+    return a.f(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

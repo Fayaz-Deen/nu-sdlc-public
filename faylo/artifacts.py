@@ -1,0 +1,218 @@
+"""Artifact files: epics, stories, reviews. Markdown with a header block of `> **Field:** value` lines.
+
+A story's acceptance criteria are a list under `## Acceptance Criteria`:
+
+    - **AC1:** Given ..., When ..., Then ...
+      - **Verify:** shell npm test
+      - **Verified:** pending
+
+`Verify:` is written by the author. `Verified:` is written only by `faylo verify`.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .ids import new_id
+
+STATE_DIR = "faylo-sdlc"
+KIND_DIRS = {"epic": "epics", "story": "stories", "review": "reviews"}
+TIERS = ("autonomous", "async-review", "hard-gate")
+STATUSES = ("Draft", "Ready", "In Progress", "Verified", "Done", "Blocked")
+
+_H1 = re.compile(r"^#\s+(?P<id>[A-Z]{2}-[0-9A-Z]{12}):\s*(?P<title>.+?)\s*$", re.M)
+_FIELD = re.compile(r"^>\s*\*\*(?P<k>[A-Za-z-]+):\*\*\s*(?P<v>.*?)\s*$", re.M)
+_AC = re.compile(
+    r"^- \*\*AC(?P<n>\d+):\*\*\s*(?P<text>.+?)\n"
+    r"(?:  - \*\*Verify:\*\*\s*(?P<verify>.*?)\n)?"
+    r"(?:  - \*\*Verified:\*\*\s*(?P<verified>.*?)\n)?",
+    re.M,
+)
+_SIGNOFF = re.compile(r"^Operator-Signoff:\s*(?P<who>\S.*?)\s+(?P<date>\d{4}-\d{2}-\d{2})\s*$", re.M)
+
+
+def today() -> str:
+    return _dt.date.today().isoformat()
+
+
+def state_root(root: Path) -> Path:
+    return Path(root) / STATE_DIR
+
+
+def load_config(root: Path) -> dict:
+    cfg = {
+        "require_ac_verification": True,
+        "tier_default": "async-review",
+        "verify_timeout_sec": 600,
+        "operator_signoff_for": ["hard-gate"],
+    }
+    p = state_root(root) / "config.json"
+    if p.exists():
+        cfg.update(json.loads(p.read_text()))
+    if cfg["tier_default"] not in TIERS:
+        raise SystemExit(f"config error: tier_default {cfg['tier_default']!r} not in {TIERS}")
+    return cfg
+
+
+@dataclass
+class AC:
+    n: int
+    text: str
+    verify: str | None
+    verified: str  # 'pending' | 'yes (date)' | 'no (date)' | 'manual: <who> <date>'
+
+    @property
+    def passed(self) -> bool:
+        return self.verified.startswith("yes") or self.verified.startswith("manual:")
+
+
+@dataclass
+class Artifact:
+    kind: str
+    id: str
+    title: str
+    path: Path
+    fields: dict[str, str]
+    text: str
+    acs: list[AC] = field(default_factory=list)
+
+    @property
+    def status(self) -> str:
+        return self.fields.get("Status", "Draft")
+
+    @property
+    def tier(self) -> str | None:
+        return self.fields.get("Tier") or None
+
+    def signoffs(self) -> list[str]:
+        return [f"{m.group('who')} {m.group('date')}" for m in _SIGNOFF.finditer(self.text)]
+
+
+def parse(path: Path) -> Artifact | None:
+    text = path.read_text(encoding="utf-8")
+    m = _H1.search(text)
+    if not m:
+        return None
+    aid = m.group("id")
+    kind = {v: k for k, v in {"epic": "EP", "story": "US", "review": "RV"}.items()}.get(aid[:2])
+    if kind is None:
+        return None
+    head = text.split("\n## ", 1)[0]
+    fields = {fm.group("k"): fm.group("v") for fm in _FIELD.finditer(head)}
+    acs = []
+    if kind == "story":
+        for am in _AC.finditer(text):
+            acs.append(AC(int(am.group("n")), am.group("text").strip(), (am.group("verify") or "").strip() or None,
+                          (am.group("verified") or "pending").strip()))
+    return Artifact(kind, aid, m.group("title"), path, fields, text, acs)
+
+
+def load_all(root: Path, kind: str) -> list[Artifact]:
+    d = state_root(root) / KIND_DIRS[kind]
+    if not d.exists():
+        return []
+    out = []
+    for p in sorted(d.glob("*.md")):
+        a = parse(p)
+        if a and a.kind == kind:
+            out.append(a)
+    return out
+
+
+def find(root: Path, aid: str) -> Artifact:
+    for kind in KIND_DIRS:
+        for a in load_all(root, kind):
+            if a.id == aid:
+                return a
+    raise SystemExit(f"no artifact with id {aid}")
+
+
+def _slug(title: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    return s[:50].rstrip("-") or "untitled"
+
+
+def set_field(a: Artifact, key: str, value: str) -> None:
+    """Set or add a header field, preserving order, and write the file."""
+    pat = re.compile(rf"^>\s*\*\*{re.escape(key)}:\*\*.*$", re.M)
+    line = f"> **{key}:** {value}"
+    if pat.search(a.text):
+        a.text = pat.sub(line, a.text, count=1)
+    else:
+        # insert after the last header field
+        last = None
+        for fm in _FIELD.finditer(a.text.split("\n## ", 1)[0]):
+            last = fm
+        if last is None:
+            raise SystemExit(f"{a.path}: no header block to add {key} to")
+        a.text = a.text[: last.end()] + "\n" + line + a.text[last.end():]
+    a.fields[key] = value
+    a.path.write_text(a.text, encoding="utf-8")
+
+
+def set_verified(a: Artifact, n: int, value: str) -> None:
+    """Rewrite one AC's Verified line. The only writer of Verified: in the system."""
+    pat = re.compile(rf"(^- \*\*AC{n}:\*\*.*\n(?:  - \*\*Verify:\*\*.*\n)?)(  - \*\*Verified:\*\*.*\n)?", re.M)
+    m = pat.search(a.text)
+    if not m:
+        raise SystemExit(f"{a.path}: no AC{n}")
+    a.text = a.text[: m.start()] + m.group(1) + f"  - **Verified:** {value}\n" + a.text[m.end():]
+    a.path.write_text(a.text, encoding="utf-8")
+    for ac in a.acs:
+        if ac.n == n:
+            ac.verified = value
+
+
+def new_artifact(root: Path, kind: str, title: str, *, fields: dict[str, str] | None = None,
+                 acs: list[tuple[str, str | None]] | None = None, body: str = "", date: str | None = None,
+                 now_ms: int | None = None) -> Artifact:
+    if kind not in KIND_DIRS:
+        raise SystemExit(f"unknown kind {kind}; one of {sorted(KIND_DIRS)}")
+    fields = dict(fields or {})
+    cfg = load_config(root)
+    aid = new_id(kind, now_ms=now_ms)
+    date = date or today()
+    if kind == "story":
+        fields.setdefault("Status", "Draft")
+        fields.setdefault("Tier", cfg["tier_default"])
+        if fields["Tier"] not in TIERS:
+            raise SystemExit(f"Tier {fields['Tier']!r} not in {TIERS}")
+        if "Epic" not in fields:
+            raise SystemExit("a story needs --epic <EP-id>")
+        find(root, fields["Epic"])  # must exist
+        if not acs:
+            raise SystemExit("a story needs at least one acceptance criterion (--ac)")
+    elif kind == "epic":
+        fields.setdefault("Status", "Draft")
+    elif kind == "review":
+        for k in ("Story", "Author", "Reviewer", "Verdict"):
+            if k not in fields:
+                raise SystemExit(f"a review needs --{k.lower()}")
+        find(root, fields["Story"])
+    fields["Created"] = date
+    fields.setdefault("Created-by", "faylo new")
+
+    lines = [f"# {aid}: {title}", ""]
+    lines += [f"> **{k}:** {v}" for k, v in fields.items()]
+    lines.append("")
+    if kind == "story":
+        lines += ["## User Story", "", body or "**As a** ...\n**I want** ...\n**So that** ...", "",
+                  "## Acceptance Criteria", ""]
+        for i, (text, verify) in enumerate(acs, 1):
+            lines.append(f"- **AC{i}:** {text}")
+            lines.append(f"  - **Verify:** {verify or 'manual'}")
+            lines.append("  - **Verified:** pending")
+        lines.append("")
+    elif kind == "epic":
+        lines += ["## Goal", "", body or "...", ""]
+    else:
+        lines += ["## Findings", "", body or "...", ""]
+    d = state_root(root) / KIND_DIRS[kind]
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"{aid}-{_slug(title)}.md"
+    p.write_text("\n".join(lines), encoding="utf-8")
+    return parse(p)
