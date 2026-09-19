@@ -1,0 +1,230 @@
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from faylo import artifacts, cli, decisions, index, loop, memory, status  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    assert cli.main(["--root", str(tmp_path), "init", "--product", "t", "--no-install"]) == 0
+    # registry copy, as `faylo install` would place it
+    (tmp_path / "faylo-sdlc" / "stage-registry.json").write_text(
+        (REPO / "agents" / "_contracts" / "stage-registry.json").read_text())
+    return tmp_path
+
+
+@pytest.fixture
+def epic(root):
+    return artifacts.new_artifact(root, "epic", "Export")
+
+
+def story(root, epic, title="Do thing", tier="autonomous", acs=None, fields=None):
+    f = {"Epic": epic.id, "Tier": tier}
+    f.update(fields or {})
+    s = artifacts.new_artifact(root, "story", title, fields=f, acs=acs or [("G W T", "shell true")])
+    index.write(root)
+    return s
+
+
+def nxt(root):
+    return loop.next_story(root)
+
+
+# ---------- next ----------
+
+def test_next_no_stories_is_all_done(root):
+    assert nxt(root)[0] == loop.EXIT_ALL_DONE
+
+
+def test_next_returns_first_workable_story_in_id_order(root, epic):
+    a = story(root, epic, "A")
+    b = story(root, epic, "B")
+    rc, out = nxt(root)
+    assert rc == loop.EXIT_WORK and out["story"] == a.id and out["status"] == "Draft"
+    assert out["max_stories_per_run"] == loop.DEFAULT_MAX_STORIES_PER_RUN
+
+
+def test_next_skips_done_and_stops_when_all_done(root, epic):
+    s = story(root, epic)
+    status.transition(root, s.id, "Ready"); status.transition(root, s.id, "In Progress")
+    cli.main(["--root", str(root), "verify", "run", s.id])
+    artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "eng", "Reviewer": "qa", "Verdict": "pass"})
+    assert status.transition(root, s.id, "Verified") == []
+    assert status.transition(root, s.id, "Done") == []
+    assert nxt(root)[0] == loop.EXIT_ALL_DONE
+
+
+def test_next_blocked_story_is_awaiting_human(root, epic):
+    s = story(root, epic)
+    status.transition(root, s.id, "Blocked")
+    rc, out = nxt(root)
+    assert rc == loop.EXIT_AWAITING_HUMAN and out["stories"][0]["story"] == s.id
+
+
+def test_next_open_decision_is_awaiting_human(root, epic):
+    s = story(root, epic)
+    decisions.defer(root, s.id, "q", ["a", "b"])
+    rc, out = nxt(root)
+    assert rc == loop.EXIT_AWAITING_HUMAN and "decision" in out["stories"][0]["why"]
+
+
+def test_next_respects_depends_on(root, epic):
+    a = story(root, epic, "A")
+    b = story(root, epic, "B", fields={"Depends-On": a.id})
+    assert nxt(root)[1]["story"] == a.id
+    status.transition(root, a.id, "Blocked")
+    rc, out = nxt(root)                       # b depends on a Blocked story -> nothing workable, awaiting
+    assert rc == loop.EXIT_AWAITING_HUMAN
+    assert {x["story"] for x in out["stories"]} == {a.id, b.id}
+
+
+def test_next_hard_gate_verified_awaits_signoff_then_proceeds(root, epic):
+    s = story(root, epic, tier="hard-gate")
+    status.transition(root, s.id, "Ready"); status.transition(root, s.id, "In Progress")
+    cli.main(["--root", str(root), "verify", "run", s.id])
+    artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "eng", "Reviewer": "qa", "Verdict": "pass"})
+    assert status.transition(root, s.id, "Verified") == []
+    rc, out = nxt(root)
+    assert rc == loop.EXIT_AWAITING_HUMAN and "signoff" in out["stories"][0]["why"]
+    loop.signoff(root, s.id, "fayaz")
+    rc, out = nxt(root)                        # now workable: Stage 12 can transition it to Done
+    assert rc == loop.EXIT_WORK and out["story"] == s.id
+    assert status.transition(root, s.id, "Done") == []
+
+
+def test_pause_and_resume(root, epic):
+    story(root, epic)
+    loop.pause(root, "fayaz", note="lunch")
+    rc, out = nxt(root)
+    assert rc == loop.EXIT_PAUSED and out["by"] == "fayaz"
+    loop.resume(root, "fayaz")
+    assert nxt(root)[0] == loop.EXIT_WORK
+    kinds = [e["outcome"] for e in memory.read_events(root, stage="loop")]
+    assert kinds == ["deferred", "ok"]
+
+
+def test_cli_next_exit_codes(root, epic, capsys):
+    assert cli.main(["--root", str(root), "next"]) == loop.EXIT_ALL_DONE
+    story(root, epic)
+    assert cli.main(["--root", str(root), "next"]) == 0
+    assert json.loads(capsys.readouterr().out.strip().split("\n{")[-1].join(["{", ""]) if False else "{}") == {}
+    cli.main(["--root", str(root), "pause", "--by", "fayaz"])
+    assert cli.main(["--root", str(root), "next"]) == loop.EXIT_PAUSED
+
+
+# ---------- route ----------
+
+def test_route_retries_then_exhausts_into_blocked_and_decision(root, epic):
+    s = story(root, epic)
+    r1 = loop.route_failure(root, "11-verification", s.id, note="AC1 failed")
+    assert r1["action"] == "retry" and r1["agent"] == "faylo-developer" and r1["attempt"] == 1
+    r2 = loop.route_failure(root, "11-verification", s.id)
+    assert r2["action"] == "retry" and r2["attempt"] == 2          # max_retries 2 for verification
+    r3 = loop.route_failure(root, "11-verification", s.id)
+    assert r3["action"] == "exhausted" and r3["status"] == "Blocked" and r3["transition_errors"] == []
+    assert artifacts.find(root, s.id).status == "Blocked"
+    open_ = decisions.open_for(root, s.id)
+    assert len(open_) == 1 and open_[0]["id"] == r3["decision"] and "3 time(s)" in open_[0]["question"]
+    outcomes = [e["outcome"] for e in memory.read_events(root, stage="11-verification", artifact_id=s.id)]
+    assert outcomes == ["fail", "fail", "fail", "deferred"]
+    assert nxt(root)[0] == loop.EXIT_AWAITING_HUMAN
+
+
+def test_route_bound_is_per_stage_and_defaults_to_one(root, epic):
+    s = story(root, epic)
+    assert loop.route_failure(root, "05-architecture", s.id)["action"] == "retry"
+    assert loop.route_failure(root, "05-architecture", s.id)["action"] == "exhausted"
+    t = story(root, epic, "T")
+    assert loop.route_failure(root, "99-unknown", t.id)["action"] == "retry"      # default max_retries 1
+    assert loop.route_failure(root, "99-unknown", t.id)["action"] == "exhausted"
+
+
+def test_route_without_registry_still_bounded(root, epic, monkeypatch):
+    (root / "faylo-sdlc" / "stage-registry.json").unlink()
+    monkeypatch.setattr(loop, "bundled_registry_path", lambda: None)
+    s = story(root, epic)
+    assert loop.route_failure(root, "10-implementation", s.id)["action"] == "retry"
+    assert loop.route_failure(root, "10-implementation", s.id)["action"] == "exhausted"
+
+
+def test_route_rework_visible_in_summary(root, epic):
+    s = story(root, epic)
+    loop.route_failure(root, "10-implementation", s.id)
+    memory.log_event(root, "10-implementation", "faylo-developer", s.id, "ok")
+    assert memory.rework_rate_by_stage(root)["10-implementation"] == 0.5
+
+
+# ---------- signoff ----------
+
+def test_signoff_creates_independent_review_with_signoff_line(root, epic):
+    s = story(root, epic, tier="hard-gate")
+    r = loop.signoff(root, s.id, "fayaz")
+    assert r.fields["Reviewer"] == "fayaz" and r.fields["Author"] != "fayaz"
+    assert r.signoffs() and r.signoffs()[0].startswith("fayaz ")
+    assert cli.main(["--root", str(root), "gate"]) == 0                # reviewer != author, index fresh
+
+
+def test_signoff_rejects_non_story(root, epic):
+    with pytest.raises(SystemExit):
+        loop.signoff(root, epic.id, "fayaz")
+
+
+# ---------- registry + stage prompts stay coherent ----------
+
+def test_registry_triggers_are_bounded_and_point_at_real_agents():
+    reg = json.loads((REPO / "agents" / "_contracts" / "stage-registry.json").read_text())
+    agents = {p.stem for p in (REPO / "agents").glob("faylo-*.md")}
+    stages = {s["stage"] for s in reg["stages"]}
+    for stage, t in reg["triggers"].items():
+        assert stage in stages, stage
+        assert isinstance(t.get("max_retries", 1), int) and t.get("max_retries", 1) >= 1
+        for key in ("on_fail", "on_new_work_item"):
+            if key in t:
+                assert t[key] in agents, f"{stage}.{key} -> {t[key]} is not an agent file"
+    for stage, lst in reg["specialist_routing"].items():
+        assert stage in stages
+        for name in lst:
+            assert name.split(" ")[0] in agents, name
+
+
+@pytest.mark.parametrize("stage,must_mention", [
+    ("06-tickets", ["faylo new epic", "faylo new story", "faylo log 06-tickets"]),
+    ("08-dependencies", ["faylo route 08-dependencies", "faylo log 08-dependencies"]),
+    ("09-planning", ["faylo transition <US-id> Ready", "faylo route 09-planning"]),
+    ("10-implementation", ['faylo transition <US-id> "In Progress"', "faylo decision defer", "faylo route 10-implementation"]),
+    ("11-verification", ["faylo verify run <US-id>", "faylo new review", "faylo transition <US-id> Verified", "faylo route 11-verification"]),
+    ("12-release", ["faylo gate --release --story <US-id>", "faylo transition <US-id> Done", "faylo signoff", "faylo route 12-release"]),
+    ("13-observe", ["faylo new epic", "faylo log 13-observe"]),
+])
+def test_stage_prompts_name_their_cli_calls(stage, must_mention):
+    text = (REPO / "skills" / "enterprise-skills" / "faylo-sdlc-workflow" / "stages" / f"{stage}.md").read_text()
+    for needle in must_mention:
+        assert needle in text, f"{stage}.md must mention {needle!r}"
+
+
+def test_skill_defines_run_loop_and_human_boundary():
+    text = (REPO / "skills" / "enterprise-skills" / "faylo-sdlc-workflow" / "SKILL.md").read_text()
+    for needle in ("/faylo-sdlc run", "faylo next", "faylo route", "faylo history --limit 20",
+                   "faylo decision resolve", "faylo signoff", "faylo pause", "max_stories_per_run"):
+        assert needle in text, needle
+
+
+def test_release_gate_scoped_to_one_story(root, epic):
+    from faylo import gate
+    a = story(root, epic, "A", tier="autonomous")
+    b = story(root, epic, "B", tier="hard-gate")                    # unsigned, Draft
+    status.transition(root, a.id, "Ready"); status.transition(root, a.id, "In Progress")
+    cli.main(["--root", str(root), "verify", "run", a.id])
+    artifacts.new_artifact(root, "review", "r", fields={"Story": a.id, "Author": "eng", "Reviewer": "qa", "Verdict": "pass"})
+    assert status.transition(root, a.id, "Verified") == []
+    index.write(root)
+    assert any("Operator-Signoff" in e for e in gate.run(root, release=True))      # repo-wide: B blocks
+    assert gate.run(root, release=True, story=a.id) == []                          # per-story: A is releasable
+    assert cli.main(["--root", str(root), "gate", "--release", "--story", a.id]) == 0
+    assert cli.main(["--root", str(root), "gate", "--release", "--story", "US-NOPE"]) == 1

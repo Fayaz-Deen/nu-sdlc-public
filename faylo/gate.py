@@ -4,7 +4,8 @@ Checks: file structure, index drift, tier monotonicity, status invariants for ev
 current status, review independence, and the deterministic scan (agent tool-grant coverage,
 hand-written state lines, secret patterns). `--release` additionally re-executes every Verify: line
 on stories that are Verified/Done, and requires an operator sign-off on EVERY story whose tier needs
-one, regardless of status.
+one, regardless of status -- that is the gate for a product release or tag. `--release --story <id>`
+scopes the re-verify and sign-off check to one story: the per-story release step at Stage 12.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from . import index, scan, status, tier, verify
 from .artifacts import STATUSES, TIERS, load_all, load_config
 
 
-def run(root: Path, *, release: bool = False) -> list[str]:
+def run(root: Path, *, release: bool = False, story: str | None = None) -> list[str]:
     root = Path(root)
     cfg = load_config(root)
     errs: list[str] = []
@@ -39,7 +40,12 @@ def run(root: Path, *, release: bool = False) -> list[str]:
     errs += scan.run(root)
 
     if release:
-        for s in stories:
+        scope = stories
+        if story is not None:
+            scope = [s for s in stories if s.id == story]
+            if not scope:
+                errs.append(f"{story}: no such story")
+        for s in scope:
             if s.status in ("Verified", "Done"):
                 rep = verify.run_story(root, s)
                 if not rep["all_pass"]:

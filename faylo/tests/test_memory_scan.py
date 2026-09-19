@@ -214,6 +214,12 @@ def test_hooks_merge_preserves_existing(tmp_path):
 
 def test_init_no_hooks_flag(tmp_path):
     assert cli.main(["--root", str(tmp_path), "init", "--product", "t", "--no-hooks"]) == 0
+    assert not (tmp_path / ".claude" / "settings.json").exists()
+    assert (tmp_path / ".claude" / "agents").is_dir()                  # assets still installed
+
+
+def test_init_no_install_no_hooks_touches_nothing_under_claude(tmp_path):
+    assert cli.main(["--root", str(tmp_path), "init", "--product", "t", "--no-install", "--no-hooks"]) == 0
     assert not (tmp_path / ".claude").exists()
 
 

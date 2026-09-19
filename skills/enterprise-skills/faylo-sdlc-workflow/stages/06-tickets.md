@@ -1,3 +1,24 @@
 # Stage 06 — Tickets
 
-Invoke `faylo-prd-creator` to generate the ticket breakdown and requirement-to-story traceability mapping, with `faylo-tech-lead` sanity-checking sequencing and sizing before tickets are opened. `faylo-technical-writer` stubs a documentation outline per ticket here, to be filled in at Stage 12. This closes Phase 1 (Planning & Requirements) — per-ticket work (Phases 2-5) begins from here, one ticket at a time.
+`faylo log 06-tickets faylo-prd-creator "" started`.
+
+Invoke `faylo-prd-creator` to produce the ticket breakdown and the requirement-to-story traceability
+mapping (`artifacts/06-tickets/requirement-to-story-mapping.v1.json`), with `faylo-tech-lead`
+sanity-checking sequencing and sizing before anything is opened. `faylo-technical-writer` stubs a
+documentation outline per ticket, filled in at Stage 12.
+
+Then open the work — ids come only from the CLI:
+
+```
+faylo new epic "<engagement title>"
+faylo new story "<title>" --epic <EP-id> --tier <tier from Stage 05> \
+    --ac "Given ... When ... Then ..." --verify "shell <command>" \
+    [--ac ... --verify ...] [--field Depends-On=<US-id>,<US-id>]
+```
+
+One `--verify` per `--ac`, positionally paired; `manual` only when no command can decide it. Put
+`Depends-On` on any story that must wait for another — `faylo next` will not offer it until those
+are Done. Every story must map to at least one requirement in the traceability file.
+
+`faylo log 06-tickets faylo-prd-creator "" ok`. This closes Phase 1. Continue into `run`
+(`faylo next` picks the first story).

@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import artifacts, decisions, gate, hooks, index, memory, scan, status, tier, verify
+from . import artifacts, decisions, gate, hooks, index, install, loop, memory, scan, status, tier, verify
 
 
 def _p(obj) -> None:
@@ -27,10 +27,13 @@ def cmd_init(a) -> int:
             "tier_default": "async-review",
             "verify_timeout_sec": 600,
             "operator_signoff_for": ["hard-gate"],
+            "max_stories_per_run": loop.DEFAULT_MAX_STORIES_PER_RUN,
         }, indent=2) + "\n")
     index.write(root)
     print(f"initialised {sr}")
-    if not a.no_hooks:
+    if not a.no_install:
+        _p(install.install(root, a.assets, with_hooks=not a.no_hooks))
+    elif not a.no_hooks:
         path, changed = hooks.install(root)
         print(f"{'installed' if changed else 'hooks already present in'} {path}")
     return 0
@@ -146,10 +149,11 @@ def cmd_tier_gate(a) -> int:
 
 
 def cmd_gate(a) -> int:
-    errs = gate.run(Path(a.root), release=a.release)
+    errs = gate.run(Path(a.root), release=a.release, story=a.story)
     for e in errs:
         print(f"  [FAIL] {e}")
-    print(f"gate{' --release' if a.release else ''}: {'PASS' if not errs else 'FAIL'} ({len(errs)} violation(s))")
+    label = "gate" + (" --release" if a.release else "") + (f" --story {a.story}" if a.story else "")
+    print(f"{label}: {'PASS' if not errs else 'FAIL'} ({len(errs)} violation(s))")
     return 1 if errs else 0
 
 
@@ -177,6 +181,40 @@ def cmd_hooks(a) -> int:
     return 0
 
 
+def cmd_install(a) -> int:
+    _p(install.install(Path(a.root), a.assets, with_hooks=not a.no_hooks))
+    return 0
+
+
+def cmd_next(a) -> int:
+    rc, out = loop.next_story(Path(a.root))
+    _p(out)
+    return rc
+
+
+def cmd_route(a) -> int:
+    _p(loop.route_failure(Path(a.root), a.stage, a.story, note=a.note or ""))
+    index.write(Path(a.root))
+    return 0
+
+
+def cmd_pause(a) -> int:
+    _p(loop.pause(Path(a.root), a.by, note=a.note or ""))
+    return 0
+
+
+def cmd_resume(a) -> int:
+    _p(loop.resume(Path(a.root), a.by))
+    return 0
+
+
+def cmd_signoff(a) -> int:
+    r = loop.signoff(Path(a.root), a.story, a.by)
+    index.write(Path(a.root))
+    _p({"id": r.id, "path": str(r.path), "signoffs": r.signoffs()})
+    return 0
+
+
 def cmd_scan(a) -> int:
     errs = scan.run(Path(a.root))
     for e in errs:
@@ -190,8 +228,10 @@ def build() -> argparse.ArgumentParser:
     ap.add_argument("--root", default=".", help="product repo root (default: .)")
     sp = ap.add_subparsers(dest="cmd", required=True)
 
-    p = sp.add_parser("init", help="create faylo-sdlc/ in a product repo and install the Claude Code hooks")
-    p.add_argument("--product"); p.add_argument("--no-hooks", action="store_true", help="skip .claude/settings.json hooks")
+    p = sp.add_parser("init", help="create faylo-sdlc/ in a product repo and install agents, skills, registry and hooks")
+    p.add_argument("--product"); p.add_argument("--assets", help="path to the faylo-sdlc checkout (default: the one faylo was imported from)")
+    p.add_argument("--no-hooks", action="store_true", help="skip .claude/settings.json hooks")
+    p.add_argument("--no-install", action="store_true", help="skip installing agents/skills/registry")
     p.set_defaults(f=cmd_init)
 
     p = sp.add_parser("new", help="create an epic, story or review (ids are allocated here, never by hand)")
@@ -222,7 +262,9 @@ def build() -> argparse.ArgumentParser:
     p.set_defaults(f=cmd_decision)
 
     p = sp.add_parser("tier-gate", help="tier monotonicity check"); p.set_defaults(f=cmd_tier_gate)
-    p = sp.add_parser("gate", help="all invariants (incl. scan); --release adds re-verify and sign-off"); p.add_argument("--release", action="store_true"); p.set_defaults(f=cmd_gate)
+    p = sp.add_parser("gate", help="all invariants (incl. scan); --release adds re-verify and sign-off (repo-wide, or --story <id>)")
+    p.add_argument("--release", action="store_true"); p.add_argument("--story", help="with --release: scope re-verify and sign-off to one story")
+    p.set_defaults(f=cmd_gate)
 
     p = sp.add_parser("log", help="append a deterministic event to the ledger (stage/agent audit trail)")
     p.add_argument("stage"); p.add_argument("agent"); p.add_argument("artifact_id", nargs="?", default="")
@@ -241,6 +283,17 @@ def build() -> argparse.ArgumentParser:
     h = p.add_subparsers(dest="sub", required=True)
     h.add_parser("install")
     p.set_defaults(f=cmd_hooks)
+
+    p = sp.add_parser("install", help="(re)install agents, skills, stage registry and hooks into this product repo")
+    p.add_argument("--assets"); p.add_argument("--no-hooks", action="store_true"); p.set_defaults(f=cmd_install)
+
+    p = sp.add_parser("next", help="next story to work, or why to stop (exit 0 work, 3 awaiting human, 4 all done, 5 paused)")
+    p.set_defaults(f=cmd_next)
+    p = sp.add_parser("route", help="a stage failed for a story: retry (with which agent) or Blocked + deferred decision")
+    p.add_argument("stage"); p.add_argument("story"); p.add_argument("--note", default=""); p.set_defaults(f=cmd_route)
+    p = sp.add_parser("pause", help="[human] stop `faylo next` until resume"); p.add_argument("--by", required=True); p.add_argument("--note", default=""); p.set_defaults(f=cmd_pause)
+    p = sp.add_parser("resume", help="[human] lift a pause"); p.add_argument("--by", required=True); p.set_defaults(f=cmd_resume)
+    p = sp.add_parser("signoff", help="[human] record Operator-Signoff for a hard-gate story"); p.add_argument("story"); p.add_argument("--by", required=True); p.set_defaults(f=cmd_signoff)
 
     return ap
 

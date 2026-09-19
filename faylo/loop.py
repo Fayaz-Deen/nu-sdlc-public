@@ -1,0 +1,196 @@
+"""The control loop, made deterministic.
+
+The orchestrating skill (faylo-sdlc-workflow) is prose executed by a model.
+Everything here is the part of the loop that must not be left to prose:
+
+  next     which story to work on next, or why to stop. Exit codes:
+             0 work on the returned story
+             3 awaiting a human (blocked stories, open decisions, a
+               hard-gate story waiting for Operator-Signoff)
+             4 everything is Done
+             5 paused by a human (`faylo pause`)
+  route    a stage just failed for a story: retry (and with which agent),
+           or exhausted -- in which case the story is moved to Blocked and
+           a decision is deferred to a human. Bounded by
+           triggers[stage].max_retries in stage-registry.json.
+  pause    human kill switch; `next` stops until `faylo resume`.
+  signoff  the one human-only write: a review carrying
+           `Operator-Signoff: <name> <date>` for a hard-gate story.
+
+`pause`, `resume`, `signoff`, `decision resolve` and `verify mark` are
+human-only: the PreToolUse hook blocks an agent from running them.
+The human runs them in a terminal. That is the line between the system
+doing the work and the human driving.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+from . import artifacts, decisions, index, memory, status
+from .artifacts import Artifact, load_all, load_config, state_root
+
+REGISTRY_NAME = "stage-registry.json"
+DEFAULT_MAX_RETRIES = 1
+DEFAULT_MAX_STORIES_PER_RUN = 20
+_TERMINAL = "Done"
+
+EXIT_WORK, EXIT_AWAITING_HUMAN, EXIT_ALL_DONE, EXIT_PAUSED = 0, 3, 4, 5
+
+
+# ---------- registry ----------
+
+def registry_path(root: Path) -> Path:
+    return state_root(root) / REGISTRY_NAME
+
+
+def bundled_registry_path() -> Path | None:
+    p = Path(__file__).resolve().parent.parent / "agents" / "_contracts" / REGISTRY_NAME
+    return p if p.is_file() else None
+
+
+def load_registry(root: Path) -> dict[str, Any]:
+    """The copy `faylo install` put in the state root; else the bundled one
+    from a faylo-sdlc checkout; else an empty registry (every route exhausts
+    immediately, which is the safe default)."""
+    for p in (registry_path(root), bundled_registry_path()):
+        if p and p.is_file():
+            return json.loads(p.read_text(encoding="utf-8"))
+    return {}
+
+
+def trigger_for(registry: dict[str, Any], stage: str) -> dict[str, Any]:
+    t = dict((registry.get("triggers") or {}).get(stage) or {})
+    t.setdefault("max_retries", DEFAULT_MAX_RETRIES)
+    return t
+
+
+# ---------- pause ----------
+
+def _pause_path(root: Path) -> Path:
+    return state_root(root) / ".ledger" / "paused.json"
+
+
+def paused(root: Path) -> dict[str, Any] | None:
+    p = _pause_path(root)
+    if not p.exists():
+        return None
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return {"by": "?", "ts": "?", "note": "unreadable paused.json -- treated as paused"}
+    return d if d.get("paused") else None
+
+
+def pause(root: Path, by: str, note: str = "") -> dict[str, Any]:
+    d = {"paused": True, "by": by, "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "note": note}
+    p = _pause_path(root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(d, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    memory.log_event(root, "loop", by, "", "deferred", note=f"paused: {note}".strip())
+    return d
+
+
+def resume(root: Path, by: str) -> dict[str, Any]:
+    p = _pause_path(root)
+    if p.exists():
+        p.write_text(json.dumps({"paused": False, "by": by}, indent=2) + "\n", encoding="utf-8")
+    memory.log_event(root, "loop", by, "", "ok", note="resumed")
+    return {"paused": False, "by": by}
+
+
+# ---------- next ----------
+
+def _depends_on(s: Artifact) -> list[str]:
+    raw = s.fields.get("Depends-On", "")
+    return [x.strip() for x in raw.replace(";", ",").split(",") if x.strip()]
+
+
+def next_story(root: Path) -> tuple[int, dict[str, Any]]:
+    """See module docstring for the contract."""
+    if (pz := paused(root)) is not None:
+        return EXIT_PAUSED, {"action": "stop", "reason": "paused", "by": pz.get("by"), "since": pz.get("ts"), "note": pz.get("note", "")}
+
+    cfg = load_config(root)
+    stories = load_all(root, "story")
+    by_id = {s.id: s for s in stories}
+    if not stories:
+        return EXIT_ALL_DONE, {"action": "stop", "reason": "no-stories"}
+
+    awaiting: list[dict[str, str]] = []
+    for s in stories:  # load_all sorts by filename, and ids are time-sortable
+        if s.status == _TERMINAL:
+            continue
+        if s.status == "Blocked":
+            awaiting.append({"story": s.id, "why": "Blocked -- a human resolves the deferred decision, then `faylo transition <id> <status>` and `faylo resume` if paused"})
+            continue
+        if decisions.open_for(root, s.id):
+            awaiting.append({"story": s.id, "why": "open decision -- `faylo decision list` / `faylo decision resolve`"})
+            continue
+        unmet = [d for d in _depends_on(s) if d not in by_id or by_id[d].status != _TERMINAL]
+        if unmet:
+            # not workable yet; whether it's *awaiting a human* depends on the dependency's fate
+            if any(d in by_id and by_id[d].status == "Blocked" for d in unmet):
+                awaiting.append({"story": s.id, "why": f"depends on Blocked {', '.join(unmet)}"})
+            continue
+        if s.status == "Verified":
+            problems = status.problems(root, s, "Done")
+            if problems and all("Operator-Signoff" in p_ for p_ in problems):
+                awaiting.append({"story": s.id, "why": f"hard-gate: needs `faylo signoff {s.id} --by <name>` from a human"})
+                continue
+        return EXIT_WORK, {
+            "action": "work",
+            "story": s.id,
+            "title": s.title,
+            "status": s.status,
+            "tier": s.tier or cfg["tier_default"],
+            "epic": s.fields.get("Epic", ""),
+            "max_stories_per_run": cfg.get("max_stories_per_run", DEFAULT_MAX_STORIES_PER_RUN),
+        }
+    if awaiting:
+        return EXIT_AWAITING_HUMAN, {"action": "stop", "reason": "awaiting-human", "stories": awaiting}
+    return EXIT_ALL_DONE, {"action": "stop", "reason": "all-done"}
+
+
+# ---------- route ----------
+
+def route_failure(root: Path, stage: str, story_id: str, note: str = "") -> dict[str, Any]:
+    """Records the failure, then: retry with triggers[stage].on_fail while
+    attempts <= max_retries; otherwise Blocked + a deferred decision."""
+    story = artifacts.find(root, story_id)
+    trig = trigger_for(load_registry(root), stage)
+    prior = [e for e in memory.read_events(root, stage=stage, artifact_id=story_id) if e["outcome"] == "fail"]
+    attempt = len(prior) + 1
+    memory.log_event(root, stage, trig.get("on_fail", "orchestrator"), story_id, "fail", note=note)
+    if attempt <= int(trig.get("max_retries", DEFAULT_MAX_RETRIES)):
+        return {"action": "retry", "stage": stage, "story": story_id, "agent": trig.get("on_fail"),
+                "attempt": attempt, "max_retries": trig.get("max_retries", DEFAULT_MAX_RETRIES)}
+    errs = status.transition(root, story_id, "Blocked")   # Blocked has no preconditions; errs stays empty
+    q = f"{stage} failed {attempt} time(s) for {story_id}" + (f": {note}" if note else "")
+    d = decisions.defer(root, story_id, q, ["retry after a human change", "re-scope the story", "abandon the story"],
+                        asked_by=f"faylo route ({stage})")
+    memory.log_event(root, stage, "orchestrator", story_id, "deferred", note=f"exhausted after {attempt}; decision {d['id']}")
+    index.write(root)
+    return {"action": "exhausted", "stage": stage, "story": story_id, "attempt": attempt,
+            "max_retries": trig.get("max_retries", DEFAULT_MAX_RETRIES), "status": "Blocked",
+            "decision": d["id"], "transition_errors": errs}
+
+
+# ---------- signoff ----------
+
+def signoff(root: Path, story_id: str, by: str, date: str | None = None) -> Artifact:
+    story = artifacts.find(root, story_id)
+    if story.kind != "story":
+        raise SystemExit(f"{story_id} is a {story.kind}")
+    date = date or artifacts.today()
+    r = artifacts.new_artifact(
+        root, "review", f"Operator sign-off {story_id}",
+        fields={"Story": story_id, "Author": "faylo-release-agent", "Reviewer": by, "Verdict": "pass"},
+        body=f"Release sign-off by {by}.\n\nOperator-Signoff: {by} {date}\n",
+    )
+    memory.log_event(root, "12-release", by, story_id, "ok", note=f"operator sign-off {r.id}")
+    index.write(root)
+    return r

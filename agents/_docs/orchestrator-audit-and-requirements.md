@@ -1,6 +1,6 @@
 # Orchestrator Audit & Enhancement Requirements
 
-Doc-Status: REQ-1/2/3(partial)/5/9/10/11/12 implemented and self-reviewed 2026-09-19. See "Implementation log" and "Self-review corrections" at the end.
+Doc-Status: REQ-1..5, 9..15 implemented 2026-09-19 (REQ-6 done via Stage 13 prompt; REQ-7 partly). See the logs at the end.
 
 ## Decision: `faylo/orchestrator.py` is deprecated
 
@@ -259,3 +259,47 @@ Still open: REQ-6 beyond the `on_new_work_item` pointer, REQ-7 (stage-file vs ag
 conflicts), REQ-8 (boilerplate de-dup), a rule-citation pass over the ~21 agent files `faylo scan`
 had no reason to touch, and a decision record on packaging (`pyproject.toml` vs the documented
 `PYTHONPATH`) -- AGENTS.md rule 8 asks for a decision record before adding anything to `faylo/`.
+
+## The loop and the human boundary (2026-09-19, third pass)
+
+Asked "are you sure the loop is handled correctly?", the honest answer was no: the substrate existed,
+the control loop did not. Findings, each verified against the files:
+
+- Nothing installed the skill or the agents where Claude Code discovers them (`.claude/agents/`,
+  `.claude/skills/`), so `/faylo-sdlc` and the `faylo-*` subagents did not exist in a product repo.
+- No failure branch and no retry bound in the stage prompts; the SKILL.md addition would have let
+  developer <-> verify loop forever. REQ-4's "retry once then defer" was not implemented.
+- No outer loop over tickets: `ticket {id}` took one id from a human.
+- Stage prompts 09-13 never named a `faylo` command; Stage 12 said autonomous "ships silently".
+- `faylo gate --release` is repo-wide by design (every hard-gate story must be signed, regardless of
+  status); using it per story would block releasing anything once a hard-gate story existed.
+
+**REQ-13 (P0) Humans drive.** WHEN an agent attempts, through any tool, to resolve a decision, mark
+a manual AC, sign a release (any `Operator-Signoff:` text, including via `faylo new review --body`),
+pause or resume the loop, loosen a tier, modify `.claude/settings*.json` / `.claude/agents/` /
+`.claude/skills/`, force-push, hard-reset, discard the tree, delete branches, or `rm`/`mv` the
+workspace or `faylo-sdlc/`, the PreToolUse hook SHALL block it (exit 2) with the reason.
+**REQ-14 (P0) Install where Claude Code looks.** `faylo init` / `faylo install` SHALL copy agents,
+the workflow skill, knowledge skills and the stage registry into the product repo, idempotently.
+**REQ-15 (P0) A deterministic, bounded loop.** `faylo next` SHALL choose the next workable story
+or return a typed stop (awaiting-human / all-done / paused); `faylo route` SHALL hold the retry
+count and bound and, when exhausted, move the story to Blocked and defer a decision.
+
+Implemented:
+- `faylo/loop.py`: `next` (dependencies via `Depends-On`, Blocked, open decisions, unsigned
+  hard-gate all respected; exit codes 0/3/4/5), `route` (bound from `triggers[stage].max_retries`:
+  2 for 10/11, 1 elsewhere -- a deliberate widening of REQ-4's "once" for the two stages where a
+  second attempt is usually productive), `pause`/`resume`, `signoff` (an independent review carrying
+  the line). `faylo/install.py`: agents, skills, registry, hooks. `faylo gate --release --story`.
+- Hook rewritten with precedence human-only > destructive > self-modify > cli-owned > rule 1 > tier.
+- SKILL.md: `/faylo-sdlc run`, resume-from-ledger, the human boundary spelled out. Stages 06-13
+  rewritten with their exact CLI calls, `log started/ok`, and the `faylo route` branch.
+- Tests: 173 (loop, install, hook boundary, registry validity, stage-prompt lint). End-to-end dry
+  run in a scratch repo: init installs 28 agents + 22 skills + registry; A (autonomous) done; B
+  (hard-gate, Depends-On A) skipped by `next` until a human `faylo signoff`; C exhausts 2 retries ->
+  Blocked + decision; every agent attempt to sign/resolve/pause/force-push/edit config blocked;
+  human resolves, unblocks, pauses (exit 5), resumes; gate PASS throughout.
+
+Still open: REQ-7 skill auto-load bindings, REQ-8 boilerplate de-dup, rule-citation pass over the
+remaining agent files, and the `Depends-On` field should be set by Stage 08 automatically rather
+than only at `faylo new story`.

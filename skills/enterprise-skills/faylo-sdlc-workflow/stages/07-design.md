@@ -1,3 +1,13 @@
 # Stage 07 — Design (conditional)
 
-Run only for tickets `faylo-architect` flagged with a UI surface (frontend or mobile) at Stage 08/09 sizing. `faylo-ux-researcher` derives the user journey, `faylo-ui-designer` turns it into a component spec with explicit loading/empty/error states, and `faylo-accessibility-engineer` reviews the spec before it's handed to Stage 10. Backend-only or infra-only tickets skip this stage entirely — do not manufacture a design pass where none is needed.
+Runs only for a story whose Stage 08/09 output flags a UI surface; otherwise skip to Stage 08.
+
+`faylo log 07-design faylo-ux-researcher <US-id> started`.
+
+`faylo-ux-researcher` produces the interaction outline, `faylo-ui-designer` the component spec
+(`artifacts/07-design/component-spec.md` under the ticket folder), and
+`faylo-accessibility-engineer` reviews it for missing states and contrast before implementation.
+Findings are folded into the spec, not deferred to Stage 11.
+
+On a spec the accessibility review rejects twice: `faylo route 07-design <US-id> --note "..."`.
+Otherwise `faylo log 07-design faylo-ux-researcher <US-id> ok` and proceed to Stage 08.

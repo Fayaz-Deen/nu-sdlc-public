@@ -4,7 +4,7 @@
   <p>
     <a href="https://python.org"><img src="https://img.shields.io/badge/python-3.10+%20·%20stdlib%20only-blue.svg?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+, stdlib only" /></a>
     <a href="https://docs.claude.com/en/docs/claude-code"><img src="https://img.shields.io/badge/runs_on-Claude_Code-D97757.svg?style=for-the-badge" alt="Claude Code" /></a>
-    <img src="https://img.shields.io/badge/tests-89_passing-success.svg?style=for-the-badge" alt="89 tests" />
+    <img src="https://img.shields.io/badge/tests-173_passing-success.svg?style=for-the-badge" alt="173 tests" />
   </p>
 </div>
 
@@ -42,9 +42,15 @@ Three responsibilities, kept strictly apart and enforced in code:
 | **Agents** (`agents/faylo-*.md`) | Write the BRD/PRD/FRD, assign the tier, break down tickets, write and review code, run the CLI to move state. | Hand-write an id or a state line. A `PreToolUse` hook blocks the attempt. |
 | **Humans** | Answer deferred decisions in batch. Sign hard-gate releases with an `Operator-Signoff:` line. | Author the BRD/PRD/FRD by hand or hand off between stages — the default path never waits. |
 
-There is **no daemon**. Autonomy comes from three things that outlive any single session: a
-persistent event ledger, native Claude Code hooks installed into every product repo, and
-deterministic checks inside the gate.
+There is **no daemon**. Autonomy comes from four things that outlive any single session: a
+persistent event ledger, native Claude Code hooks installed into every product repo, deterministic
+checks inside the gate, and a loop whose *decisions* — which story next, retry or stop, who signs —
+are made by the CLI, not by the model.
+
+**Humans drive.** An agent cannot resolve a decision, mark a manual acceptance criterion, sign a
+release, pause or resume the loop, loosen a tier, edit its own hooks or definitions, force-push, or
+delete the workspace. Those are blocked at the tool call, before they happen — see
+[Humans drive](#humans-drive).
 
 ---
 
@@ -76,6 +82,8 @@ graph TD
 | **Memory** | `faylo/memory.py` → `faylo log`, `faylo history` | Append-only JSONL event ledger under `faylo-sdlc/.ledger/`. Backs real cycle-time and rework-rate numbers. Survives sessions. |
 | **Hooks** | `faylo/hooks.py` → `.claude/settings.json`, installed by `faylo init` | `SessionStart` injects `faylo status`; `SessionEnd` closes the session event; `PreToolUse` blocks hand-written state and edits to CLI-owned files. |
 | **Scan** | `faylo/scan.py` → `faylo scan`, also inside `faylo gate` | Agent tool grants cover their declared outputs; no state line outside a state root; no secret pattern in tracked files. Deterministic, git-scoped, tested. |
+| **Loop** | `faylo/loop.py` → `faylo next`, `faylo route`, `faylo pause`/`resume`, `faylo signoff` | Which story next (dependencies, blocks, open decisions, unsigned hard-gates all respected); bounded retry then Blocked + a deferred decision; the human's kill switch and sign-off. |
+| **Install** | `faylo/install.py` → `faylo init` / `faylo install` | Copies the 28 agents, the workflow skill, the knowledge skills, the stage registry and the hooks into a product repo — where Claude Code actually looks for them. |
 | **Context** | `business-context/`, `architecture-principles/`, `seats/`, `AGENTS.md` | What agents ground PRDs in, cite in designs, and the eight operating rules. |
 
 ---
@@ -92,10 +100,12 @@ faylo-sdlc/                        ← this repo: HOW agents think (Layer 1). No
 │   ├── verify.py · gate.py        #   run Verify: lines; every invariant, one exit code
 │   ├── decisions.py               #   defer / list / resolve human decisions
 │   ├── memory.py                  #   event ledger: log, history, cycle time, rework rate
+│   ├── loop.py                    #   next / route / pause / resume / signoff -- the deterministic loop
+│   ├── install.py                 #   agents + skills + registry + hooks into a product repo
 │   ├── scan.py                    #   deterministic agent-contract / state-line / secret checks
 │   ├── hooks.py                   #   canonical Claude Code hooks + idempotent installer
 │   ├── _hooks/block_handwritten_state.py   # the PreToolUse hook itself
-│   └── tests/                     #   89 tests (pytest)
+│   └── tests/                     #   173 tests (pytest)
 ├── agents/
 │   ├── faylo-*.md                 # 28 subagents (Claude Code native format)
 │   ├── _contracts/stage-registry.json      # stage → owner, specialist_routing, triggers
@@ -116,9 +126,11 @@ faylo-sdlc/                        ← this repo: HOW agents think (Layer 1). No
 your-product/                      ← any product repo (Layer 2). Delivery state lives here.
 ├── faylo-sdlc/                    # created by `faylo init` — written only by python3 -m faylo
 │   ├── epics/ · stories/ · reviews/
-│   ├── .ledger/events.jsonl · .ledger/tier-ledger.json
-│   ├── decisions.jsonl · config.json · INDEX.md
-└── .claude/settings.json          # hooks installed by `faylo init`
+│   ├── .ledger/events.jsonl · tier-ledger.json · paused.json
+│   ├── decisions.jsonl · config.json · INDEX.md · stage-registry.json
+├── .claude/settings.json          # hooks, installed by `faylo init`
+├── .claude/agents/faylo-*.md      # the 28 agents, copied by `faylo init`
+└── .claude/skills/                # faylo-sdlc/ (the workflow) and faylo-skill-*/, copied by `faylo init`
 ```
 
 ---
@@ -159,12 +171,35 @@ Anything touching auth, payments, PII or a shared contract is never `autonomous`
 | 09 | `faylo transition US-… Ready` — fails unless every AC has a `Verify:` line |
 | 10 | `faylo transition US-… "In Progress"` · a judgment call → `faylo decision defer US-… "question" --option a --option b`, and work continues |
 | 11 | `faylo verify run US-…` → `faylo new review "..." --story US-… --author <seat> --reviewer <other seat> --verdict pass` → `faylo transition US-… Verified` |
-| 12 | `faylo gate --release` |
-| every stage | `faylo log <stage> <agent> <id> started\|ok\|fail\|deferred` · `faylo gate` before each commit |
+| 12 | `faylo gate --release --story US-…` → `faylo transition US-… Done`; hard-gate stops until a human runs `faylo signoff` |
+| every stage | `faylo log <stage> <agent> <id> started\|ok\|fail\|deferred` · on failure `faylo route <stage> US-…` · `faylo gate` before each commit |
 
 ---
 
 ## The autonomy layer
+
+### The loop — `faylo next` and `faylo route`
+
+The orchestrating skill is prose executed by a model. The decisions inside the loop are not:
+
+```
+/faylo-sdlc run
+  loop:
+    faylo next            → exit 0: work this story · 3: awaiting a human · 4: all done · 5: paused
+    Stage 07 (if UI) → 08 → 09 → 10 → 11 → 12, each stage its own prompt with its own CLI calls
+  stop when `faylo next` says so, or after max_stories_per_run (config.json)
+```
+
+`faylo next` walks stories in id order (ids are time-sortable) and returns the first that is
+workable: not Done, not Blocked, no open decision, every `Depends-On` story Done, and — for a
+`Verified` hard-gate story — already signed. Everything it skipped for a human is listed in the
+stop report.
+
+`faylo route <stage> <story>` is called when a stage's command fails. It logs the failure, then
+either says `retry` with the agent from `triggers[stage].on_fail` (while attempts ≤ `max_retries`:
+2 for implementation and verification, 1 elsewhere), or says `exhausted`, moves the story to
+`Blocked`, and defers a decision to a human with three options. The count and the bound live in
+the ledger and the registry — an agent never retries on its own count.
 
 ### Memory — the event ledger
 
@@ -213,6 +248,27 @@ What the `PreToolUse` hook blocks — and only this:
 
 Anything unexpected — unknown tool, unreadable payload, `faylo` not importable — **fails open**
 (exit 0), so a hook can never wedge a session.
+
+### Humans drive
+
+The `PreToolUse` hook enforces the boundary at the tool call, for Bash, Edit, Write and MultiEdit:
+
+| Only a human, in a terminal | Why |
+|---|---|
+| `faylo decision resolve` | AGENTS.md rule 5: agents defer judgment calls; a human answers in batch. |
+| `faylo verify mark` | A manual AC is a human confirmation; an agent marking it is self-certification. |
+| `faylo signoff`, or any `Operator-Signoff:` text — including smuggled through `faylo new review --body` | AGENTS.md rule 7: a hard-gate story ships only on a human's line. |
+| `faylo pause`, `faylo resume` | The kill switch belongs to the human. An agent can only ask. |
+
+| Never, by anyone through an agent | Why |
+|---|---|
+| Loosening `> **Tier:**` (an Edit whose old→new tier is looser) | AGENTS.md rule 2. Tightening is allowed. |
+| Writing `.claude/settings*.json`, `.claude/agents/`, `.claude/skills/` | An agent may not change its own hooks, definitions or skills. They are edited in this repo and re-installed with `faylo install`. |
+| `git push --force`, `git reset --hard`, `git checkout -- .`, `git restore .`, `git clean -f`, `git branch -D`, `rm -r` of `/` `~` `.` or anything under `faylo-sdlc/`, `mv` of anything under `faylo-sdlc/` | Irreversible. |
+| Editing `INDEX.md`, `config.json` (which holds `operator_signoff_for`), `decisions.jsonl`, `stage-registry.json`, `.ledger/` | CLI-owned. |
+
+The hook fails open on anything it does not understand, so it can never wedge a session; and the
+gate re-checks every invariant afterwards, so a bypass would still be caught before a commit.
 
 ### Scan — deterministic checks inside the gate
 
@@ -279,8 +335,13 @@ see it — `pip install -e .` is the supported path
 cd your-product
 faylo init --product your-product
 # initialised faylo-sdlc
-# installed .claude/settings.json          ← the three hooks, merged with anything already there
+# {"agents": 28, "skills": 35, "registry": true, "hooks": {"changed": true, ...}}
 ```
+
+That one command puts everything where Claude Code looks: the 28 agents in `.claude/agents/`, the
+`/faylo-sdlc` skill and the knowledge modules in `.claude/skills/`, the stage registry beside the
+state, and the hooks in `.claude/settings.json` (merged, idempotent). Re-run `faylo install` after
+pulling a newer `faylo-sdlc`.
 
 ### 3. Put a request at the top of the funnel
 
@@ -299,22 +360,25 @@ Open Claude Code in `your-product` (the skill and agents are read from this repo
 
 What happens next, with no hand-offs: `faylo-prd-creator` drafts BRD → PRD → FRD;
 `faylo-architect` assigns the tier (pulling in `faylo-security-architect` if auth/payments/PII/a
-shared contract is touched); tickets are opened with `faylo new story`; per ticket,
-`faylo-developer` routes to one specialist, `faylo-qa-reviewer` runs `faylo verify run`, and
-`faylo-release-agent` runs `faylo gate --release`. Every step logs to the ledger. A judgment call is
-deferred with `faylo decision defer` and work continues on everything else.
+shared contract is touched); tickets are opened with `faylo new story`; then `/faylo-sdlc run`
+loops `faylo next` → Stages 07–12 → `faylo next` until nothing is left that an agent can do. Per
+story, `faylo-developer` routes to one specialist, `faylo-qa-reviewer` runs `faylo verify run`, and
+`faylo-release-agent` runs `faylo gate --release --story`. A failure goes through `faylo route`; a
+judgment call through `faylo decision defer`. Every step logs to the ledger. Interrupted? Open Claude
+Code again and run `/faylo-sdlc run` — it reads the ledger and continues.
 
 ### 5. What you do
 
 ```bash
-faylo status                       # where is everything
+faylo next                         # what the loop would do next, and why it is waiting on you
 faylo decision list                # what agents deferred to you
 faylo decision resolve <id> "your answer" --by fayaz
+faylo transition <id> Ready        # a Blocked story, after you've resolved its decision
+faylo signoff <id> --by fayaz      # the hard-gate release line — the one write only you can make
+faylo pause --by fayaz             # stop the loop; `faylo resume --by fayaz` to continue
 faylo history --summary            # cycle time and rework rate per stage
+faylo gate --release               # repo-wide: tag a product release (every hard-gate story signed)
 ```
-
-For a `hard-gate` story, add a review with a human-written `Operator-Signoff: <name> <date>` line
-— that is the only line in the system a human writes by hand, and the only one an agent can't.
 
 ---
 
@@ -324,19 +388,23 @@ For a `hard-gate` story, add a review with a human-written `Operator-Signoff: <n
 
 | Command | Purpose |
 |---|---|
-| `init [--product NAME] [--no-hooks]` | Create `faylo-sdlc/` and install the Claude Code hooks. Idempotent. |
-| `new epic\|story\|review "title" [...]` | Create an artifact. Ids are allocated here, never by hand. Stories need `--epic`, `--tier`, ≥1 `--ac` (paired positionally with `--verify "shell <cmd>"` or `manual`). Reviews need `--story --author --reviewer --verdict`. |
+| `init [--product NAME] [--assets DIR] [--no-install] [--no-hooks]` | Create `faylo-sdlc/`, then install agents, skills, registry and hooks. Idempotent. |
+| `new epic\|story\|review "title" [...]` | Create an artifact. Ids are allocated here, never by hand. Stories need `--epic`, `--tier`, ≥1 `--ac` (paired positionally with `--verify "shell <cmd>"` or `manual`); `--field Depends-On=US-…,US-…` orders them for `next`. Reviews need `--story --author --reviewer --verdict`. |
 | `status` | One-screen summary: epics, stories by status, AC pass counts, open decisions. |
 | `transition <id> <status>` | Move a story (`Draft → Ready → In Progress → Verified → Done`, or `Blocked`), enforcing invariants. |
 | `verify run <id>` · `verify mark <id> --ac N --by <who>` | Execute every `Verify:` line and write `Verified:`; or record a manual AC. |
 | `decision defer <story> "q" --option a --option b` · `list [--all]` · `resolve <id> "answer" --by <who>` | Deferred human decisions. |
 | `log <stage> <agent> [<id>] <started\|ok\|fail\|deferred> [--note …]` | Append to the event ledger. |
 | `history [--stage S] [--agent A] [--artifact-id ID] [--limit N]` · `history --summary` | Query the ledger; or cycle-time and rework-rate per stage. |
+| `next` | The loop's next story, or why to stop. Exit 0 work · 3 awaiting a human · 4 all done · 5 paused. |
+| `route <stage> <id> [--note …]` | A stage failed: `retry` (with which agent) or `exhausted` → Blocked + deferred decision. Bounded by the registry. |
+| `pause --by <who> [--note …]` · `resume --by <who>` | **Human.** Stop / restart `faylo next`. |
+| `signoff <id> --by <who>` | **Human.** Record `Operator-Signoff` for a hard-gate story (as an independent review). |
 | `scan` | Agent tool-grant coverage, hand-written state lines, secret patterns. |
 | `tier-gate` | Tier monotonicity only. |
-| `gate [--release]` | Every invariant including `scan`. `--release` re-runs every `Verify:` on Verified/Done stories and requires operator sign-off wherever the tier needs one. Exit 1 on any violation. |
+| `gate [--release [--story <id>]]` | Every invariant including `scan`. `--release` re-runs `Verify:` lines and requires operator sign-off wherever the tier needs one — repo-wide (a product release), or one story with `--story` (Stage 12). Exit 1 on any violation. |
 | `index [--check]` | Regenerate `INDEX.md` from the files, or fail if it is stale. |
-| `hooks install` | (Re)install the hooks into `.claude/settings.json`. |
+| `install [--assets DIR] [--no-hooks]` · `hooks install` | (Re)install agents, skills, registry and hooks into this product repo. |
 
 ---
 
@@ -388,15 +456,15 @@ its own `## Outputs` promises.
 7. Release is `faylo gate --release`. A hard-gate story ships only with a human-written `Operator-Signoff:`.
 8. Python 3.10+ and nothing else for `faylo/`. No dependency without a decision record.
 
-Rules 1, 2 and 7 are enforced mechanically (hook + gate); the others are cited inside the agent
-that carries them.
+Rules 1, 2, 5 and 7 are enforced mechanically (hook + gate + loop); the others are cited inside the
+agent that carries them.
 
 ---
 
 ## Testing and quality gates
 
 ```bash
-python3 -m pytest faylo/tests -q     # 89 tests: state core, ledger, scan, hooks, hook installer
+python3 -m pytest faylo/tests -q     # 173 tests: state core, ledger, loop, install, scan, hooks
 python3 -m faylo scan                # this repo's agents/skills/seats + secrets
 python3 -m faylo gate                # everything
 ```
@@ -428,11 +496,13 @@ requirements, and a self-review log):
   have run against the real SDK and was removed; this Claude-Code-native path is the system.
 - Event ledger, hooks, scan, triggers, packaging, and the tool-grant fixes on the five agents the
   scan caught.
+- The loop itself: `faylo next` / `faylo route` / `pause` / `resume` / `signoff`, the installer that
+  puts agents and skills where Claude Code looks, stage prompts 06–13 rewritten with their exact CLI
+  calls and bounded failure branch, and the human-only boundary in the hook.
 
 **Open:**
 
-- REQ-6: a concrete `faylo new epic` call in Stage 13's prompt, beyond the `on_new_work_item` pointer.
-- REQ-7: reconcile `stages/12-release.md` ("ships silently") with `faylo-release-agent.md` ("logs the decision"); make `faylo-skill-*` auto-load bindings bidirectional.
+- REQ-7 (part): make `faylo-skill-*` auto-load bindings bidirectional.
 - REQ-8: move the per-agent Chain-of-Thought / output-constraints boilerplate into one shared reference.
 - A rule-citation pass over the agent files `faylo scan` had no reason to touch.
 

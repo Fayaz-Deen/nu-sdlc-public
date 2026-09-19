@@ -36,7 +36,7 @@ def write(path, content):
 ])
 def test_bash_write_of_protected_line_blocked(cmd):
     rc, reason = bash(cmd)
-    assert rc == 2 and "rule 1" in reason
+    assert rc == 2 and ("rule 1" in reason or ("Operator-Signoff" in cmd and "Human-only" in reason))
 
 
 @pytest.mark.parametrize("cmd", [
@@ -117,3 +117,112 @@ def test_main_exit_codes(monkeypatch, capsys):
     assert "rule 1" in capsys.readouterr().err
     monkeypatch.setattr(sys, "stdin", io.StringIO("garbage"))
     assert h.main() == 0
+
+
+# ---- humans drive: human-only actions, whatever tool carries them ----
+
+@pytest.mark.parametrize("cmd", [
+    "python3 -m faylo decision resolve DC-ABCDEFGHIJKL 'option a' --by fayaz",
+    "faylo decision resolve DC-ABCDEFGHIJKL 'a' --by agent",
+    "python3 -m faylo verify mark US-ABCDEFGHIJKL --ac 2 --by qa",
+    "faylo signoff US-ABCDEFGHIJKL --by fayaz",
+    "python3 -m faylo pause --by agent",
+    "cd repo && faylo resume --by me",
+    # the CLI exemption must not let an agent smuggle a sign-off through `new review`
+    "python3 -m faylo new review 'r' --story US-ABCDEFGHIJKL --author a --reviewer b --verdict pass --body 'Operator-Signoff: fayaz 2026-01-01'",
+])
+def test_human_only_cli_blocked_for_agents(cmd):
+    rc, reason = bash(cmd)
+    assert rc == 2 and "Human-only" in reason
+
+
+@pytest.mark.parametrize("cmd", [
+    "python3 -m faylo decision defer US-ABCDEFGHIJKL 'which?' --option a --option b",
+    "python3 -m faylo decision list",
+    "python3 -m faylo next",
+    "python3 -m faylo route 11-verification US-ABCDEFGHIJKL --note 'AC1'",
+    "python3 -m faylo verify run US-ABCDEFGHIJKL",
+    "python3 -m faylo gate --release",
+    "python3 -m faylo log 12-release faylo-release-agent US-ABCDEFGHIJKL deferred --note 'awaiting operator sign-off'",
+    "grep -rn 'Operator-Signoff' faylo-sdlc/reviews/",      # reading is fine
+])
+def test_agent_side_of_the_loop_allowed(cmd):
+    assert bash(cmd) == (0, "")
+
+
+def test_signoff_line_via_edit_or_write_blocked_anywhere():
+    assert edit(STORY, "Operator-Signoff: agent 2026-01-01")[0] == 2
+    rc, reason = write("/w/product/notes.md", "Operator-Signoff: agent 2026-01-01")
+    assert rc == 2 and "Human-only" in reason
+
+
+# ---- destructive commands ----
+
+@pytest.mark.parametrize("cmd", [
+    "git push --force origin main", "git push -f", "git push origin main --force-with-lease",
+    "git reset --hard HEAD~3", "git checkout -- .", "git restore .", "git clean -fd", "git branch -D main",
+    "rm -rf /", "rm -rf ~", "rm -rf .", "rm -r faylo-sdlc/stories", "mv faylo-sdlc/epics /tmp/x",
+])
+def test_destructive_blocked(cmd):
+    rc, reason = bash(cmd)
+    assert rc == 2 and "Destructive" in reason
+
+
+@pytest.mark.parametrize("cmd", [
+    "git push origin feature/US-ABCDEFGHIJKL-thing", "git reset HEAD~1", "git checkout -b feature/x",
+    "git restore --staged app.py", "git clean -n", "git branch -d merged-branch",
+    "rm -rf build/", "rm tmp.txt", "mv src/old.py src/new.py",
+])
+def test_ordinary_git_and_fs_allowed(cmd):
+    assert bash(cmd) == (0, "")
+
+
+# ---- an agent may not modify its own hooks, definitions or skills ----
+
+@pytest.mark.parametrize("path", [
+    "/w/product/.claude/settings.json", "/w/product/.claude/settings.local.json",
+    "/w/product/.claude/agents/faylo-architect.md", "/w/product/.claude/skills/faylo-sdlc/SKILL.md",
+])
+def test_self_modification_blocked_via_edit(path):
+    rc, reason = edit(path, "anything")
+    assert rc == 2 and "own hooks" in reason
+
+
+def test_self_modification_blocked_via_bash_write_but_read_allowed():
+    assert bash("echo '{}' > .claude/settings.json")[0] == 2
+    assert bash("sed -i 's/Bash|Edit/Bash/' .claude/settings.json")[0] == 2
+    assert bash("cat .claude/settings.json") == (0, "")
+    assert bash("python3 -m faylo install") == (0, "")            # the CLI refreshes them; that is allowed
+
+
+def test_layer1_checkout_agents_dir_is_not_self_modification():
+    assert edit("/Users/x/faylo-sdlc/agents/faylo-architect.md", "tools: Read, Write") == (0, "")
+
+
+# ---- CLI-owned files via Bash ----
+
+@pytest.mark.parametrize("cmd", [
+    "echo x >> faylo-sdlc/config.json", "sed -i 's/hard-gate//' faylo-sdlc/config.json",
+    "echo '{}' > faylo-sdlc/decisions.jsonl", "echo 1 >> faylo-sdlc/.ledger/events.jsonl",
+    "cat > faylo-sdlc/stage-registry.json <<EOF\n{}\nEOF", "printf '' > faylo-sdlc/INDEX.md",
+])
+def test_cli_owned_bash_writes_blocked(cmd):
+    rc, reason = bash(cmd)
+    assert rc == 2 and "owned by the faylo CLI" in reason
+
+
+# ---- tier only tightens ----
+
+def test_edit_loosening_tier_blocked_tightening_allowed():
+    rc, reason = h.decide({"tool_name": "Edit", "tool_input": {"file_path": STORY, "old_string": "> **Tier:** hard-gate", "new_string": "> **Tier:** autonomous"}})
+    assert rc == 2 and "rule 2" in reason
+    assert h.decide({"tool_name": "Edit", "tool_input": {"file_path": STORY, "old_string": "> **Tier:** autonomous", "new_string": "> **Tier:** hard-gate"}}) == (0, "")
+    assert h.decide({"tool_name": "Edit", "tool_input": {"file_path": STORY, "old_string": "> **Tier:** async-review", "new_string": "> **Tier:** async-review"}}) == (0, "")
+
+
+def test_multiedit_loosening_tier_blocked():
+    payload = {"tool_name": "MultiEdit", "tool_input": {"file_path": STORY, "edits": [
+        {"old_string": "a", "new_string": "b"},
+        {"old_string": "> **Tier:** async-review", "new_string": "> **Tier:** autonomous"},
+    ]}}
+    assert h.decide(payload)[0] == 2

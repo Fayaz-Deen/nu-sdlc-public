@@ -1,56 +1,84 @@
 ---
 name: faylo-sdlc
-description: Runs an engagement or ticket through the faylo-sdlc pipeline — 6 phases, 13 stages, ~28 agents — orchestrating requirements, design, development, testing, deployment, and operations in stage order.
+description: Runs an engagement through the faylo-sdlc pipeline — 6 phases, 13 stages, 28 agents — from a one-line request to release, with the loop driven by `faylo next` / `faylo route` and every state change made by the faylo CLI. Humans drive; agents work.
 ---
 
 # faylo-sdlc
 
-Orchestrates the agents in `agents/` against `agents/_contracts/stage-registry.json`. Per-stage invocation prompts live in `stages/` and are read at runtime, keeping this file lean.
+Orchestrates the subagents in `.claude/agents/faylo-*.md` against `faylo-sdlc/stage-registry.json`
+(installed by `faylo init`). Per-stage prompts live in `stages/` and are read at runtime.
 
-**Phase 1 — Planning & Requirements (Stages 01-06, engagement-level).** BRD → PRD → FRD → Architecture → Tickets run automatically, back to back, from a single one-line request — no human authors the BRD, PRD, or FRD by hand, and no manual handoff happens between them. Stage 01 (Clarify) is the one exception to "runs automatically": it's skipped by default and only triggers when the request is ambiguous or looks tier-heavy.
-
-**Phase 2 — Design & Prototyping (Stage 07, per-ticket, conditional).** Runs only for tickets flagged with a UI surface at Stage 08/09 sizing; skipped entirely for backend-only or infra-only tickets.
-
-**Phases 3-5 — Development, Testing & Security, Infrastructure & Deployment (Stages 08-12, per-ticket).** Run per ticket, gated only where the tier `faylo-architect` assigned actually requires a human (async-review or hard-gate). `faylo-developer` and `faylo-qa-reviewer` and `faylo-release-agent` each coordinate a bench of specialists rather than doing every check or every surface themselves.
-
-**Phase 6 — Operations & Monitoring (Stage 13, continuous).** Runs after release for the life of the engagement, closing the loop by feeding new work items back into Stage 01 with no inherited tier assumption.
-
-A human reviews and can amend at any point, but the default path never stalls waiting for one.
+**Where you run.** In the product repo — the one with `faylo-sdlc/` and `.claude/settings.json`.
+Every `faylo` command below assumes that is the working directory (`--root` otherwise).
+Engagement documents go under `$FAYLO_WORKSPACE_ROOT/faylo-project-docs/2026/{engagement_name}/`
+per `agents/_contracts/WORKSPACE-CONVENTION.md`; delivery state never leaves `faylo-sdlc/`.
 
 ## Usage
 
-`/faylo-sdlc start "{one-line request}"` — begins Stage 01 for a new engagement (skipping straight to Stage 02 if the request is clear) and cascades through Stage 06 automatically.
-`/faylo-sdlc ticket {ticket-id}` — begins Stage 07 for an existing engagement's ticket (or Stage 08 if the ticket has no UI surface).
-`/faylo-sdlc observe {engagement-name}` — runs a Stage 13 pass on demand, outside its normal continuous cadence.
+| Command | Does |
+|---|---|
+| `/faylo-sdlc start "{one-line request}"` | Stage 01 (only if the request is ambiguous or provisionally async-review/hard-gate) → 02 → 03 → 04 → 05 → 06, back to back. Then continues into `run`. |
+| `/faylo-sdlc run` | The loop: `faylo next` → work that story through Stages 07–12 → repeat, until `faylo next` says stop. This is the command to resume after any interruption. |
+| `/faylo-sdlc ticket {ticket-id}` | One story, Stages 07–12, no loop. |
+| `/faylo-sdlc observe {engagement-name}` | One Stage 13 pass on demand. |
 
-See `stages/` for the full per-stage prompt content.
+## The loop (`run`)
 
-## State is decided by faylo-core, never by hand
+```
+loop:
+  faylo next                       # exit 0 → work; 3 → awaiting a human; 4 → all done; 5 → paused
+  if exit != 0: report the JSON it printed and STOP. Do not work around it.
+  story = <the returned story>
+  Stage 07 if the story's Stage 08/09 output flags a UI surface, else skip
+  Stage 08 → 09 → 10 → 11 → 12          (each stage: read stages/NN-*.md and follow it exactly)
+  iterations += 1
+  if iterations >= max_stories_per_run (from `faylo next`): report and STOP.
+```
 
-Every stage that creates or changes delivery state goes through `python3 -m faylo` (package at
-`faylo/`, stdlib only). Agents write prose and code; the scripts allocate ids, keep the index,
-execute acceptance criteria and enforce the gates.
+Before the first `faylo next` of a session, read `faylo status` and `faylo history --limit 20`: the
+last events say which stage the previous session was in for which story. Continue from there, do
+not restart the story from Stage 07.
+
+**Every stage** begins with `faylo log <stage> <owning-agent> <story-id> started` and ends with
+`faylo log <stage> <owning-agent> <story-id> ok`. When the stage's `faylo` command exits non-zero,
+or a specialist's output fails the stage's contract, run **`faylo route <stage> <story-id> --note
+"<what failed>"`** and do what it says: `retry` → re-invoke the named agent once more for this
+stage; `exhausted` → the story is now Blocked with a deferred decision; go back to `faylo next`.
+Never retry on your own count — `route` holds the count and the bound.
+
+## Stage 13 — continuous
+
+After a release, Stage 13 runs for the life of the engagement. A finding there is a new work item:
+`faylo new epic "<finding>"`, then Stages 02–06 for it (`triggers.13-observe.on_new_work_item`).
+No tier is inherited.
+
+## What agents never do — humans drive
+
+These are enforced by the `PreToolUse` hook (`faylo/_hooks/block_handwritten_state.py`), not by
+good intentions. An agent that hits one defers with `faylo decision defer` and moves on:
+
+- **Resolve a decision** (`faylo decision resolve`), **mark a manual AC** (`faylo verify mark`),
+  **sign a release** (`faylo signoff`, or any `Operator-Signoff:` text), **stop or restart the
+  loop** (`faylo pause`, `faylo resume`). These are human actions, done in a terminal.
+- Hand-write an id, a `Status:`, a `Verified:` or an `Operator-Signoff:` line, or edit a CLI-owned
+  file (`INDEX.md`, `config.json`, `decisions.jsonl`, `stage-registry.json`, `.ledger/`).
+- Loosen a tier. Tightening is the Architect seat's call and is allowed.
+- Modify its own hooks, agent definitions or skills (`.claude/settings*.json`, `.claude/agents/`,
+  `.claude/skills/`).
+- Force-push, hard-reset, discard the working tree, delete branches, or `rm`/`mv` the workspace or
+  anything under `faylo-sdlc/`.
+
+## Every state change is a CLI call
 
 | Stage | Command |
-| --- | --- |
-| 06 Tickets | `faylo new epic "..."`, then `faylo new story "..." --epic EP-... --tier <tier> --ac "..." --verify "shell <cmd>"` |
-| 05 Architecture | the tier goes on the story (`--tier`, or later `faylo`-free edit of the `Tier:` line: it may only tighten) |
+|---|---|
+| 06 Tickets | `faylo new epic "..."`, then `faylo new story "..." --epic EP-... --tier <tier> --ac "..." --verify "shell <cmd>" [--field Depends-On=US-...,US-...]` |
 | 09 Planning | `faylo transition US-... Ready` (fails unless every AC has a `Verify:` line) |
-| 10 Implementation | `faylo transition US-... "In Progress"`; a judgment call -> `faylo decision defer US-... "question" --option a --option b` and keep going |
-| 11 Verification | `faylo verify run US-...` (writes `Verified:`), then `faylo new review "..." --story US-... --author <seat> --reviewer <other seat> --verdict pass|fail`, then `faylo transition US-... Verified` |
-| 12 Release | `faylo gate --release`; a hard-gate story needs a review carrying `Operator-Signoff: <name> <date>`, written by a human |
-| any | `faylo gate` before every commit; `faylo status`; `faylo decision list` |
+| 10 Implementation | `faylo transition US-... "In Progress"`; a judgment call → `faylo decision defer US-... "question" --option a --option b` and keep going |
+| 11 Verification | `faylo verify run US-...`, then `faylo new review "..." --story US-... --author <seat> --reviewer <other seat> --verdict pass\|fail`, then `faylo transition US-... Verified` |
+| 12 Release | `faylo gate --release --story US-...`; autonomous / async-review → `faylo transition US-... Done`; hard-gate → stop and report "awaiting `faylo signoff`" |
+| any failure | `faylo route <stage> US-... --note "..."` |
+| any | `faylo log`, `faylo gate` before every commit, `faylo status`, `faylo decision list`, `faylo history --summary` |
 
-Never write an id, a `Verified:` line, a `Status:` value or an `Operator-Signoff:` line by hand. The gate catches all four.
-
-## Failure hand-off and event log
-
-`agents/_contracts/stage-registry.json`'s `triggers` block is the single source of truth for what
-happens when a stage's `faylo` command exits non-zero: it names the agent to re-invoke (`on_fail`),
-instead of the orchestrating skill stalling or guessing. `13-observe`'s `on_new_work_item` trigger is
-how a finding there re-enters Stage 01 as a new engagement, concretely, rather than as prose.
-
-Every stage transition — success, failure, or a deferred decision — is recorded with
-`python3 -m faylo log <stage> <agent> <artifact-id> <started|ok|fail|deferred>`, so
-`faylo-engineering-manager` and `faylo-qa-reviewer` can query real cycle-time and rework data with
-`python3 -m faylo history --summary` instead of citing an audit trail that doesn't exist.
+Never write an id, a `Verified:` line, a `Status:` value or an `Operator-Signoff:` line by hand.
+The hook blocks it at write time; the gate catches it after.
