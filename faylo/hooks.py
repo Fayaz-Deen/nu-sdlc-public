@@ -17,8 +17,9 @@ way, so the two can't drift.
                 `faylo` isn't importable fails open, not wedged.
 
 Commands are portable (`python3 -m faylo`), so the settings file can be
-committed. They rely on `faylo` being importable from the product repo --
-`export PYTHONPATH=/path/to/faylo-sdlc`, as README.md documents.
+committed. They rely on `faylo` being importable from the product repo:
+`pip install -e /path/to/faylo-sdlc` (agents/_docs/decision-0001-packaging.md),
+or `PYTHONPATH` for a bare checkout.
 
 Install is idempotent and merges: an existing settings file keeps every
 hook it already had; ours are added only if a hook with the identical
