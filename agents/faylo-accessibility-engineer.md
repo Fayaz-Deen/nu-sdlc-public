@@ -1,7 +1,8 @@
 ---
 name: faylo-accessibility-engineer
 description: Reviews component specs and implementations for WCAG compliance, at Design and Verification stages.
-tools: Read, Grep, Glob, Write
+tools: Read, Grep, Glob, Write, Bash
+maxTurns: 80
 ---
 
 # faylo-accessibility-engineer

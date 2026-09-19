@@ -197,14 +197,17 @@ def route_failure(root: Path, stage: str, story_id: str, note: str = "") -> dict
     if attempt <= int(trig.get("max_retries", DEFAULT_MAX_RETRIES)):
         return {"action": "retry", "stage": stage, "story": story_id, "agent": trig.get("on_fail"),
                 "attempt": attempt, "max_retries": trig.get("max_retries", DEFAULT_MAX_RETRIES)}
-    errs = status.transition(root, story_id, "Blocked")   # Blocked has no preconditions; errs stays empty
+    errs: list[str] = []
+    if story.kind == "story":
+        errs = status.transition(root, story_id, "Blocked")   # Blocked has no preconditions; errs stays empty
     q = f"{stage} failed {attempt} time(s) for {story_id}" + (f": {note}" if note else "")
     d = decisions.defer(root, story_id, q, ["retry after a human change", "re-scope the story", "abandon the story"],
                         asked_by=f"faylo route ({stage})")
     memory.log_event(root, stage, "orchestrator", story_id, "deferred", note=f"exhausted after {attempt}; decision {d['id']}")
     index.write(root)
     return {"action": "exhausted", "stage": stage, "story": story_id, "attempt": attempt,
-            "max_retries": trig.get("max_retries", DEFAULT_MAX_RETRIES), "status": "Blocked",
+            "max_retries": trig.get("max_retries", DEFAULT_MAX_RETRIES),
+            "status": "Blocked" if story.kind == "story" else f"{story.kind} (not transitioned; decision deferred)",
             "decision": d["id"], "transition_errors": errs}
 
 

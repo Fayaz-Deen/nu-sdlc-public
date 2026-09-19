@@ -5,6 +5,7 @@ tools: Read, Write, Edit, Bash, Grep, Glob
 skills:
   - faylo-skill-cicd
   - faylo-skill-git-safety
+maxTurns: 80
 ---
 
 # faylo-devops-engineer

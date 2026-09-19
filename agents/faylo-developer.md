@@ -9,6 +9,7 @@ tools:
   - Grep
   - Glob
   - Agent(faylo-frontend-engineer, faylo-backend-engineer, faylo-fullstack-engineer, faylo-database-engineer, faylo-mobile-engineer)
+maxTurns: 120
 ---
 
 # faylo-developer

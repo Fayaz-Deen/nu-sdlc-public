@@ -55,6 +55,11 @@ def load_config(root: Path) -> dict:
         cfg.update(json.loads(p.read_text()))
     if cfg["tier_default"] not in TIERS:
         raise SystemExit(f"config error: tier_default {cfg['tier_default']!r} not in {TIERS}")
+    m = cfg.get("max_stories_per_run", 20)
+    if not isinstance(m, int) or isinstance(m, bool) or m < 1:
+        raise SystemExit(f"config error: max_stories_per_run {m!r} must be a positive integer")
+    if not isinstance(cfg.get("operator_signoff_for", []), list):
+        raise SystemExit("config error: operator_signoff_for must be a list of tiers")
     return cfg
 
 
@@ -152,6 +157,34 @@ def set_field(a: Artifact, key: str, value: str) -> None:
         a.text = a.text[: last.end()] + "\n" + line + a.text[last.end():]
     a.fields[key] = value
     a.path.write_text(a.text, encoding="utf-8")
+
+
+def set_tier(root: Path, story_id: str, tier: str) -> Artifact:
+    """The Architect/QA seat's one hand-set field, as a CLI call: refuses to loosen
+    immediately (tier-gate would also catch it later, at the gate)."""
+    if tier not in TIERS:
+        raise SystemExit(f"Tier {tier!r} not in {TIERS}")
+    s = find(root, story_id)
+    if s.kind != "story":
+        raise SystemExit(f"{story_id} is a {s.kind}; only stories carry a tier")
+    cur = s.tier or load_config(root)["tier_default"]
+    if TIERS.index(tier) < TIERS.index(cur):
+        raise SystemExit(f"{story_id}: tier may only tighten ({cur} -> {tier} loosens)")
+    set_field(s, "Tier", tier)
+    return s
+
+
+def set_depends_on(root: Path, story_id: str, deps: list[str]) -> Artifact:
+    s = find(root, story_id)
+    if s.kind != "story":
+        raise SystemExit(f"{story_id} is a {s.kind}")
+    for d in deps:
+        if d == story_id:
+            raise SystemExit(f"{story_id} cannot depend on itself")
+        if find(root, d).kind != "story":
+            raise SystemExit(f"{d} is not a story")
+    set_field(s, "Depends-On", ", ".join(deps))
+    return s
 
 
 def set_verified(a: Artifact, n: int, value: str) -> None:

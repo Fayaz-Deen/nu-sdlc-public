@@ -4,8 +4,9 @@
 
 `faylo-architect` plans the implementation approach. For an ambiguous or cross-cutting story only,
 `faylo-tech-lead` mentors the sequencing of subtasks first and logs its pass with
-`faylo log 09-planning faylo-tech-lead <US-id> ok`. The tier may be tightened here by editing the
-story's `> **Tier:**` line (the Architect seat's call; it may never be loosened).
+`faylo log 09-planning faylo-tech-lead <US-id> ok`. The tier may be tightened here with
+`faylo tier <US-id> <tier> --stage 09-planning --by faylo-architect` (the Architect seat's call; the
+CLI refuses to loosen).
 
 Then move the story: **`faylo transition <US-id> Ready`**. This fails if any AC lacks a `Verify:`
 line — fix the story's `Verify:` lines (author-written) and re-run; if an AC genuinely cannot be

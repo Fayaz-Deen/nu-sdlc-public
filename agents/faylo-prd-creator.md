@@ -12,6 +12,7 @@ skills:
   - faylo-skill-prd-synthesis
   - faylo-skill-ears
   - faylo-skill-invest
+maxTurns: 120
 ---
 
 # faylo-prd-creator

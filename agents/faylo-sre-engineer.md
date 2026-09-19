@@ -5,6 +5,7 @@ tools: Read, Write, Grep, Glob, Bash
 skills:
   - faylo-skill-ops-runbook
   - faylo-skill-slo-sli
+maxTurns: 80
 ---
 
 # faylo-sre-engineer

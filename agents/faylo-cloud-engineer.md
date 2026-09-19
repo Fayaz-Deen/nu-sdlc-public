@@ -4,6 +4,7 @@ description: Owns infrastructure-as-code changes for a ticket, at Release stage.
 tools: Read, Write, Edit, Bash, Grep, Glob
 skills:
   - faylo-skill-cloud-infra
+maxTurns: 80
 ---
 
 # faylo-cloud-engineer

@@ -2,6 +2,7 @@
 name: faylo-secops-analyst
 description: Monitors for security incidents and anomalous access patterns in production, at Observe stage.
 tools: Read, Grep, Glob, Bash
+maxTurns: 80
 ---
 
 # faylo-secops-analyst

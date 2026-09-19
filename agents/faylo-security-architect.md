@@ -4,6 +4,7 @@ description: Runs a threat-modeling pass at Architecture stage for any work at a
 tools: Read, Grep, Glob, Write
 skills:
   - faylo-skill-threat-modeling
+maxTurns: 80
 ---
 
 # faylo-security-architect

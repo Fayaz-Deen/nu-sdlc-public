@@ -145,6 +145,36 @@ def check_agent_allowlists(root: Path) -> list[str]:
     return errs
 
 
+_CONDUCT_SPEC = Path("agents") / "_contracts" / "AGENT-CONTRACT-SPEC.md"
+
+
+def canonical_conduct_block(root: Path) -> list[str] | None:
+    p = root / _CONDUCT_SPEC
+    if not p.is_file():
+        return None
+    m = re.search(r"## Conduct block.*?```\n(.*?)```", p.read_text(encoding="utf-8"), re.S)
+    return [ln for ln in m.group(1).splitlines() if ln.strip()] if m else None
+
+
+def check_agent_conduct_block(root: Path) -> list[str]:
+    """Every agent's ## Rules ends with the canonical conduct block, verbatim (REQ-8)."""
+    errs: list[str] = []
+    canon = canonical_conduct_block(root)
+    agents_dir = root / "agents"
+    if canon is None or not agents_dir.is_dir():
+        return errs
+    for path in sorted(agents_dir.glob("faylo-*.md")):
+        _, body = _parse_frontmatter(path.read_text(encoding="utf-8"))
+        m = re.search(r"^##\s*Rules\s*$(.*)\Z", body, re.MULTILINE | re.DOTALL)
+        if not m:
+            errs.append(f"{path.name}: no '## Rules' section")
+            continue
+        bullets = [ln for ln in m.group(1).splitlines() if ln.startswith("- ")]
+        if bullets[-len(canon):] != canon:
+            errs.append(f"{path.name}: '## Rules' does not end with the canonical conduct block (AGENT-CONTRACT-SPEC.md)")
+    return errs
+
+
 def check_hand_written_state_lines(root: Path) -> list[str]:
     errs: list[str] = []
     for top in _STATE_LINE_DIRS:
@@ -215,5 +245,5 @@ def check_secrets(root: Path) -> list[str]:
 
 def run(root: Path) -> list[str]:
     root = Path(root)
-    return (check_agent_tool_coverage(root) + check_agent_allowlists(root)
+    return (check_agent_tool_coverage(root) + check_agent_allowlists(root) + check_agent_conduct_block(root)
             + check_hand_written_state_lines(root) + check_secrets(root))

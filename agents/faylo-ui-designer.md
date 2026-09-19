@@ -4,6 +4,7 @@ description: Produces a component-level wireframe spec for user-facing tickets, 
 tools: Read, Write, Grep, Glob
 skills:
   - faylo-skill-prototype
+maxTurns: 80
 ---
 
 # faylo-ui-designer

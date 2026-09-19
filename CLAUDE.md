@@ -8,7 +8,7 @@ This is **faylo-sdlc** — the Layer 1 source of truth for Faylo's own Agentic S
 
 Unlike a single-brand context repo (one retailer, one product line), this repo has to serve **more than one kind of work at once**: Faylo's own internal product (Faylo Pulse), active consulting engagements (composable commerce and personalization work at retail clients, LMS platforms, ed-tech), and even non-software operations (the Madurai food businesses) that still benefit from a structured, agent-assisted delivery process. The domain folders under `business-context/` are what keep these worlds from bleeding into each other.
 
-**Agents read from here; Faylo writes and maintains it.** Delivery state for a product lives in that product's repo under `faylo-sdlc/`, written only by `python3 -m faylo` (see `AGENTS.md`).
+**Agents read from here; Faylo writes and maintains it.** Delivery state for a product lives in that product's repo under `faylo-sdlc/`, written only by `python3 -m faylo` (see `AGENTS.md`). `faylo init` in a product repo installs the agents, skills, stage registry and hooks from here into that repo's `.claude/`; re-run `faylo install` after changing anything under `agents/` or `skills/`.
 
 ### When to Work in This Repository
 
@@ -32,6 +32,8 @@ Unlike a single-brand context repo (one retailer, one product line), this repo h
 ```
 faylo-sdlc/
 ├── faylo/                   # faylo-core: stdlib Python that decides state (ids, index, status, Verify:, tiers, decisions, gate)
+│                            #   plus the autonomy layer: memory.py (ledger), loop.py (next/route/pause/signoff),
+│                            #   scan.py (deterministic checks), hooks.py + _hooks/ (Claude Code hooks), install.py
 ├── seats/                   # Five seat cards: Engineering, QA, Product (build); Architect, Security (consult)
 ├── AGENTS.md                # The eight operating rules every agent follows here
 ├── business-context/        # Per-engagement / per-product business rules
@@ -147,8 +149,8 @@ Agent Tasks                 ← Execution orchestration
 
 ## Key References
 
-- `agents/_contracts/AGENT-CONTRACT-SPEC.md` — Strict I/O contracts and core principles
-- `agents/_contracts/WORKFLOW-STAGE-MAPPING.md` — Stage-to-agent mapping and event dependencies
+- `agents/_contracts/AGENT-CONTRACT-SPEC.md` — Frontmatter contract, the shared conduct block, and what `faylo scan` enforces
+- `agents/_contracts/stage-registry.json` — Stage-to-agent mapping, `specialist_routing`, `triggers` (failure hand-off)
 - `agents/_contracts/WORKSPACE-CONVENTION.md` — Workspace layout, path resolution, branching
 - `agents/_templates/one-pager-template.md` — Business opportunity one-pager (Stage 0 input)
 - `architecture-principles/agile-standards.md` — Story point convention and sizing modes

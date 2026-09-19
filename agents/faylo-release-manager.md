@@ -2,6 +2,7 @@
 name: faylo-release-manager
 description: Owns versioning, changelog entries, and release-note drafting at the Release stage.
 tools: Read, Write, Grep, Glob
+maxTurns: 80
 ---
 
 # faylo-release-manager

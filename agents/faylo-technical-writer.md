@@ -2,6 +2,7 @@
 name: faylo-technical-writer
 description: Produces user-facing and developer-facing documentation for shipped work.
 tools: Read, Write, Grep, Glob
+maxTurns: 80
 ---
 
 # faylo-technical-writer

@@ -4,7 +4,7 @@
   <p>
     <a href="https://python.org"><img src="https://img.shields.io/badge/python-3.10+%20·%20stdlib%20only-blue.svg?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+, stdlib only" /></a>
     <a href="https://docs.claude.com/en/docs/claude-code"><img src="https://img.shields.io/badge/runs_on-Claude_Code-D97757.svg?style=for-the-badge" alt="Claude Code" /></a>
-    <img src="https://img.shields.io/badge/tests-173_passing-success.svg?style=for-the-badge" alt="173 tests" />
+    <img src="https://img.shields.io/badge/tests-pytest-success.svg?style=for-the-badge" alt="tests" />
   </p>
 </div>
 
@@ -105,7 +105,7 @@ faylo-sdlc/                        ← this repo: HOW agents think (Layer 1). No
 │   ├── scan.py                    #   deterministic agent-contract / state-line / secret checks
 │   ├── hooks.py                   #   canonical Claude Code hooks + idempotent installer
 │   ├── _hooks/block_handwritten_state.py   # the PreToolUse hook itself
-│   └── tests/                     #   173 tests (pytest)
+│   └── tests/                     #   pytest -- state core, ledger, loop, install, scan, hooks, prompt lints
 ├── agents/
 │   ├── faylo-*.md                 # 28 subagents (Claude Code native format)
 │   ├── _contracts/stage-registry.json      # stage → owner, specialist_routing, triggers
@@ -168,6 +168,7 @@ Anything touching auth, payments, PII or a shared contract is never `autonomous`
 | Stage | Command |
 |---|---|
 | 06 | `faylo new epic "..."` · `faylo new story "..." --epic EP-… --tier <tier> --ac "..." --verify "shell <cmd>"` |
+| 08 | `faylo depends US-… --on US-…` · `faylo tier US-… <tier>` if tightening |
 | 09 | `faylo transition US-… Ready` — fails unless every AC has a `Verify:` line |
 | 10 | `faylo transition US-… "In Progress"` · a judgment call → `faylo decision defer US-… "question" --option a --option b`, and work continues |
 | 11 | `faylo verify run US-…` → `faylo new review "..." --story US-… --author <seat> --reviewer <other seat> --verdict pass` → `faylo transition US-… Verified` |
@@ -262,7 +263,7 @@ The `PreToolUse` hook enforces the boundary at the tool call, for Bash, Edit, Wr
 
 | Never, by anyone through an agent | Why |
 |---|---|
-| Loosening `> **Tier:**` (an Edit whose old→new tier is looser) | AGENTS.md rule 2. Tightening is allowed. |
+| Loosening `> **Tier:**` (an Edit whose old→new tier is looser) | AGENTS.md rule 2. Tightening is `faylo tier`, which refuses to loosen. |
 | Writing `.claude/settings*.json`, `.claude/agents/`, `.claude/skills/` | An agent may not change its own hooks, definitions or skills. They are edited in this repo and re-installed with `faylo install`. |
 | `git push --force`, `git reset --hard`, `git checkout -- .`, `git restore .`, `git clean -f`, `git branch -D`, `rm -r` of `/` `~` `.` or anything under `faylo-sdlc/`, `mv` of anything under `faylo-sdlc/` | Irreversible. |
 | Editing `INDEX.md`, `config.json` (which holds `operator_signoff_for`), `decisions.jsonl`, `stage-registry.json`, `.ledger/` | CLI-owned. |
@@ -322,7 +323,7 @@ logs a `fail` event instead of stalling. Stage 13's findings re-enter the pipeli
 git clone https://github.com/Fayaz-Deen/ADLC.git faylo-sdlc
 cd faylo-sdlc
 pip install -e .          # zero runtime dependencies; gives you `python3 -m faylo` and `faylo` everywhere
-python3 -m pytest faylo/tests -q    # 89 passed
+python3 -m pytest faylo/tests -q
 ```
 
 Prefer no install? `export PYTHONPATH=/path/to/faylo-sdlc` works for a shell, but hooks and CI won't
@@ -392,6 +393,8 @@ faylo gate --release               # repo-wide: tag a product release (every har
 | `new epic\|story\|review "title" [...]` | Create an artifact. Ids are allocated here, never by hand. Stories need `--epic`, `--tier`, ≥1 `--ac` (paired positionally with `--verify "shell <cmd>"` or `manual`); `--field Depends-On=US-…,US-…` orders them for `next`. Reviews need `--story --author --reviewer --verdict`. |
 | `status` | One-screen summary: epics, stories by status, AC pass counts, open decisions. |
 | `transition <id> <status>` | Move a story (`Draft → Ready → In Progress → Verified → Done`, or `Blocked`), enforcing invariants. |
+| `tier <id> <tier> [--stage S --by A]` | Set a story's tier (Architect/QA seats). Refuses to loosen; logs itself. |
+| `depends <id> --on US-…,US-…` | Set a story's `Depends-On` (Stage 08); `next` will not offer it until those are Done. |
 | `verify run <id>` · `verify mark <id> --ac N --by <who>` | Execute every `Verify:` line and write `Verified:`; or record a manual AC. |
 | `decision defer <story> "q" --option a --option b` · `list [--all]` · `resolve <id> "answer" --by <who>` | Deferred human decisions. |
 | `log <stage> <agent> [<id>] <started\|ok\|fail\|deferred> [--note …]` | Append to the event ledger. |
@@ -410,13 +413,24 @@ faylo gate --release               # repo-wide: tag a product release (every har
 
 ## Agents
 
-28 flat Markdown files in `agents/`, in Claude Code's native subagent format:
+28 flat Markdown files in `agents/`, in Claude Code's native subagent format. The contract every
+file follows is `agents/_contracts/AGENT-CONTRACT-SPEC.md`; `faylo scan` enforces it.
 
 ```markdown
 ---
-name: faylo-architect
-description: Assesses blast radius and assigns an autonomy tier …
-tools: Read, Grep, Glob, Write, Bash
+name: faylo-developer
+description: Routes a ticket to the right implementation specialist …
+tools:
+  - Read
+  - Write
+  - Edit
+  - Bash
+  - Grep
+  - Glob
+  - Agent(faylo-frontend-engineer, faylo-backend-engineer, faylo-fullstack-engineer, faylo-database-engineer, faylo-mobile-engineer)
+skills:
+  - faylo-skill-code-standards
+maxTurns: 120
 ---
 
 # faylo-architect
@@ -438,8 +452,14 @@ tools: Read, Grep, Glob, Write, Bash
 | Operations | `faylo-sre-engineer` · `faylo-secops-analyst` |
 | Advisory (no stage) | `faylo-engineering-manager` · `faylo-technical-writer` |
 
-`faylo scan` fails, and so does the test suite, if any agent's `tools:` stops covering the files
-its own `## Outputs` promises.
+What the frontmatter enforces, mechanically: `tools` is an allowlist (Claude Code inherits *every*
+tool, including `Agent`, when it is omitted — `faylo scan` fails on a missing one); only the five
+coordinators carry `Agent(...)`, and their lists are generated from `specialist_routing` and tested
+for equality, so routing is enforced by Claude Code rather than documented; `skills` preloads the
+knowledge modules that claim each agent (tested both directions); `maxTurns` bounds a runaway
+agent — when hit, the agent stops and the coordinator routes it through `faylo route`.
+`faylo scan` also fails if an agent's `tools` stops covering the files its own `## Outputs`
+promises, or its conduct block drifts from the spec.
 
 ---
 
@@ -464,7 +484,7 @@ agent that carries them.
 ## Testing and quality gates
 
 ```bash
-python3 -m pytest faylo/tests -q     # 173 tests: state core, ledger, loop, install, scan, hooks
+python3 -m pytest faylo/tests -q     # state core, ledger, loop, install, scan, hooks, prompt/agent lints
 python3 -m faylo scan                # this repo's agents/skills/seats + secrets
 python3 -m faylo gate                # everything
 ```
@@ -502,9 +522,10 @@ requirements, and a self-review log):
 
 **Open:**
 
-- REQ-7 (part): make `faylo-skill-*` auto-load bindings bidirectional.
-- REQ-8: move the per-agent Chain-of-Thought / output-constraints boilerplate into one shared reference.
-- A rule-citation pass over the agent files `faylo scan` had no reason to touch.
+- `maxTurns` defaults (120 coordinators / 80 leaf) are a safety bound chosen without run data;
+  tune from `faylo history` once real engagements have run.
+- A live Claude Code session in an installed product repo, watching `faylo-developer` spawn a
+  specialist with the hooks firing — the one check a simulation cannot replace.
 
 <div align="center">
   <p><i>State is decided by code. Agents write prose and code. Humans sign what matters.</i></p>

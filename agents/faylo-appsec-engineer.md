@@ -4,6 +4,7 @@ description: Runs an application-security review for tickets at async-review tie
 tools: Read, Grep, Glob, Bash
 skills:
   - faylo-skill-security-audit
+maxTurns: 80
 ---
 
 # faylo-appsec-engineer

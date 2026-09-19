@@ -157,6 +157,22 @@ def cmd_gate(a) -> int:
     return 1 if errs else 0
 
 
+def cmd_tier(a) -> int:
+    s = artifacts.set_tier(Path(a.root), a.id, a.tier)
+    index.write(Path(a.root))
+    memory.log_event(Path(a.root), a.stage or "05-architecture", a.by or "faylo-architect", a.id, "ok", note=f"tier={a.tier}")
+    print(f"{s.id} tier -> {a.tier}")
+    return 0
+
+
+def cmd_depends(a) -> int:
+    deps = [x.strip() for x in a.on.replace(";", ",").split(",") if x.strip()]
+    s = artifacts.set_depends_on(Path(a.root), a.id, deps)
+    index.write(Path(a.root))
+    print(f"{s.id} depends on {', '.join(deps) or '(nothing)'}")
+    return 0
+
+
 def cmd_log(a) -> int:
     event = memory.log_event(Path(a.root), a.stage, a.agent, a.artifact_id, a.outcome, note=a.note or "")
     _p(event)
@@ -265,6 +281,13 @@ def build() -> argparse.ArgumentParser:
     p = sp.add_parser("gate", help="all invariants (incl. scan); --release adds re-verify and sign-off (repo-wide, or --story <id>)")
     p.add_argument("--release", action="store_true"); p.add_argument("--story", help="with --release: scope re-verify and sign-off to one story")
     p.set_defaults(f=cmd_gate)
+
+    p = sp.add_parser("tier", help="set a story's tier (Architect/QA seat); refuses to loosen")
+    p.add_argument("id"); p.add_argument("tier", choices=list(artifacts.TIERS)); p.add_argument("--stage"); p.add_argument("--by")
+    p.set_defaults(f=cmd_tier)
+    p = sp.add_parser("depends", help="set a story's Depends-On list (Stage 08)")
+    p.add_argument("id"); p.add_argument("--on", required=True, help="comma-separated story ids; empty string clears")
+    p.set_defaults(f=cmd_depends)
 
     p = sp.add_parser("log", help="append a deterministic event to the ledger (stage/agent audit trail)")
     p.add_argument("stage"); p.add_argument("agent"); p.add_argument("artifact_id", nargs="?", default="")

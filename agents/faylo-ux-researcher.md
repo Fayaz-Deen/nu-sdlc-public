@@ -4,6 +4,7 @@ description: Derives user journeys and personas for tickets with a user-facing s
 tools: Read, Write, Grep, Glob
 skills:
   - faylo-skill-ux-design
+maxTurns: 80
 ---
 
 # faylo-ux-researcher

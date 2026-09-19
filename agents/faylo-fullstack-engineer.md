@@ -7,6 +7,7 @@ skills:
   - faylo-skill-tdd
   - faylo-skill-git-safety
   - faylo-skill-precommit-hooks
+maxTurns: 80
 ---
 
 # faylo-fullstack-engineer

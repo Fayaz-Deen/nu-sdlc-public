@@ -11,6 +11,7 @@ tools:
 skills:
   - faylo-skill-architecture
   - faylo-skill-adr
+maxTurns: 120
 ---
 
 # faylo-architect
@@ -25,7 +26,8 @@ skills:
 
 ## Outputs
 - `outputs/faylo-architect-output.json` — tier, blast_radius, rationale, UI/implementation surface flags, any tactical ADR raised via Deviation Scan (written with the Write tool)
-- The story's `> **Tier:**` field — passed as `--tier <tier>` when `faylo-prd-creator` runs `faylo new story` at Stage 06, and tightened later (never loosened) by editing that line directly at Stage 08/09. Tier is the one state field the Architect seat sets by hand (AGENTS.md rule 2); `faylo tier-gate` enforces that it only tightens
+- The story's `> **Tier:**` field — passed as `--tier <tier>` when `faylo-prd-creator` runs `faylo new story` at Stage 06, and tightened later (never loosened) with `python3 -m faylo tier <ticket-id> <tier> --stage 08-dependencies --by faylo-architect`. Tier is the Architect seat's call (AGENTS.md rule 2); the CLI refuses to loosen and `faylo tier-gate` re-checks at the gate
+- The story's `Depends-On` list, set at Stage 08 with `python3 -m faylo depends <ticket-id> --on <US-id>,<US-id>` so `faylo next` orders the work (it will not offer a story until those are Done)
 - The ticket's `Status: Ready` transition at Stage 09, via `python3 -m faylo transition <ticket-id> Ready` (Bash) once every AC has a `Verify:` line — this agent owns it because it is present at Stage 09 on every ticket, while `faylo-tech-lead` is only pulled in conditionally
 
 ## Rules

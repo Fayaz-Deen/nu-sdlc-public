@@ -6,6 +6,7 @@ tools:
   - Write
   - Bash
   - Agent(faylo-devops-engineer, faylo-cloud-engineer, faylo-release-manager, faylo-data-engineer, faylo-technical-writer)
+maxTurns: 120
 ---
 
 # faylo-release-agent

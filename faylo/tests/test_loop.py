@@ -1,3 +1,4 @@
+import re
 import json
 import sys
 from pathlib import Path
@@ -366,3 +367,66 @@ def test_hooks_are_cwd_independent_and_bounded():
         h = hooks.HOOKS[event][0]["hooks"][0]
         assert 'CLAUDE_PROJECT_DIR' in h["command"] and h.get("timeout")
     assert hooks.HOOKS["PreToolUse"][0]["matcher"] == "Bash|Edit|Write|MultiEdit"
+
+
+# ---------- pass 7: bugs found by running the prompts' own instructions ----------
+
+def test_route_on_an_epic_defers_without_crashing(root, epic):
+    """Stage 05 routes with the EP-id; exhaustion must defer a decision, not try to transition an epic."""
+    assert loop.route_failure(root, "05-architecture", epic.id, note="frd too thin")["action"] == "retry"
+    r = loop.route_failure(root, "05-architecture", epic.id, note="still thin")
+    assert r["action"] == "exhausted" and r["transition_errors"] == [] and "epic" in r["status"]
+    assert len(decisions.open_for(root, epic.id)) == 1
+
+
+def test_concurrent_decision_defers_are_not_lost(root, epic):
+    import threading
+    s = story(root, epic)
+    errors = []
+    def defer(i):
+        try:
+            decisions.defer(root, s.id, f"q{i}", ["a"])
+        except Exception as e:  # pragma: no cover
+            errors.append(e)
+    ts = [threading.Thread(target=defer, args=(i,)) for i in range(16)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert not errors and len(decisions.open_for(root, s.id)) == 16
+
+
+def test_config_max_stories_per_run_validated(root):
+    cfg = root / "faylo-sdlc" / "config.json"
+    c = json.loads(cfg.read_text()); c["max_stories_per_run"] = "lots"; cfg.write_text(json.dumps(c))
+    with pytest.raises(SystemExit):
+        artifacts.load_config(root)
+
+
+def test_tier_cli_tightens_only_and_logs(root, epic):
+    s = story(root, epic, tier="autonomous")
+    assert cli.main(["--root", str(root), "tier", s.id, "async-review", "--stage", "09-planning", "--by", "faylo-architect"]) == 0
+    assert artifacts.find(root, s.id).tier == "async-review"
+    with pytest.raises(SystemExit):
+        cli.main(["--root", str(root), "tier", s.id, "autonomous"])
+    assert memory.read_events(root, stage="09-planning")[-1]["note"] == "tier=async-review"
+    assert cli.main(["--root", str(root), "gate"]) == 0
+
+
+def test_depends_cli_orders_next(root, epic):
+    a = story(root, epic, "A"); b = story(root, epic, "B")
+    assert cli.main(["--root", str(root), "depends", a.id, "--on", b.id]) == 0     # A now waits on B
+    assert nxt(root)[1]["story"] == b.id
+    with pytest.raises(SystemExit):
+        artifacts.set_depends_on(root, a.id, [a.id])
+    with pytest.raises(SystemExit):
+        artifacts.set_depends_on(root, a.id, [epic.id])
+    assert cli.main(["--root", str(root), "depends", a.id, "--on", ""]) == 0
+    assert nxt(root)[1]["story"] == a.id
+
+
+def test_every_agent_has_a_turn_bound():
+    for p in (REPO / "agents").glob("faylo-*.md"):
+        assert re.search(r"^maxTurns:\s*\d+", p.read_text(), re.M), p.name
+
+
+def test_claude_md_references_exist():
+    for rel in re.findall(r"`(agents/_contracts/[A-Za-z-]+\.(?:md|json))`", (REPO / "CLAUDE.md").read_text()):
+        assert (REPO / rel).is_file(), rel

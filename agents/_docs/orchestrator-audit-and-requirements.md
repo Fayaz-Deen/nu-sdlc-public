@@ -1,6 +1,6 @@
 # Orchestrator Audit & Enhancement Requirements
 
-Doc-Status: REQ-1..5, 9..15 implemented 2026-09-19 (REQ-6 done via Stage 13 prompt; REQ-7 partly). See the logs at the end.
+Doc-Status: REQ-1..15 implemented 2026-09-19. Iterative validation loop, passes 4-8, logged at the end.
 
 ## Decision: `faylo/orchestrator.py` is deprecated
 
@@ -401,3 +401,31 @@ available if finer control is wanted later.
 
 Verified after: 231 tests; scan PASS; gate PASS; installed layout carries the new frontmatter; the
 hook blocks a subagent-shaped payload; SessionStart resolves the root from a subdirectory.
+
+## Passes 7-8 (2026-09-19) -- the open list, and bugs found by running the prompts' own instructions
+
+Pass 7 ran every instruction the prompts give against the CLI and the repo, then attacked the
+additions of passes 3-6:
+- `faylo route` on an epic crashed (`only stories transition`) -- Stage 05's own instruction was
+  unexecutable on exhaustion. Now defers without transitioning a non-story.
+- 12 concurrent `faylo decision defer` stored 5. `decisions.jsonl` is read-modify-write; now
+  under an `fcntl` lock (stdlib; no-op where unavailable). 16 threads -> 16 rows, tested.
+- A non-integer `max_stories_per_run` was silently swallowed; `load_config` validates it and
+  `operator_signoff_for`.
+- `faylo-accessibility-engineer.md` was instructed to run `faylo log` without Bash.
+- CLAUDE.md referenced `AGENT-CONTRACT-SPEC.md` and `WORKFLOW-STAGE-MAPPING.md`, neither of which
+  existed. The spec now exists (frontmatter contract + the canonical conduct block); the mapping
+  reference points at `stage-registry.json`. A test checks every `_contracts/` reference resolves.
+- The two remaining hand-edits became CLI calls: `faylo tier <id> <tier>` (refuses to loosen, logs
+  itself) and `faylo depends <id> --on ...` (closes the Stage 08 gap noted in pass 3). Prompts and
+  agents updated; the hook still blocks a hand-edit that would loosen.
+- REQ-8 closed: the conduct block is defined once in AGENT-CONTRACT-SPEC.md and `faylo scan` fails
+  any agent whose `## Rules` does not end with it verbatim -- one source, drift caught in the gate.
+- `maxTurns` on every agent (120 coordinators / 80 leaf) as a spend bound with a safe failure mode
+  (stop -> `faylo route` -> bounded retry -> Blocked -> human). Chosen without run data; documented
+  as tunable from `faylo history`.
+Pass 8 swept docs and prompts for drift after the CLI grew: README lacked `depends`, and had
+hard-coded test counts that had drifted three times -- counts removed, verbs documented.
+
+Verified: 238 tests; scan PASS (now 5 checks); gate PASS; e2e on a fresh install with `depends`
+and `tier` in the flow.

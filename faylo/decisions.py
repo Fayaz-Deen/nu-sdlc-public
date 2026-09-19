@@ -7,6 +7,7 @@ A story with an open decision cannot reach Done (gate invariant).
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 
@@ -16,6 +17,26 @@ from .ids import new_id
 
 def _path(root: Path) -> Path:
     return state_root(root) / "decisions.jsonl"
+
+
+@contextlib.contextmanager
+def _locked(root: Path):
+    """Serialises read-modify-write of decisions.jsonl. Two agents (or a
+    hook and an agent) deferring at once would otherwise lose a row.
+    fcntl is POSIX-only; on platforms without it the lock is a no-op."""
+    lock = state_root(root) / ".ledger" / "decisions.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        import fcntl
+    except ImportError:  # pragma: no cover
+        yield
+        return
+    with lock.open("a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
 
 
 def load(root: Path) -> list[dict]:
@@ -37,21 +58,23 @@ def defer(root: Path, story_id: str, question: str, options: list[str], *, asked
     row = {"id": new_id("decision"), "story": story_id, "question": question, "options": options,
            "asked_by": asked_by, "asked": date or today(), "status": "open", "answer": None,
            "answered_by": None, "answered": None}
-    rows = load(root)
-    rows.append(row)
-    _save(root, rows)
+    with _locked(root):
+        rows = load(root)
+        rows.append(row)
+        _save(root, rows)
     return row
 
 
 def resolve(root: Path, decision_id: str, answer: str, *, by: str, date: str | None = None) -> dict:
-    rows = load(root)
-    for r in rows:
-        if r["id"] == decision_id:
-            if r["status"] != "open":
-                raise SystemExit(f"{decision_id} already resolved")
-            r.update(status="resolved", answer=answer, answered_by=by, answered=date or today())
-            _save(root, rows)
-            return r
+    with _locked(root):
+        rows = load(root)
+        for r in rows:
+            if r["id"] == decision_id:
+                if r["status"] != "open":
+                    raise SystemExit(f"{decision_id} already resolved")
+                r.update(status="resolved", answer=answer, answered_by=by, answered=date or today())
+                _save(root, rows)
+                return r
     raise SystemExit(f"no decision {decision_id}")
 
 

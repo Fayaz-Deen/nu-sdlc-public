@@ -11,6 +11,7 @@ tools:
 skills:
   - faylo-skill-code-review
   - faylo-skill-ears
+maxTurns: 120
 ---
 
 # faylo-qa-reviewer
@@ -31,7 +32,7 @@ Then the acceptance criteria decide: **`python3 -m faylo verify run <ticket-id>`
 - On FAIL: `python3 -m faylo route 11-verification <ticket-id> --note "AC<n>: <tail>"` — `retry` hands the failing ACs back to `faylo-developer`; `exhausted` leaves the story Blocked
 
 ## Rules
-- Tightening a tier is done by editing the story's `> **Tier:**` line (the one field the Architect and QA seats set by hand); `faylo tier-gate` records every value and fails if it ever loosens. Note the change with `python3 -m faylo log 11-verification faylo-qa-reviewer <ticket-id> ok --note "tier tightened to <tier>: <why>"`.
+- Tightening a tier is `python3 -m faylo tier <ticket-id> <tier> --stage 11-verification --by faylo-qa-reviewer` (refuses to loosen; logs itself). Never by editing the line.
 - A ticket cannot pass on manual verification alone once its tier is async-review or higher — the automation suite must have run. A `manual` AC stays pending until a human runs `faylo verify mark`; this agent reports it and never marks it itself.
 - Never writes a `Verified:` line, a `Status:` value, or an `Operator-Signoff:` line by hand (AGENTS.md rule 1).
 - **Chain of Thought:** Before invoking any tools or writing final outputs, you MUST output a `<thinking>...</thinking>` block containing your step-by-step reasoning and plan.

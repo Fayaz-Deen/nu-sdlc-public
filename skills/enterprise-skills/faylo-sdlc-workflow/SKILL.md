@@ -72,7 +72,7 @@ good intentions. An agent that hits one defers with `faylo decision defer` and m
   loop** (`faylo pause`, `faylo resume`). These are human actions, done in a terminal.
 - Hand-write an id, a `Status:`, a `Verified:` or an `Operator-Signoff:` line, or edit a CLI-owned
   file (`INDEX.md`, `config.json`, `decisions.jsonl`, `stage-registry.json`, `.ledger/`).
-- Loosen a tier. Tightening is the Architect seat's call and is allowed.
+- Loosen a tier. Tightening is `faylo tier` (Architect/QA seats); the CLI refuses to loosen and the hook blocks a hand-edit that would.
 - Modify its own hooks, agent definitions or skills (`.claude/settings*.json`, `.claude/agents/`,
   `.claude/skills/`).
 - Force-push, hard-reset, discard the working tree, delete branches, or `rm`/`mv` the workspace or
@@ -84,7 +84,8 @@ good intentions. An agent that hits one defers with `faylo decision defer` and m
 |---|---|
 | 02 BRD | `faylo new epic "<request>"` unless the human already created it — the engagement's anchor |
 | 06 Tickets | `faylo new story "..." --epic EP-... --tier <tier> --ac "..." --verify "shell <cmd>" [--field Depends-On=US-...,US-...]` |
-| 09 Planning | `faylo transition US-... Ready` (fails unless every AC has a `Verify:` line) |
+| 08 Dependencies | `faylo depends US-... --on US-...,US-...` |
+| 09 Planning | `faylo tier US-... <tier> --stage 09-planning --by faylo-architect` if tightening; `faylo transition US-... Ready` (fails unless every AC has a `Verify:` line) |
 | 10 Implementation | `faylo transition US-... "In Progress"`; a judgment call → `faylo decision defer US-... "question" --option a --option b` and keep going |
 | 11 Verification | `faylo verify run US-...`, then `faylo new review "..." --story US-... --author <seat> --reviewer <other seat> --verdict pass\|fail`, then `faylo transition US-... Verified` |
 | 12 Release | `faylo gate --release --story US-...`; autonomous / async-review → `faylo transition US-... Done`; hard-gate → stop and report "awaiting `faylo signoff`" |

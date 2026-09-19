@@ -4,6 +4,7 @@ description: Writes and runs the automated test suite for a ticket, at Verificat
 tools: Read, Write, Edit, Bash, Grep, Glob
 skills:
   - faylo-skill-testing-pyramid
+maxTurns: 80
 ---
 
 # faylo-qa-automation-engineer

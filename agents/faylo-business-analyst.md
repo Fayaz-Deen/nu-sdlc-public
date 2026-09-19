@@ -2,6 +2,7 @@
 name: faylo-business-analyst
 description: Runs the optional tier-gated clarifying interview and derives the FRD's edge cases from the PRD.
 tools: Read, Write, Grep, Glob
+maxTurns: 80
 ---
 
 # faylo-business-analyst

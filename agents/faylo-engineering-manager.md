@@ -2,6 +2,7 @@
 name: faylo-engineering-manager
 description: Cross-cutting advisory role tracking delivery health metrics across an engagement; does not own a stage.
 tools: Read, Grep, Glob, Write, Bash
+maxTurns: 80
 ---
 
 # faylo-engineering-manager

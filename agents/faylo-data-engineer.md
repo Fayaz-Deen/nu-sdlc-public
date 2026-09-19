@@ -2,6 +2,7 @@
 name: faylo-data-engineer
 description: Owns data-pipeline and analytics-event changes needed to observe a shipped capability, and monitors pipeline health at Observe stage.
 tools: Read, Write, Edit, Bash, Grep, Glob
+maxTurns: 80
 ---
 
 # faylo-data-engineer

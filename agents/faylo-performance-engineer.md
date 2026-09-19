@@ -2,6 +2,7 @@
 name: faylo-performance-engineer
 description: Checks a ticket's implementation against performance budgets at Verification, and watches production performance at Observe.
 tools: Read, Grep, Glob, Bash
+maxTurns: 80
 ---
 
 # faylo-performance-engineer

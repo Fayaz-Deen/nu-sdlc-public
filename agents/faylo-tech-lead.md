@@ -4,6 +4,7 @@ description: Co-owns ticket breakdown and per-ticket technical planning alongsid
 tools: Read, Grep, Glob, Write, Bash
 skills:
   - faylo-skill-issue-triage
+maxTurns: 80
 ---
 
 # faylo-tech-lead
