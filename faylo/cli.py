@@ -151,7 +151,14 @@ def cmd_gate(a) -> int:
 
 
 def cmd_run(a) -> int:
-    orchestrator.run(Path(a.root), epic_id=getattr(a, 'epic', None), continuous=getattr(a, 'continuous', False))
+    orchestrator.run(
+        Path(a.root), 
+        epic_id=getattr(a, 'epic', None), 
+        continuous=getattr(a, 'continuous', False),
+        fast=getattr(a, 'fast', False),
+        model=getattr(a, 'model', None),
+        interval=getattr(a, 'interval', 15)
+    )
     return 0
 
 
@@ -191,7 +198,13 @@ def build() -> argparse.ArgumentParser:
 
     p = sp.add_parser("tier-gate", help="tier monotonicity check"); p.set_defaults(f=cmd_tier_gate)
     p = sp.add_parser("gate", help="all invariants; --release adds re-verify and sign-off"); p.add_argument("--release", action="store_true"); p.set_defaults(f=cmd_gate)
-    p = sp.add_parser("run", help="execute the multi-agent orchestrator"); p.add_argument("--epic", help="Optional Epic ID to focus on"); p.add_argument("--continuous", action="store_true", help="Run the orchestrator continuously as a daemon"); p.set_defaults(f=cmd_run)
+    p = sp.add_parser("run", help="execute the multi-agent orchestrator")
+    p.add_argument("--epic", help="Optional Epic ID to focus on")
+    p.add_argument("--continuous", action="store_true", help="Run the orchestrator continuously as a daemon")
+    p.add_argument("--fast", action="store_true", help="Run with faster execution settings (lighter model, shorter sleep)")
+    p.add_argument("--model", help="Specify a custom model (e.g., gemini-3.7-flash)")
+    p.add_argument("--interval", type=int, default=15, help="Continuous mode polling interval in seconds")
+    p.set_defaults(f=cmd_run)
     return ap
 
 

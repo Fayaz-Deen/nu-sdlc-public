@@ -64,7 +64,7 @@ def _load_subagents(agents_dir: Path) -> list:
         )
     return subagents
 
-def run(root_dir: Path, epic_id: str = None, continuous: bool = False) -> None:
+def run(root_dir: Path, epic_id: str = None, continuous: bool = False, fast: bool = False, model: str = None, interval: int = 15) -> None:
     if not Agent:
         print("Error: google.antigravity SDK is not installed. Run: pip install google-antigravity")
         return
@@ -74,9 +74,9 @@ def run(root_dir: Path, epic_id: str = None, continuous: bool = False) -> None:
         subagents = _load_subagents(agents_dir)
         allowed_subagent_names = [sa.name for sa in subagents]
         
-        config = LocalAgentConfig(
-            subagents=subagents,
-            capabilities=types.CapabilitiesConfig(
+        config_kwargs = {
+            "subagents": subagents,
+            "capabilities": types.CapabilitiesConfig(
                 enable_subagents=True,
                 max_subagent_depth=3,
                 allowed_subagents=allowed_subagent_names,
@@ -88,7 +88,20 @@ def run(root_dir: Path, epic_id: str = None, continuous: bool = False) -> None:
                     write_shared_memory
                 ]
             )
-        )
+        }
+        
+        final_model = model
+        final_interval = interval
+        if fast:
+            if not final_model:
+                final_model = "gemini-2.5-flash"
+            if interval == 15:
+                final_interval = 5
+                
+        if final_model:
+            config_kwargs["model"] = final_model
+            
+        config = LocalAgentConfig(**config_kwargs)
         
         print(f"Starting Fully Autonomous AI-SDLC Orchestrator with {len(subagents)} loaded agents.")
         
@@ -105,7 +118,7 @@ Epic ID to focus on (if any): {epic_id or 'all open work'}.
                 while True:
                     response = await agent.chat(base_prompt + "\n\nReview the latest state and continue processing.")
                     print(await response.text())
-                    await asyncio.sleep(15)
+                    await asyncio.sleep(final_interval)
             else:
                 response = await agent.chat(base_prompt)
                 print("Final Orchestrator Output:")
