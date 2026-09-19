@@ -491,10 +491,17 @@ agent that carries them.
 ## Testing and quality gates
 
 ```bash
+scripts/validate.sh                  # the whole convergence check below, exit 0 = no findings
 python3 -m pytest faylo/tests -q     # state core, ledger, loop, install, scan, hooks, prompt/agent lints
 python3 -m faylo scan                # this repo's agents/skills/seats + secrets
 python3 -m faylo gate                # everything
 ```
+
+`scripts/validate.sh` runs everything that has ever caught a real defect in this repo: the suite in
+both environments (with and without `CLAUDECODE=1`), scan and gate, a cross-check that every
+`faylo` command the prompts and agents name exists and is allowed or blocked by the hook exactly as
+intended, a stale-text sweep, registry consistency, and a fresh install with a hard-gate story
+driven end to end — including an agent's refused sign-off and a human's accepted one.
 
 `faylo/tests/test_memory_scan.py::test_real_repo_passes_scan` runs `scan` against this repo's own
 `agents/` — any agent file that regresses fails the suite. Suggested CI: the three commands above,

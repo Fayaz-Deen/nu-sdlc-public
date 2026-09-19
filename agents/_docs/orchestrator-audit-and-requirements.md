@@ -452,3 +452,19 @@ depends` rejects cycles; `next` reports both as awaiting-human; `gate` flags unk
 invalid `Status:` is skipped by `next` and reported.
 
 Stable: 255 tests x4 in both environments; reinstall is a no-op; scan PASS (5 checks); gate PASS.
+
+## Pass 10 (2026-09-19) -- convergence
+
+Every check that found a real defect in passes 4-9, run together: 0 findings (the one hit was the
+README's Status section recording that the orchestrator was removed -- history, exempted). Captured
+as `scripts/validate.sh` so the loop is one command from now on. The loop's stopping rule was met:
+a full pass with nothing to fix.
+
+What "stable and complete" means here, precisely: every instruction in every prompt and agent file
+maps to a CLI verb that exists and is allowed or blocked by the hook as intended; the human-only
+boundary holds in the hook and in the code paths under the environment Claude Code actually sets;
+the loop cannot report done with work open, cannot retry unboundedly, and resumes from the ledger;
+the installed layout is what Claude Code discovers; state survives truncated, garbage and
+concurrent writes; and the suite passes identically inside and outside Claude Code. What it does
+not mean: a live Claude Code run has been observed. That remains the next step, and
+`scripts/validate.sh` is what to run after it.

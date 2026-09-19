@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# The convergence check from the validation loop (agents/_docs/orchestrator-audit-and-requirements.md).
+# Runs everything that has ever caught a real defect, in one command. Exit 0 = no findings.
+set -u; cd "$(dirname "$0")/.."; F=0
+bad(){ echo "  FINDING: $1"; F=$((F+1)); }
+echo "== tests, both environments =="
+for e in "env -u CLAUDECODE" "env CLAUDECODE=1"; do r=$($e python3 -m pytest faylo/tests -q -p no:cacheprovider 2>&1 | tail -1); echo "  $e: $r"; echo "$r" | grep -qE "failed|error" && bad "tests ($e)"; done
+echo "== scan + gate =="; python3 -m faylo scan | tail -1 | sed 's/^/  /'; python3 -m faylo gate | tail -1 | sed 's/^/  /'
+python3 -m faylo scan >/dev/null && python3 -m faylo gate >/dev/null || bad "scan/gate"
+echo "== prompts and agents only name CLI verbs that exist; human-only verbs block, others allow =="
+python3 - <<'PYEOF' || bad "prompt/CLI/hook consistency"
+import re, pathlib, sys; sys.path.insert(0, ".")
+from faylo import cli; from faylo._hooks import block_handwritten_state as h
+verbs = set(cli.build()._subparsers._group_actions[0].choices); problems = []
+files = list(pathlib.Path("skills/enterprise-skills/faylo-sdlc-workflow").rglob("*.md")) + list(pathlib.Path("agents").glob("faylo-*.md")) + [pathlib.Path("README.md")]
+for p in files:
+    for m in re.finditer(r"`((?:python3 -m )?faylo ([a-z-]+)[^`]*)`", p.read_text()):
+        if m.group(2) not in verbs: problems.append(f"{p.name}: unknown verb {m.group(2)}")
+        c = m.group(1); c = c if c.startswith("python3") else "python3 -m " + c
+        rc, _ = h.decide({"tool_name": "Bash", "tool_input": {"command": c}})
+        if (rc == 2) != bool(re.search(r"faylo (decision resolve|verify mark|signoff|pause|resume)\b", c)): problems.append(f"{p.name}: hook mismatch on {c[:50]}")
+print("  " + ("; ".join(problems) if problems else "consistent")); sys.exit(1 if problems else 0)
+PYEOF
+echo "== stale text (excluding the Status section's history) =="
+g=$(grep -rnE "audit (trail|log)|ships silently|editing (that|the) line directly|WORKFLOW-STAGE-MAPPING|[0-9]+ tests" README.md CLAUDE.md AGENTS.md agents/faylo-*.md agents/_contracts skills/enterprise-skills 2>/dev/null | grep -v "nothing ships silently")
+[ -z "$g" ] && echo "  none" || { echo "$g" | head; bad "stale text"; }
+echo "== registry consistent with agents and stage prompts =="
+python3 - <<'PYEOF' || bad "registry"
+import json, re, pathlib, sys
+reg = json.load(open("agents/_contracts/stage-registry.json")); agents = {p.stem for p in pathlib.Path("agents").glob("faylo-*.md")}; ok = True
+for s in reg["stages"]:
+    ok &= all(a in agents for a in re.findall(r"faylo-[a-z-]+", s["agent"])) and pathlib.Path(f"skills/enterprise-skills/faylo-sdlc-workflow/stages/{s['stage']}.md").exists()
+for t in reg["triggers"].values(): ok &= all(t[k] in agents for k in ("on_fail", "on_new_work_item") if k in t)
+print("  consistent" if ok else "  INCONSISTENT"); sys.exit(0 if ok else 1)
+PYEOF
+echo "== fresh install + end-to-end with a hard-gate story =="
+T=$(mktemp -d); ( cd "$T" && git init -q . && env -u PYTHONPATH python3 -m faylo init --product t >/dev/null ) || bad "init"
+id(){ python3 -c "import json,sys;print(json.load(sys.stdin)['id'])"; }; fa(){ ( cd "$T" && env -u CLAUDECODE python3 -m faylo "$@" ); }
+EP=$(fa new epic E | id); A=$(fa new story A --epic "$EP" --tier hard-gate --ac a --verify "shell true" | id)
+fa transition "$A" Ready >/dev/null; fa transition "$A" "In Progress" >/dev/null; fa verify run "$A" >/dev/null
+fa new review r --story "$A" --author faylo-backend-engineer --reviewer faylo-qa-reviewer --verdict pass >/dev/null; fa transition "$A" Verified >/dev/null
+fa next >/dev/null; [ $? -eq 3 ] || bad "hard-gate story handed to an agent"
+( cd "$T" && CLAUDECODE=1 python3 -m faylo signoff "$A" --by agent >/dev/null 2>&1 ) && bad "agent signed off"
+fa signoff "$A" --by human >/dev/null && fa gate --release --story "$A" >/dev/null && fa transition "$A" Done >/dev/null || bad "human release path"
+fa next >/dev/null; [ $? -eq 4 ] || bad "not all-done after release"
+fa gate >/dev/null || bad "product gate"; rm -rf "$T"; echo "  ok"
+echo "== RESULT: $F finding(s) =="; exit $F
