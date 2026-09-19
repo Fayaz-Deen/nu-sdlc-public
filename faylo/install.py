@@ -22,6 +22,7 @@ and .claude/settings*.json for that reason).
 from __future__ import annotations
 
 import filecmp
+import os
 import shutil
 from pathlib import Path
 
@@ -32,11 +33,20 @@ WORKFLOW_SRC = Path("skills") / "enterprise-skills" / "faylo-sdlc-workflow"
 WORKFLOW_DST_NAME = "faylo-sdlc"
 
 
+def _is_checkout(p: Path) -> bool:
+    return (p / "agents").is_dir() and (p / WORKFLOW_SRC / "SKILL.md").is_file()
+
+
 def assets_root() -> Path | None:
-    """The faylo-sdlc checkout this package was imported from, if it still
-    has the sources beside it (editable install or PYTHONPATH)."""
+    """Where agents/ and skills/ live. In order: $FAYLO_ASSETS (set by
+    scripts/install-global.sh, so a non-editable install still finds them),
+    the checkout this package was imported from (editable install or
+    PYTHONPATH), else None."""
+    env = os.environ.get("FAYLO_ASSETS")
+    if env and _is_checkout(Path(env).expanduser()):
+        return Path(env).expanduser().resolve()
     p = Path(__file__).resolve().parent.parent
-    return p if (p / "agents").is_dir() and (p / WORKFLOW_SRC / "SKILL.md").is_file() else None
+    return p if _is_checkout(p) else None
 
 
 def _copy_file(src: Path, dst: Path) -> bool:
@@ -58,7 +68,7 @@ def install(root: Path, assets: Path | None = None, *, with_hooks: bool = True) 
     root = Path(root)
     if assets is not None:
         assets = Path(assets)
-        if not ((assets / "agents").is_dir() and (assets / WORKFLOW_SRC / "SKILL.md").is_file()):
+        if not _is_checkout(assets):
             raise SystemExit(f"{assets}: not a faylo-sdlc checkout (expected agents/ and {WORKFLOW_SRC}/SKILL.md)")
     else:
         assets = assets_root()

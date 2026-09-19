@@ -327,15 +327,17 @@ logs a `fail` event instead of stalling. Stage 13's findings re-enter the pipeli
 ### 1. Install `faylo` once per machine
 
 ```bash
-git clone https://github.com/Fayaz-Deen/ADLC.git faylo-sdlc
-cd faylo-sdlc
-pip install -e .          # zero runtime dependencies; gives you `python3 -m faylo` and `faylo` everywhere
-python3 -m pytest faylo/tests -q
+git clone https://github.com/Fayaz-Deen/ADLC.git ~/faylo-sdlc
+~/faylo-sdlc/scripts/install-global.sh
 ```
 
-Prefer no install? `export PYTHONPATH=/path/to/faylo-sdlc` works for a shell, but hooks and CI won't
-see it — `pip install -e .` is the supported path
-(`agents/_docs/decision-0001-packaging.md`).
+That does an editable install (pipx if you have it, else `pip --user`; handles Homebrew's
+externally-managed Python), puts `faylo` on your PATH, sets `FAYLO_ASSETS` so `faylo init` finds
+the agents and skills from anywhere, and verifies with a smoke `init` in a temp directory. Because
+it's editable, `git pull` in the checkout updates the tool. Zero runtime dependencies.
+
+Manual alternative: `pip install -e ~/faylo-sdlc` (`agents/_docs/decision-0001-packaging.md`).
+`PYTHONPATH` works for one shell but hooks and CI won't see it.
 
 ### 2. Initialise a product repo
 
