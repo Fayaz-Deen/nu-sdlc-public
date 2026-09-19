@@ -29,8 +29,8 @@
     "11-verification": ["faylo-qa-automation-engineer", "faylo-appsec-engineer (conditional)", "faylo-pentest-engineer (hard-gate only)", "faylo-performance-engineer", "faylo-accessibility-engineer (conditional)"],
     "12-release": ["faylo-devops-engineer", "faylo-cloud-engineer (conditional)", "faylo-release-manager", "faylo-data-engineer (conditional)"]
   },
+  "triggers_doc": "on_fail: which agent a stage's orchestrating skill re-invokes when that stage's `faylo` command exits non-zero, instead of stalling. on_new_work_item: where Stage 13 output re-enters the pipeline. Log every trigger firing with `faylo log <stage> <agent> <artifact-id> deferred|fail` so faylo-engineering-manager's rework-rate query reflects it.",
   "triggers": {
-    "_comment": "on_fail: which agent a stage's orchestrating skill re-invokes when that stage's `faylo` command exits non-zero, instead of stalling. on_new_work_item: where Stage 13 output re-enters the pipeline. Log every trigger firing with `faylo log <stage> <agent> <artifact-id> deferred|fail` so faylo-engineering-manager's rework-rate query reflects it.",
     "05-architecture": {"on_fail": "faylo-tech-lead"},
     "10-implementation": {"on_fail": "faylo-developer"},
     "11-verification": {"on_fail": "faylo-developer"},

@@ -1,6 +1,6 @@
 # Orchestrator Audit & Enhancement Requirements
 
-Doc-Status: REQ-1/2/3(partial)/5/9/10/11/12 implemented 2026-09-19. See "Implementation log" at the end.
+Doc-Status: REQ-1/2/3(partial)/5/9/10/11/12 implemented and self-reviewed 2026-09-19. See "Implementation log" and "Self-review corrections" at the end.
 
 ## Decision: `faylo/orchestrator.py` is deprecated
 
@@ -194,13 +194,10 @@ Completed in this pass:
   fails if any `agents/faylo-*.md` in this repo has an Outputs/tools mismatch again.
 - `.gitignore` added (`__pycache__/`, `*.pyc`, `.DS_Store`, `.pytest_cache/`) -- these were
   showing as untracked noise in `git status` every session.
-- Verified: `python3 -m pytest faylo/tests -q` -> 37 passed. `python3 -m faylo scan` -> PASS.
-  `python3 -m faylo gate` -> PASS.
+- Verified at first pass: 37 tests, scan PASS, gate PASS. Superseded by the self-review below (89 tests).
 
 Not done in this pass (tracked as follow-up, not started without explicit approval per this repo's
 design-before-code convention):
-- README.md still markets `faylo/orchestrator.py`/the Google Antigravity SDK as the primary
-  mechanism -- it now describes a deleted file and should be rewritten to describe the native path.
 - REQ-6 (Stage 13 -> Stage 01 concrete creation call, beyond the `triggers.on_new_work_item` pointer
   added here), REQ-7 (stage-file vs agent-file conflicts, e.g. `stages/12-release.md` vs
   `faylo-release-agent.md`), REQ-8 (de-duplicating the ~13%-boilerplate CoT/Output-Constraints block
@@ -208,3 +205,57 @@ design-before-code convention):
 - The remaining ~21 agent files were not individually re-audited beyond what `faylo scan` checks
   (tool/output coverage); a fuller pass against AGENTS.md rule-citation (REQ-2) for every stage-owning
   agent, not just the ones scan caught, is still open.
+
+## Self-review corrections (2026-09-19, second pass)
+
+A fresh read of the first pass found eleven defects. All fixed, each with a test.
+
+1. `memory.cycle_time_by_stage` converted UTC timestamps with `time.mktime` (local time) -- wrong
+   across a DST boundary. Now `calendar.timegm`; test spans the 2026-03-08 US switch.
+2. `memory.read_events` tolerated malformed JSON but not valid JSON with missing keys -> `KeyError`
+   in `faylo history`. Reader now validates shape (required keys, known outcome, parseable ts) and
+   skips anything else.
+3. `memory.log_event` silently created a state root. The `SessionEnd` hook would therefore have
+   written `faylo-sdlc/.ledger/` into this conventions repo. It now refuses unless
+   `faylo-sdlc/config.json` exists -- only `faylo init` creates delivery state.
+4. `scan.check_hand_written_state_lines` matched plain `Status:` but not the real artifact form
+   `> **Status:**` / `- **Verified:**`. Regex now covers both. `agents/_docs/` and
+   `agents/_templates/` are exempt (a template legitimately models the field).
+5. `scan.check_secrets` walked and fully read every file under root -- `faylo gate` runs before
+   every commit in product repos, which can be large. Now `git ls-files` (tracked + untracked, not
+   ignored) when in a checkout, else a walk with a fixed exclusion list; 2 MiB cap; NUL sniff for
+   binaries. Added `github_pat_`, Google, Slack and `sk-ant-` patterns; each match is labelled.
+6. The `PreToolUse` hook matched only `Bash`. An agent editing `> **Status:**` with the Edit tool
+   -- the likeliest path -- bypassed it. Now `Bash|Edit|Write|MultiEdit`: blocks a protected line
+   or id header written under a state root, and any edit to a CLI-owned file (INDEX.md,
+   config.json, decisions.jsonl, .ledger/). Bash check now requires a write idiom, so
+   `echo "Status:"` with no redirection and `grep Status` are allowed while `tee`, heredocs and
+   `perl -pi` are caught. Tier is deliberately unprotected (AGENTS.md rule 2). Non-2 exits are
+   normalised to 0 so a repo where `faylo` isn't importable fails open. 29 hook tests.
+7. `faylo-architect.md` said "never a hand-typed `Tier:` line" -- wrong: rule 1 protects
+   id/Status/Verified/Operator-Signoff, and rule 2 has the Architect seat set Tier directly, with
+   `faylo tier-gate` enforcing monotonicity. Also the Stage 09 `faylo transition ... Ready` had been
+   assigned to `faylo-tech-lead`, which is skipped on most tickets -> nobody would run it. Now owned
+   by `faylo-architect` (present on every ticket at 09); tech-lead is advisory and logs its pass.
+   A contrived rule-6 clause was removed from `faylo-security-architect.md`.
+8. Hooks lived only in this Layer-1 repo, where the pipeline never runs. `faylo/hooks.py` now
+   defines them once; `faylo init` (and `faylo hooks install`) installs them into the product repo,
+   merging idempotently with any existing `.claude/settings.json` and refusing to clobber invalid
+   JSON. This repo's own settings file is generated from the same definition.
+9. `stage-registry.json` had a `_comment` key inside `triggers`; moved to a top-level
+   `triggers_doc` so the map contains only stages.
+10. README.md documented the deleted orchestrator and the Antigravity SDK as the primary mechanism.
+    Rewritten to describe what exists.
+11. `history --summary` read the ledger twice; `memory.summary()` reads once.
+
+Verified after the second pass: `python3 -m pytest faylo/tests -q` -> 89 passed;
+`python3 -m faylo scan` -> PASS; `python3 -m faylo gate` -> PASS; an end-to-end dry run in a
+scratch product repo (`init` -> `new epic` -> `new story` -> `log started` -> `transition Ready` ->
+`transition "In Progress"` -> `verify run` -> `log ok` -> `history --summary` -> `gate`) passes,
+and the installed hook blocks a real Edit of `> **Status:**` on the created story (exit 2) while
+allowing a `- **Verify:**` edit (exit 0).
+
+Still open: REQ-6 beyond the `on_new_work_item` pointer, REQ-7 (stage-file vs agent-file
+conflicts), REQ-8 (boilerplate de-dup), a rule-citation pass over the ~21 agent files `faylo scan`
+had no reason to touch, and a decision record on packaging (`pyproject.toml` vs the documented
+`PYTHONPATH`) -- AGENTS.md rule 8 asks for a decision record before adding anything to `faylo/`.

@@ -1,10 +1,11 @@
+import json
 import sys
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from faylo import cli, memory, scan  # noqa: E402
+from faylo import cli, hooks, memory, scan  # noqa: E402
 
 
 @pytest.fixture
@@ -19,8 +20,7 @@ def test_log_event_appends_and_reads_back(root):
     memory.log_event(root, "10-implementation", "faylo-developer", "US-1", "started")
     memory.log_event(root, "10-implementation", "faylo-developer", "US-1", "ok", note="done")
     events = memory.read_events(root)
-    assert len(events) == 2
-    assert events[-1]["outcome"] == "ok"
+    assert [e["outcome"] for e in events] == ["started", "ok"]
     assert events[-1]["note"] == "done"
 
 
@@ -29,73 +29,146 @@ def test_log_event_rejects_unknown_outcome(root):
         memory.log_event(root, "10-implementation", "faylo-developer", "US-1", "bogus")
 
 
-def test_read_events_filters(root):
+def test_log_event_refuses_uninitialised_root(tmp_path):
+    """Logging must never create delivery state on its own -- only `faylo init` does."""
+    with pytest.raises(SystemExit):
+        memory.log_event(tmp_path, "05-architecture", "faylo-architect", "US-1", "ok")
+    assert not (tmp_path / "faylo-sdlc").exists()
+
+
+def test_read_events_filters_and_limit(root):
     memory.log_event(root, "05-architecture", "faylo-architect", "US-1", "ok")
     memory.log_event(root, "10-implementation", "faylo-developer", "US-2", "fail")
+    memory.log_event(root, "10-implementation", "faylo-developer", "US-3", "ok")
     assert len(memory.read_events(root, stage="05-architecture")) == 1
-    assert len(memory.read_events(root, agent="faylo-developer")) == 1
+    assert len(memory.read_events(root, agent="faylo-developer")) == 2
     assert len(memory.read_events(root, artifact_id="US-2")) == 1
+    assert [e["artifact_id"] for e in memory.read_events(root, limit=1)] == ["US-3"]
+
+
+def test_read_events_skips_bad_json_and_malformed_events(root):
+    memory.log_event(root, "05-architecture", "faylo-architect", "US-1", "ok")
+    p = memory._events_path(root)
+    with p.open("a") as f:
+        f.write("not json\n")
+        f.write(json.dumps({"stage": "x"}) + "\n")                       # missing keys
+        f.write(json.dumps({"ts": "nope", "stage": "s", "agent": "a", "outcome": "ok"}) + "\n")  # bad ts
+        f.write(json.dumps({"ts": "2026-01-01T00:00:00Z", "stage": "s", "agent": "a", "outcome": "weird"}) + "\n")
+        f.write("[1,2,3]\n")
+    memory.log_event(root, "05-architecture", "faylo-architect", "US-2", "ok")
+    assert len(memory.read_events(root)) == 2
+    assert cli.main(["--root", str(root), "history"]) == 0            # must not KeyError
+
+
+def _write(root, ts, stage, artifact, outcome):
+    p = memory._events_path(root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a") as f:
+        f.write(json.dumps({"ts": ts, "stage": stage, "agent": "a", "artifact_id": artifact, "outcome": outcome, "note": ""}) + "\n")
+
+
+def test_cycle_time_is_utc_and_excludes_unfinished(root):
+    _write(root, "2026-03-08T01:59:00Z", "10-implementation", "US-1", "started")
+    _write(root, "2026-03-08T03:01:00Z", "10-implementation", "US-1", "ok")     # spans a US DST switch
+    _write(root, "2026-03-08T03:05:00Z", "10-implementation", "US-2", "started")  # never finishes
+    ct = memory.cycle_time_by_stage(root)
+    assert ct == {"10-implementation": 62 * 60.0}
 
 
 def test_rework_rate_by_stage(root):
     memory.log_event(root, "11-verification", "faylo-qa-reviewer", "US-1", "ok")
     memory.log_event(root, "11-verification", "faylo-qa-reviewer", "US-2", "fail")
-    rates = memory.rework_rate_by_stage(root)
-    assert rates["11-verification"] == 0.5
+    memory.log_event(root, "11-verification", "faylo-qa-reviewer", "US-3", "deferred")  # not terminal
+    assert memory.rework_rate_by_stage(root) == {"11-verification": 0.5}
 
 
-def test_events_survive_a_corrupt_line(root):
-    p = memory._events_path(root)
+def test_summary_reads_once_and_reports_count(root):
+    memory.log_event(root, "05-architecture", "faylo-architect", "US-1", "started")
     memory.log_event(root, "05-architecture", "faylo-architect", "US-1", "ok")
-    with p.open("a") as f:
-        f.write("not json\n")
-    memory.log_event(root, "05-architecture", "faylo-architect", "US-2", "ok")
-    assert len(memory.read_events(root)) == 2
+    s = memory.summary(root)
+    assert s["events"] == 2
+    assert "05-architecture" in s["cycle_time_seconds_by_stage"]
 
 
-def test_cli_log_and_history(root, capsys):
-    assert cli.main(["--root", str(root), "log", "05-architecture", "faylo-architect", "US-1", "ok"]) == 0
-    assert cli.main(["--root", str(root), "history"]) == 0
-    out = capsys.readouterr().out
-    assert "faylo-architect" in out
+def test_cli_log_three_and_four_positional_forms(root, capsys):
+    assert cli.main(["--root", str(root), "log", "05-architecture", "faylo-architect", "ok"]) == 0
+    assert cli.main(["--root", str(root), "log", "05-architecture", "faylo-architect", "US-1", "ok", "--note", "n"]) == 0
+    events = memory.read_events(root)
+    assert [e["artifact_id"] for e in events] == ["", "US-1"]
+    assert cli.main(["--root", str(root), "history", "--summary"]) == 0
+    assert '"events": 2' in capsys.readouterr().out
 
 
 # ---------- scan ----------
 
+def _agent(tmp_path, tools, outputs):
+    agents = tmp_path / "agents"
+    agents.mkdir(exist_ok=True)
+    (agents / "faylo-example.md").write_text(
+        f"---\nname: faylo-example\ndescription: x\ntools: {tools}\n---\n\n## Outputs\n{outputs}\n\n## Rules\n- r\n"
+    )
+
+
 def test_scan_flags_missing_writer_tool(tmp_path):
-    agents = tmp_path / "agents"
-    agents.mkdir()
-    (agents / "faylo-example.md").write_text(
-        "---\nname: faylo-example\ndescription: x\ntools: Read, Grep\n---\n\n"
-        "## Outputs\n- `outputs/faylo-example-output.json`\n"
-    )
+    _agent(tmp_path, "Read, Grep", "- `outputs/faylo-example-output.json`")
     errs = scan.check_agent_tool_coverage(tmp_path)
-    assert len(errs) == 1
-    assert "faylo-example.md" in errs[0]
+    assert len(errs) == 1 and "faylo-example.md" in errs[0]
 
 
-def test_scan_passes_when_writer_tool_present(tmp_path):
-    agents = tmp_path / "agents"
-    agents.mkdir()
-    (agents / "faylo-example.md").write_text(
-        "---\nname: faylo-example\ndescription: x\ntools: Read, Grep, Write\n---\n\n"
-        "## Outputs\n- `outputs/faylo-example-output.json`\n"
-    )
+@pytest.mark.parametrize("tools", ["Read, Write", "Read, Edit", "Read, Bash", "Read, MultiEdit"])
+def test_scan_passes_with_any_writer_tool(tmp_path, tools):
+    _agent(tmp_path, tools, "- `outputs/faylo-example-output.json`")
     assert scan.check_agent_tool_coverage(tmp_path) == []
 
 
-def test_scan_flags_hand_written_state_line(tmp_path):
-    agents = tmp_path / "agents"
-    agents.mkdir()
-    (agents / "faylo-example.md").write_text("Status: Done\n")
-    errs = scan.check_hand_written_state_lines(tmp_path)
-    assert len(errs) == 1
+def test_scan_ignores_outputs_that_name_no_file(tmp_path):
+    _agent(tmp_path, "Read", "- A tier decision returned to `faylo-architect`")
+    assert scan.check_agent_tool_coverage(tmp_path) == []
 
 
-def test_scan_flags_secret_pattern(tmp_path):
-    (tmp_path / "leaky.md").write_text("token=ghp_" + "a" * 36)
-    errs = scan.check_secrets(tmp_path)
-    assert len(errs) == 1
+@pytest.mark.parametrize("line", [
+    "Status: Done", "> **Status:** Done", "  - **Verified:** yes (2026-01-01)", "Operator-Signoff: fayaz 2026-01-01",
+])
+def test_scan_flags_state_lines_in_both_forms(tmp_path, line):
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "agents" / "faylo-example.md").write_text(f"# x\n\n{line}\n")
+    assert len(scan.check_hand_written_state_lines(tmp_path)) == 1
+
+
+def test_scan_exempts_docs_and_templates_and_inline_mentions(tmp_path):
+    (tmp_path / "agents" / "_docs").mkdir(parents=True)
+    (tmp_path / "agents" / "_templates").mkdir()
+    (tmp_path / "agents" / "_docs" / "a.md").write_text("Status: draft doc\n")
+    (tmp_path / "agents" / "_templates" / "t.md").write_text("> **Status:** <fill in>\n")
+    (tmp_path / "agents" / "faylo-x.md").write_text("Never hand-write a `Status:` line.\n")
+    assert scan.check_hand_written_state_lines(tmp_path) == []
+
+
+@pytest.mark.parametrize("secret", [
+    "ghp_" + "a" * 36, "github_pat_" + "A1" * 20, "AKIA" + "B" * 16, "sk-ant-" + "x" * 40,
+    "AIza" + "C" * 35, "xoxb-" + "1234567890-abcdef", "-----BEGIN " + "RSA PRIVATE KEY-----",   # split so this file never trips scan
+])
+def test_scan_flags_secret_patterns(tmp_path, secret):
+    (tmp_path / "leaky.md").write_text(f"token={secret}\n")
+    assert len(scan.check_secrets(tmp_path)) == 1
+
+
+def test_scan_skips_binary_and_oversized_and_ignored(tmp_path, monkeypatch):
+    (tmp_path / "bin.dat").write_bytes(b"\0\0ghp_" + b"a" * 36)
+    (tmp_path / "big.txt").write_text("x" * (scan.MAX_BYTES + 1) + "ghp_" + "a" * 36)
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "dep.js").write_text("ghp_" + "a" * 36)
+    assert scan.check_secrets(tmp_path) == []      # no git here -> walk with exclusions
+
+
+def test_scan_uses_git_scope_when_available(tmp_path):
+    import subprocess
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("secrets/\n")
+    (tmp_path / "secrets").mkdir()
+    (tmp_path / "secrets" / "k.txt").write_text("ghp_" + "a" * 36)   # ignored -> not scanned
+    (tmp_path / "src.txt").write_text("clean")
+    assert scan.check_secrets(tmp_path) == []
 
 
 def test_scan_clean_repo_passes(tmp_path):
@@ -104,9 +177,50 @@ def test_scan_clean_repo_passes(tmp_path):
     assert scan.run(tmp_path) == []
 
 
-def test_real_repo_agents_pass_scan():
-    """The actual agents/ directory in this repo must pass -- this is the
-    regression test for the faylo-architect/faylo-security-architect/
-    faylo-tech-lead/faylo-prd-creator tool-grant fixes."""
+def test_real_repo_passes_scan():
+    """This repo's own agents/, skills/, seats/ etc. must pass -- the
+    regression test for the tool-grant fixes and for any future agent file."""
     repo_root = Path(__file__).resolve().parents[2]
     assert scan.check_agent_tool_coverage(repo_root) == []
+    assert scan.check_hand_written_state_lines(repo_root) == []
+
+
+# ---------- hooks install ----------
+
+def test_init_installs_hooks_idempotently(tmp_path):
+    assert cli.main(["--root", str(tmp_path), "init", "--product", "t"]) == 0
+    path = tmp_path / ".claude" / "settings.json"
+    first = path.read_text()
+    assert "block_handwritten_state" in first
+    assert cli.main(["--root", str(tmp_path), "hooks", "install"]) == 0
+    assert path.read_text() == first                                   # no duplicates, no rewrite
+
+
+def test_hooks_merge_preserves_existing(tmp_path):
+    path = tmp_path / ".claude" / "settings.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({
+        "permissions": {"allow": ["Bash(ls:*)"]},
+        "hooks": {"PreToolUse": [{"matcher": "Bash|Edit|Write|MultiEdit", "hooks": [{"type": "command", "command": "echo mine"}]}]},
+    }))
+    _, changed = hooks.install(tmp_path)
+    assert changed
+    s = json.loads(path.read_text())
+    assert s["permissions"] == {"allow": ["Bash(ls:*)"]}
+    cmds = [h["command"] for h in s["hooks"]["PreToolUse"][0]["hooks"]]
+    assert cmds[0] == "echo mine" and any("block_handwritten_state" in c for c in cmds)
+    assert "SessionStart" in s["hooks"] and "SessionEnd" in s["hooks"]
+
+
+def test_init_no_hooks_flag(tmp_path):
+    assert cli.main(["--root", str(tmp_path), "init", "--product", "t", "--no-hooks"]) == 0
+    assert not (tmp_path / ".claude").exists()
+
+
+def test_hooks_install_refuses_invalid_json(tmp_path):
+    path = tmp_path / ".claude" / "settings.json"
+    path.parent.mkdir()
+    path.write_text("{not json")
+    with pytest.raises(SystemExit):
+        hooks.install(tmp_path)
+    assert path.read_text() == "{not json"                             # never clobbered

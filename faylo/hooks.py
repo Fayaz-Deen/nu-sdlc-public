@@ -1,0 +1,103 @@
+"""Claude Code hooks that travel with the pipeline.
+
+The hooks are defined once here and installed into a product repo's
+.claude/settings.json by `faylo init` (and `faylo hooks install`), so every
+repo the pipeline runs in gets them without anyone copying files around.
+This conventions repo's own .claude/settings.json is generated the same
+way, so the two can't drift.
+
+  SessionStart  logs a `session` start event and prints `faylo status`,
+                which Claude Code injects as context -- every session opens
+                knowing the current delivery state.
+  SessionEnd    logs the matching `ok` event, so `faylo history --summary`
+                reports session durations alongside stage cycle times.
+  PreToolUse    (Bash|Edit|Write|MultiEdit) runs
+                faylo._hooks.block_handwritten_state; exit 2 blocks the call.
+                Any other exit is normalised to 0 so an environment where
+                `faylo` isn't importable fails open, not wedged.
+
+Commands are portable (`python3 -m faylo`), so the settings file can be
+committed. They rely on `faylo` being importable from the product repo --
+`export PYTHONPATH=/path/to/faylo-sdlc`, as README.md documents.
+
+Install is idempotent and merges: an existing settings file keeps every
+hook it already had; ours are added only if a hook with the identical
+command is not already present under the same event and matcher.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+SETTINGS_REL = Path(".claude") / "settings.json"
+
+_PRE_TOOL_USE_CMD = (
+    "python3 -m faylo._hooks.block_handwritten_state; rc=$?; "
+    '[ "$rc" -eq 2 ] && exit 2; exit 0'
+)
+
+HOOKS: dict[str, list[dict]] = {
+    "SessionStart": [
+        {"hooks": [{"type": "command", "command":
+            'python3 -m faylo log session claude-code "" started >/dev/null 2>&1; '
+            "python3 -m faylo status 2>/dev/null || true"}]},
+    ],
+    "SessionEnd": [
+        {"hooks": [{"type": "command", "command":
+            'python3 -m faylo log session claude-code "" ok >/dev/null 2>&1 || true'}]},
+    ],
+    "PreToolUse": [
+        {"matcher": "Bash|Edit|Write|MultiEdit",
+         "hooks": [{"type": "command", "command": _PRE_TOOL_USE_CMD}]},
+    ],
+}
+
+
+def _load(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise SystemExit(f"{path}: not valid JSON ({e}); fix or remove it before installing hooks")
+    if not isinstance(data, dict):
+        raise SystemExit(f"{path}: expected a JSON object at top level")
+    return data
+
+
+def merge(settings: dict) -> tuple[dict, bool]:
+    """Returns (merged settings, changed)."""
+    changed = False
+    hooks = settings.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        raise SystemExit("settings 'hooks' is not an object")
+    for event, groups in HOOKS.items():
+        existing_groups = hooks.setdefault(event, [])
+        if not isinstance(existing_groups, list):
+            raise SystemExit(f"settings hooks.{event} is not a list")
+        for group in groups:
+            matcher = group.get("matcher")
+            target = next(
+                (g for g in existing_groups if isinstance(g, dict) and g.get("matcher") == matcher), None
+            )
+            if target is None:
+                existing_groups.append(json.loads(json.dumps(group)))
+                changed = True
+                continue
+            target_hooks = target.setdefault("hooks", [])
+            present = {h.get("command") for h in target_hooks if isinstance(h, dict)}
+            for h in group["hooks"]:
+                if h["command"] not in present:
+                    target_hooks.append(dict(h))
+                    changed = True
+    return settings, changed
+
+
+def install(root: Path) -> tuple[Path, bool]:
+    path = Path(root) / SETTINGS_REL
+    settings, changed = merge(_load(path))
+    if changed or not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    return path, changed

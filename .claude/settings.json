@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -m faylo status 2>/dev/null || true"
+            "command": "python3 -m faylo log session claude-code \"\" started >/dev/null 2>&1; python3 -m faylo status 2>/dev/null || true"
           }
         ]
       }
@@ -15,18 +15,18 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -m faylo log session faylo-sdlc-session \"\" ok --note \"session ended\" 2>/dev/null || true"
+            "command": "python3 -m faylo log session claude-code \"\" ok >/dev/null 2>&1 || true"
           }
         ]
       }
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Edit|Write|MultiEdit",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -m faylo._hooks.block_handwritten_state"
+            "command": "python3 -m faylo._hooks.block_handwritten_state; rc=$?; [ \"$rc\" -eq 2 ] && exit 2; exit 0"
           }
         ]
       }

@@ -4,12 +4,18 @@ faylo-qa-reviewer.md, and the persistence layer session hooks read/write.
 
 One JSON object per line at <state_root>/.ledger/events.jsonl. Never
 rewritten in place -- append only, so a partially-written line from a
-crashed process can't corrupt history before it (the reader skips any
-line that fails to parse, rather than raising).
+crashed process can't corrupt history before it. The reader skips any
+line that isn't a well-formed event (bad JSON, or missing required keys)
+rather than raising, so one bad line never takes down `faylo history`.
+
+Timestamps are UTC (RFC 3339, second precision). Durations are computed
+with calendar.timegm, never time.mktime, so a DST boundary between two
+events does not shift the result.
 """
 
 from __future__ import annotations
 
+import calendar
 import json
 import time
 from pathlib import Path
@@ -18,12 +24,15 @@ from typing import Any
 from . import artifacts
 
 OUTCOMES = ("started", "ok", "fail", "deferred")
+_TS_FMT = "%Y-%m-%dT%H:%M:%SZ"
+_REQUIRED = ("ts", "stage", "agent", "outcome")
+_TERMINAL = ("ok", "fail")
+
+Event = dict[str, Any]
 
 
 def _events_path(root: Path) -> Path:
-    p = artifacts.state_root(root) / ".ledger" / "events.jsonl"
-    p.parent.mkdir(parents=True, exist_ok=True)
-    return p
+    return artifacts.state_root(root) / ".ledger" / "events.jsonl"
 
 
 def log_event(
@@ -33,21 +42,42 @@ def log_event(
     artifact_id: str | None,
     outcome: str,
     note: str = "",
-) -> dict[str, Any]:
-    """Appends one event. outcome should be one of OUTCOMES."""
+) -> Event:
+    """Appends one event. Refuses if `faylo init` has not created the state
+    root: logging is never allowed to create delivery state on its own."""
     if outcome not in OUTCOMES:
         raise SystemExit(f"outcome {outcome!r} not in {OUTCOMES}")
-    event = {
-        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    if not (artifacts.state_root(root) / "config.json").is_file():
+        raise SystemExit(f"no initialised faylo-sdlc/ state root under {Path(root).resolve()} -- run `faylo init` first")
+    event: Event = {
+        "ts": time.strftime(_TS_FMT, time.gmtime()),
         "stage": stage,
         "agent": agent,
         "artifact_id": artifact_id or "",
         "outcome": outcome,
-        "note": note,
+        "note": note or "",
     }
-    with _events_path(root).open("a") as f:
+    p = _events_path(root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a", encoding="utf-8") as f:
         f.write(json.dumps(event, sort_keys=True) + "\n")
     return event
+
+
+def _well_formed(obj: Any) -> Event | None:
+    if not isinstance(obj, dict):
+        return None
+    if any(not isinstance(obj.get(k), str) for k in _REQUIRED):
+        return None
+    if obj["outcome"] not in OUTCOMES:
+        return None
+    try:
+        time.strptime(obj["ts"], _TS_FMT)
+    except ValueError:
+        return None
+    obj.setdefault("artifact_id", "")
+    obj.setdefault("note", "")
+    return obj
 
 
 def read_events(
@@ -56,25 +86,27 @@ def read_events(
     agent: str | None = None,
     artifact_id: str | None = None,
     limit: int | None = None,
-) -> list[dict[str, Any]]:
+) -> list[Event]:
     p = _events_path(root)
     if not p.exists():
         return []
-    out: list[dict[str, Any]] = []
-    with p.open() as f:
+    out: list[Event] = []
+    with p.open(encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if not line:
                 continue
             try:
-                e = json.loads(line)
+                e = _well_formed(json.loads(line))
             except json.JSONDecodeError:
                 continue
-            if stage and e.get("stage") != stage:
+            if e is None:
                 continue
-            if agent and e.get("agent") != agent:
+            if stage and e["stage"] != stage:
                 continue
-            if artifact_id and e.get("artifact_id") != artifact_id:
+            if agent and e["agent"] != agent:
+                continue
+            if artifact_id and e["artifact_id"] != artifact_id:
                 continue
             out.append(e)
     if limit:
@@ -82,33 +114,48 @@ def read_events(
     return out
 
 
-def cycle_time_by_stage(root: Path) -> dict[str, float]:
-    """Seconds between the first 'started' and first terminal (ok/fail) event
-    per (stage, artifact_id) pair, averaged per stage. Pairs that never
-    reached a terminal outcome are excluded, not counted as zero.
-    """
-    events = read_events(root)
+def _epoch(ts: str) -> float:
+    return float(calendar.timegm(time.strptime(ts, _TS_FMT)))
+
+
+def cycle_time_by_stage(root: Path, events: list[Event] | None = None) -> dict[str, float]:
+    """Mean seconds from the first 'started' to the first terminal (ok/fail)
+    event per (stage, artifact_id) pair. Pairs that never reached a terminal
+    outcome are excluded, not counted as zero. Pass `events` to reuse one
+    read across several summaries."""
+    if events is None:
+        events = read_events(root)
     starts: dict[tuple[str, str], float] = {}
     durations: dict[str, list[float]] = {}
     for e in events:
         key = (e["stage"], e["artifact_id"])
-        ts = time.mktime(time.strptime(e["ts"], "%Y-%m-%dT%H:%M:%SZ"))
-        if e["outcome"] == "started" and key not in starts:
-            starts[key] = ts
-        elif e["outcome"] in ("ok", "fail") and key in starts:
-            durations.setdefault(e["stage"], []).append(ts - starts.pop(key))
-    return {stage: sum(vals) / len(vals) for stage, vals in durations.items() if vals}
+        if e["outcome"] == "started":
+            starts.setdefault(key, _epoch(e["ts"]))
+        elif e["outcome"] in _TERMINAL and key in starts:
+            durations.setdefault(e["stage"], []).append(_epoch(e["ts"]) - starts.pop(key))
+    return {s: sum(v) / len(v) for s, v in durations.items() if v}
 
 
-def rework_rate_by_stage(root: Path) -> dict[str, float]:
-    """Fraction of terminal events for a stage that were 'fail', per stage."""
-    events = read_events(root)
+def rework_rate_by_stage(root: Path, events: list[Event] | None = None) -> dict[str, float]:
+    """Fraction of terminal events per stage whose outcome was 'fail'."""
+    if events is None:
+        events = read_events(root)
     totals: dict[str, int] = {}
     fails: dict[str, int] = {}
     for e in events:
-        if e["outcome"] not in ("ok", "fail"):
+        if e["outcome"] not in _TERMINAL:
             continue
         totals[e["stage"]] = totals.get(e["stage"], 0) + 1
         if e["outcome"] == "fail":
             fails[e["stage"]] = fails.get(e["stage"], 0) + 1
     return {s: fails.get(s, 0) / n for s, n in totals.items()}
+
+
+def summary(root: Path) -> dict[str, Any]:
+    """One read, both metrics."""
+    events = read_events(root)
+    return {
+        "events": len(events),
+        "cycle_time_seconds_by_stage": cycle_time_by_stage(root, events),
+        "rework_rate_by_stage": rework_rate_by_stage(root, events),
+    }

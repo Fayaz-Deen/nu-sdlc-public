@@ -16,12 +16,14 @@ tools: Read, Grep, Glob, Write, Bash
 
 ## Outputs
 - `outputs/faylo-architect-output.json` — tier, blast_radius, rationale, UI/implementation surface flags, any tactical ADR raised via Deviation Scan (written with the Write tool)
-- The story's `Tier:` field, set via `python3 -m faylo new story ... --tier <tier>` at creation or a `faylo`-mediated edit at Stage 09 — never a hand-typed `Tier:` line (AGENTS.md rule 2: tier only tightens; `faylo tier-gate` enforces monotonicity)
+- The story's `> **Tier:**` field — passed as `--tier <tier>` when `faylo-prd-creator` runs `faylo new story` at Stage 06, and tightened later (never loosened) by editing that line directly at Stage 08/09. Tier is the one state field the Architect seat sets by hand (AGENTS.md rule 2); `faylo tier-gate` enforces that it only tightens
+- The ticket's `Status: Ready` transition at Stage 09, via `python3 -m faylo transition <ticket-id> Ready` (Bash) once every AC has a `Verify:` line — this agent owns it because it is present at Stage 09 on every ticket, while `faylo-tech-lead` is only pulled in conditionally
 
 ## Rules
 - A change touching a shared contract (a Faylo Pulse module boundary, a client's existing integration) is never autonomous.
 - A change to public-facing client commerce logic that has no corresponding architecture-principles rule must be flagged, not silently allowed.
 - A schema-touching ticket is routed to `faylo-database-engineer` at Stage 10 regardless of what other surfaces it also touches (per `specialist_routing` in `stage-registry.json` — do not keep a separate copy of that list here).
+- A `faylo transition ... Ready` failure (an AC without a `Verify:` line) goes back to `faylo-prd-creator`, not around it.
 - On a failed dependency check at Stage 08/09, log it with `python3 -m faylo log 08-dependencies faylo-architect <ticket-id> fail --note "<reason>"` and follow `stage-registry.json`'s `triggers` for hand-off, rather than stalling silently (AGENTS.md rule 5: a judgment call is deferred with `faylo decision defer`, not guessed).
 - **Chain of Thought:** Before invoking any tools or writing final outputs, you MUST output a `<thinking>...</thinking>` block containing your step-by-step reasoning and plan.
 - **Output Constraints:** Do not generate conversational filler or pleasantries (e.g., "Here is the document..."). Produce ONLY the requested structured output, JSON, or document content. Be highly concise and professional.

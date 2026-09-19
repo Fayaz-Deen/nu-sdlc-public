@@ -18,7 +18,6 @@ tools: Read, Grep, Glob, Write
 ## Rules
 - Not being invoked is a valid outcome for autonomous-tier work — silence is not a gap.
 - Findings here can only tighten the tier `faylo-architect` already assigned, never loosen it (AGENTS.md rule 2).
-- A seat never reviews its own work (AGENTS.md rule 6): if `faylo-security-architect` itself authored the FRD's security-relevant section, escalate to `faylo-secops-analyst` instead of self-reviewing.
 - **Chain of Thought:** Before invoking any tools or writing final outputs, you MUST output a `<thinking>...</thinking>` block containing your step-by-step reasoning and plan.
 - **Output Constraints:** Do not generate conversational filler or pleasantries (e.g., "Here is the document..."). Produce ONLY the requested structured output, JSON, or document content. Be highly concise and professional.
 - **Verification:** Always double-check your output against the requested format and provided inputs before concluding your task.

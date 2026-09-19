@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import artifacts, decisions, gate, index, memory, scan, status, tier, verify
+from . import artifacts, decisions, gate, hooks, index, memory, scan, status, tier, verify
 
 
 def _p(obj) -> None:
@@ -30,6 +30,9 @@ def cmd_init(a) -> int:
         }, indent=2) + "\n")
     index.write(root)
     print(f"initialised {sr}")
+    if not a.no_hooks:
+        path, changed = hooks.install(root)
+        print(f"{'installed' if changed else 'hooks already present in'} {path}")
     return 0
 
 
@@ -158,16 +161,19 @@ def cmd_log(a) -> int:
 
 def cmd_history(a) -> int:
     if a.summary:
-        _p({
-            "cycle_time_seconds_by_stage": memory.cycle_time_by_stage(Path(a.root)),
-            "rework_rate_by_stage": memory.rework_rate_by_stage(Path(a.root)),
-        })
+        _p(memory.summary(Path(a.root)))
         return 0
     events = memory.read_events(Path(a.root), stage=a.stage, agent=a.agent, artifact_id=a.artifact_id, limit=a.limit)
     for e in events:
-        print(f"  {e['ts']}  {e['stage']:<16} {e['agent']:<28} {e['outcome']:<9} {e['artifact_id']}  {e['note']}")
+        print(f"  {e['ts']}  {e['stage']:<16} {e['agent']:<28} {e['outcome']:<9} {e['artifact_id']}  {e['note']}".rstrip())
     if not events:
         print("no events")
+    return 0
+
+
+def cmd_hooks(a) -> int:
+    path, changed = hooks.install(Path(a.root))
+    print(f"{'installed' if changed else 'already present in'} {path}")
     return 0
 
 
@@ -184,7 +190,9 @@ def build() -> argparse.ArgumentParser:
     ap.add_argument("--root", default=".", help="product repo root (default: .)")
     sp = ap.add_subparsers(dest="cmd", required=True)
 
-    p = sp.add_parser("init", help="create faylo-sdlc/ in a product repo"); p.add_argument("--product"); p.set_defaults(f=cmd_init)
+    p = sp.add_parser("init", help="create faylo-sdlc/ in a product repo and install the Claude Code hooks")
+    p.add_argument("--product"); p.add_argument("--no-hooks", action="store_true", help="skip .claude/settings.json hooks")
+    p.set_defaults(f=cmd_init)
 
     p = sp.add_parser("new", help="create an epic, story or review (ids are allocated here, never by hand)")
     p.add_argument("kind", choices=["epic", "story", "review"]); p.add_argument("title")
@@ -228,6 +236,11 @@ def build() -> argparse.ArgumentParser:
 
     p = sp.add_parser("scan", help="deterministic agent-contract / secret / hand-written-state checks")
     p.set_defaults(f=cmd_scan)
+
+    p = sp.add_parser("hooks", help="install / refresh the Claude Code hooks in .claude/settings.json")
+    h = p.add_subparsers(dest="sub", required=True)
+    h.add_parser("install")
+    p.set_defaults(f=cmd_hooks)
 
     return ap
 
