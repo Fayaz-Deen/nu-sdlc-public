@@ -17,58 +17,103 @@
 
 ---
 
-## 🚀 The Vision
+## 🚀 The Vision: Beyond Code Generation
 
-**Faylo ADLC** is a next-generation delivery operating system for AI-assisted engineering. Designed and built in-house, it is an execution engine where **scripts enforce state invariants, autonomous agents write the prose and code, and humans only sign off on the decisions that matter.**
+**Faylo ADLC (Autonomous Development Life Cycle)** is a complete paradigm shift for software engineering. Instead of using AI as a simple autocomplete tool, Faylo operates as an entire autonomous engineering department. 
 
-Unlike traditional boilerplate generators, Faylo is a **Fully Autonomous Multi-Agent Orchestrator**. Once a requirement is created, a dedicated team of AI personas—from the `faylo-prd-creator` to the `faylo-architect` and `faylo-developer`—take over. They communicate independently, share memory, and progress the SDLC pipeline autonomously using the [Google Antigravity SDK](https://github.com/google/antigravity).
+Built in-house using the [Google Antigravity SDK](https://github.com/google/antigravity), Faylo operates on a strict separation of concerns:
+- **Scripts enforce state invariants.**
+- **Autonomous Subagents write the prose, design the architecture, and write the code.**
+- **Humans only sign off on critical release gates.**
 
----
-
-## ✨ Key Features
-
-- 🧠 **28 Specialized AI Personas**: A robust roster of specialized agents including Frontend Engineers, Security Architects, QA Automation Engineers, and DevOps Engineers.
-- ⚙️ **Autonomous Agile Master**: The root orchestrator acts as a Scrum Master, continuously looping to read the project state and deploying the right subagents to transition tickets from `open` to `in-progress` to `resolved`.
-- 🔗 **Shared Memory Context**: Subagents communicate via a programmatic shared memory store. Context persists seamlessly across the design, implementation, and QA phases without dropping context windows.
-- 🛡️ **Human-in-the-Loop Gates**: Built-in state invariants enforce that no code ships to production without a human-written `Operator-Signoff` (Gate Tiering).
+You provide the overarching feature request, launch the Orchestrator Daemon, and the AI handles the PRD creation, architectural tiering, implementation, and QA automation—all communicating independently and asynchronously.
 
 ---
 
-## 🏗️ Architecture
+## 🏗️ Deep Architecture
+
+### 1. The Multi-Agent Orchestrator (Agile Master)
+At the heart of Faylo is the `faylo/orchestrator.py` module. It initializes a persistent root Agent (the Agile Master) that constantly monitors the state of your project using `python3 -m faylo status`. 
 
 ```mermaid
 graph TD
-    A[Human User] -->|CLI: faylo new epic| B(Faylo State Machine)
+    A[Human User] -->|CLI: faylo new epic| B(Faylo Core State Machine)
     B --> C{Agile Master Daemon}
     
+    subgraph "Antigravity SDK Delegation"
     C -->|Detects Open Epic| D[faylo-prd-creator]
-    D -->|Writes PRD & Stories| B
+    D -.->|Writes FRD/PRD| B
     
     C -->|Detects Open Story| E[faylo-architect]
-    E -->|Assigns Autonomy Tier| B
+    E -.->|Tiering & Design| B
     
     C -->|Detects Tiered Story| F[faylo-developer]
-    F -->|Writes Code & Runs Tests| B
+    F -.->|Implementation| B
+    end
     
     B -->|Gate Reached| G{Human Review}
-    G -->|Sign-Off| H[Release]
+    G -->|Operator Sign-Off| H[Release]
 
-    subgraph "Antigravity SDK"
-    D -.->|Shared Memory| E
-    E -.->|Shared Memory| F
-    end
+    D -.->|Shared Memory Protocol| E
+    E -.->|Shared Memory Protocol| F
 ```
 
-| Component | Location | Description |
-| :--- | :--- | :--- |
-| **Faylo Core** | `faylo/` | Stdlib-only Python engine. Manages IDs, index, status transitions, executable acceptance criteria, and the Continuous Orchestrator loop (`orchestrator.py`). |
-| **Agents** | `agents/` | The 28 role definitions driving the autonomous pipeline. Endowed with Chain-of-Thought reasoning and strict output constraints. |
-| **Grounding** | `business-context/`, `architecture-principles/` | The ultimate source of truth that PRDs cite and Architects enforce against. |
-| **Rules** | `AGENTS.md`, `CLAUDE.md` | Non-negotiable operating rules that every agent must obey. |
+### 2. Google Antigravity SDK Integration
+Faylo parses its 28 Markdown-based agent profiles (`agents/faylo-*.md`) and dynamically transforms them into native `types.SubagentConfig` objects. 
+- **Subagent Capabilities:** Every subagent is equipped with `VIEW_FILE`, `LIST_DIR`, `RUN_COMMAND`, and `GREP_SEARCH` tools, giving them direct read/write access to the repository.
+- **Hierarchical Depth:** The system allows a `max_subagent_depth` of 3, meaning the Orchestrator can spawn an Architect, which in turn can spawn a Developer, creating complex delegation trees.
+
+### 3. The Shared Memory Protocol
+One of the most complex challenges in multi-agent systems is context loss. Faylo solves this by injecting custom `@agent_tool` capabilities into every agent:
+- `read_shared_memory(key: str)`
+- `write_shared_memory(key: str, value: str)`
+
+This creates a global, in-memory programmatic blackboard. The `faylo-prd-creator` can write the extracted acceptance criteria to memory, which the `faylo-developer` can instantly read without having to manually parse massive markdown files, ensuring zero context loss across the pipeline.
 
 ---
 
-## 🛠️ Getting Started
+## 🛣️ The Autonomous SDLC Workflow
+
+When you run the continuous orchestrator, the following workflow executes autonomously:
+
+1. **Stage 1: Genesis (PRD Creation)**
+   - Trigger: You run `python3 -m faylo new epic "Feature Name"`.
+   - Action: The Agile Master spawns the `faylo-prd-creator`.
+   - Result: It generates the BRD (Business Requirements), PRD, and FRD automatically without human hand-offs, using the grounding files in `business-context/`.
+
+2. **Stage 2: Architecture & Tiering**
+   - Trigger: The Agile Master sees new stories created by the PRD.
+   - Action: Spawns `faylo-architect`.
+   - Result: The Architect reads `architecture-principles/`, assesses the blast radius, and assigns an autonomy tier (`autonomous`, `async-review`, or `hard-gate`). If the ticket touches PII or Auth, it escalates to the `faylo-security-architect`.
+
+3. **Stage 3: Engineering Implementation**
+   - Trigger: The Agile Master sees an architected, tiered story.
+   - Action: It routes the ticket to the appropriate specialist (`faylo-frontend-engineer`, `faylo-database-engineer`, etc.).
+   - Result: The agent writes the code directly into the target repository.
+
+4. **Stage 4: QA & Verification**
+   - Action: The developer agent automatically runs `python3 -m faylo verify run` to execute the Acceptance Criteria via shell commands against the new code.
+
+5. **Stage 5: The Human Gate**
+   - Action: The orchestrator halts. 
+   - Result: No code is released without a human manually running `faylo gate --release` and providing an `Operator-Signoff`. The AI is strictly forbidden from bypassing this invariant.
+
+---
+
+## 👥 The AI Persona Roster (28 Total)
+
+Faylo isn't just one monolithic AI; it is 28 specialized, isolated personas, including:
+- **`faylo-prd-creator`**: Owns requirement authoring end-to-end.
+- **`faylo-architect`**: Assesses blast radius and assigns autonomy tiers.
+- **`faylo-security-architect`**: Conducts threat models on PII/Auth tickets.
+- **`faylo-database-engineer`**: Specifically routed for schema-touching work.
+- **`faylo-tech-lead`**: Mentors cross-cutting tickets and resolves implementation sequence ambiguity.
+
+*All personas are equipped with enforced Chain-of-Thought reasoning (`<thinking>` blocks) and strict output formatting rules.*
+
+---
+
+## 🛠️ Installation & Getting Started
 
 ### Prerequisites
 
@@ -78,7 +123,7 @@ graph TD
 
 ### 1. Initializing a Project
 
-Point Faylo to a target product repository to initialize the state tracking:
+Point Faylo to a target product repository to initialize the state tracking directories (`epics/`, `stories/`, `.ledger/`):
 ```bash
 export PYTHONPATH=/path/to/faylo-sdlc
 cd your-product
@@ -94,9 +139,9 @@ python3 -m faylo new epic "Feature: User Authentication via OAuth"
 
 ---
 
-## 🤖 Running the Autonomous Pipeline
+## 🤖 Running the Autonomous Daemon
 
-You can kick back and let the AI team do the heavy lifting. Run the orchestrator in continuous daemon mode:
+To start the Fully Autonomous AI-SDLC, run the orchestrator in continuous daemon mode. It will poll the state every 15 seconds, spawning agents and writing code in the background.
 
 ```bash
 python3 -m faylo run --continuous
@@ -104,27 +149,29 @@ python3 -m faylo run --continuous
 
 > [!TIP]
 > **What happens under the hood?**
-> The orchestrator starts a background loop. It assesses the project via `faylo status`, spawns subagents using the Antigravity SDK, writes to shared memory, generates code, runs `faylo verify run`, and advances the ticket state. It will only pause when a strict manual gate is reached.
+> You will see the Agile Master's internal logs streaming to the console. It will analyze `faylo status`, spawn a subagent, the subagent will invoke `write_shared_memory` and `RUN_COMMAND` to edit code, and then the Agile Master will transition the ticket state.
 
-### Manual Override & State Management
+### Manual CLI Overrides & Diagnostics
 
-If you need to manually inspect the state or intervene:
+Faylo strictly enforces that **state is decided by code, not prose**. You can manually interact with the state machine using the CLI:
+
 ```bash
-python3 -m faylo status           # View a one-screen summary of all tickets
-python3 -m faylo gate             # Run invariants check before commit
-python3 -m faylo gate --release   # Run pre-release checks (requires human sign-off)
+# View a comprehensive one-screen summary of all Epics and Stories
+python3 -m faylo status           
+
+# Check all tier monotonicity invariants before a commit
+python3 -m faylo gate             
+
+# Run strict pre-release checks (This will fail unless a human has signed off)
+python3 -m faylo gate --release   
+
+# If an agent deferred a decision due to ambiguity, resolve it here
+python3 -m faylo decision list
+python3 -m faylo decision resolve <id> "Your answer here"
 ```
 
 ---
 
-## 📜 Core Principles
-
-1. **State is decided by code.** Agents never hand-write state fields (e.g. `Status:`, `Verified:`). They invoke `faylo` CLI tools to transition them, ensuring the invariants remain sound.
-2. **Blast radius determines autonomy.** The Security seat (`faylo-security-architect`) automatically reviews any ticket touching auth, payments, or PII.
-3. **Decisions are explicitly deferred.** When an agent faces a critical ambiguity, it does not hallucinate. It uses `faylo decision defer` and blocks the pipeline until a human runs `faylo decision resolve`.
-
----
-
 <div align="center">
-  <p><i>Built for the next generation of engineering. Code less, orchestrate more.</i></p>
+  <p><i>Faylo ADLC: Code less, orchestrate more.</i></p>
 </div>
