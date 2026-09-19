@@ -11,6 +11,7 @@ import contextlib
 import json
 from pathlib import Path
 
+from . import human
 from .artifacts import find, state_root, today
 from .ids import new_id
 
@@ -39,17 +40,49 @@ def _locked(root: Path):
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
-def load(root: Path) -> list[dict]:
+_REQUIRED = ("id", "story", "question", "status")
+
+
+def _well_formed(obj) -> bool:
+    return isinstance(obj, dict) and all(isinstance(obj.get(k), str) for k in _REQUIRED) and obj["status"] in ("open", "resolved")
+
+
+def load(root: Path, *, strict: bool = False) -> list[dict]:
+    """Malformed lines are skipped so one bad line never takes the loop down;
+    `faylo gate` calls with strict=True and reports them instead."""
     p = _path(root)
     if not p.exists():
         return []
-    return [json.loads(l) for l in p.read_text().splitlines() if l.strip()]
+    rows: list[dict] = []
+    for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            obj = None
+        if _well_formed(obj):
+            rows.append(obj)
+        elif strict:
+            raise SystemExit(f"decisions.jsonl line {n} is not a well-formed decision")
+    return rows
+
+
+def problems(root: Path) -> list[str]:
+    try:
+        load(root, strict=True)
+    except SystemExit as e:
+        return [str(e)]
+    return []
 
 
 def _save(root: Path, rows: list[dict]) -> None:
+    """Atomic: a crash mid-write must not truncate every decision."""
     p = _path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
+    tmp = p.with_suffix(".jsonl.tmp")
+    tmp.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows), encoding="utf-8")
+    tmp.replace(p)
 
 
 def defer(root: Path, story_id: str, question: str, options: list[str], *, asked_by: str = "agent",
@@ -66,6 +99,9 @@ def defer(root: Path, story_id: str, question: str, options: list[str], *, asked
 
 
 def resolve(root: Path, decision_id: str, answer: str, *, by: str, date: str | None = None) -> dict:
+    human.require_human("decision resolve")
+    if human.override_name():
+        by = f"{by} [FAYLO_HUMAN={human.override_name()}]"
     with _locked(root):
         rows = load(root)
         for r in rows:

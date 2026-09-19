@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import index, scan, status, tier, verify
-from .artifacts import STATUSES, TIERS, load_all, load_config
+from . import decisions, index, scan, status, tier, verify
+from .artifacts import STATUSES, TIERS, depends_on as artifacts_depends, load_all, load_config
 
 
 def run(root: Path, *, release: bool = False, story: str | None = None) -> list[str]:
@@ -35,6 +35,11 @@ def run(root: Path, *, release: bool = False, story: str | None = None) -> list[
         if r.fields.get("Reviewer") == r.fields.get("Author"):
             errs.append(f"{r.id}: Reviewer equals Author ({r.fields.get('Author')}) - a seat never reviews its own work")
 
+    errs += decisions.problems(root)
+    for s in stories:
+        for d in artifacts_depends(s):
+            if d not in {x.id for x in stories}:
+                errs.append(f"{s.id}: Depends-On names unknown story {d}")
     errs += index.check(root)
     errs += tier.check(root, write_ledger=not errs)
     errs += scan.run(root)

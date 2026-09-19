@@ -430,3 +430,71 @@ def test_every_agent_has_a_turn_bound():
 def test_claude_md_references_exist():
     for rel in re.findall(r"`(agents/_contracts/[A-Za-z-]+\.(?:md|json))`", (REPO / "CLAUDE.md").read_text()):
         assert (REPO / rel).is_file(), rel
+
+
+# ---------- pass 9: fault injection ----------
+
+def test_ledger_write_after_truncated_line_is_not_lost(root, epic):
+    s = story(root, epic)
+    p = memory._events_path(root); p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a") as f:
+        f.write('{"ts":"2026-01-01T00:00:00Z","stage":"10-implementation","agent":"x","outcome":"started"')   # crashed writer, no newline
+    memory.log_event(root, "10-implementation", "faylo-developer", s.id, "ok")
+    ev = memory.read_events(root)
+    assert len(ev) == 1 and ev[0]["outcome"] == "ok"
+
+
+def test_garbage_decision_line_does_not_crash_next_but_fails_gate(root, epic):
+    s = story(root, epic)
+    decisions.defer(root, s.id, "real", ["a"])
+    with (root / "faylo-sdlc" / "decisions.jsonl").open("a") as f:
+        f.write("not json\n" + json.dumps({"id": "DC-X"}) + "\n")
+    assert len(decisions.load(root)) == 1
+    assert nxt(root)[0] == loop.EXIT_AWAITING_HUMAN                      # the real decision still gates
+    assert cli.main(["--root", str(root), "gate"]) == 1
+    from faylo import gate
+    assert any("decisions.jsonl" in e for e in gate.run(root))
+
+
+def test_decisions_save_is_atomic(root, epic, monkeypatch):
+    s = story(root, epic)
+    decisions.defer(root, s.id, "one", ["a"])
+    real_write = Path.write_text
+    def boom(self, *a, **k):
+        if self.suffix == ".tmp":
+            raise OSError("disk full")
+        return real_write(self, *a, **k)
+    monkeypatch.setattr(Path, "write_text", boom)
+    with pytest.raises(OSError):
+        decisions.defer(root, s.id, "two", ["a"])
+    monkeypatch.setattr(Path, "write_text", real_write)
+    assert [d["question"] for d in decisions.load(root)] == ["one"]        # first row survived
+
+
+def test_depends_rejects_cycles(root, epic):
+    a = story(root, epic, "A"); b = story(root, epic, "B"); c = story(root, epic, "C")
+    artifacts.set_depends_on(root, a.id, [b.id]); artifacts.set_depends_on(root, b.id, [c.id])
+    with pytest.raises(SystemExit, match="cycle"):
+        artifacts.set_depends_on(root, c.id, [a.id])
+
+
+def test_next_never_reports_all_done_with_a_hand_made_cycle_or_unknown_dep(root, epic):
+    a = story(root, epic, "A"); b = story(root, epic, "B")
+    artifacts.set_field(a, "Depends-On", b.id); artifacts.set_field(b, "Depends-On", a.id)   # bypassing the CLI guard
+    rc, out = nxt(root)
+    assert rc == loop.EXIT_AWAITING_HUMAN and all("unresolvable" in x["why"] for x in out["stories"])
+    artifacts.set_field(b, "Depends-On", "US-DOESNOTEXIST")
+    rc, out = nxt(root)
+    assert rc == loop.EXIT_AWAITING_HUMAN and any("unknown story" in x["why"] for x in out["stories"])
+    index.write(root)
+    assert cli.main(["--root", str(root), "gate"]) == 1
+
+
+def test_next_skips_story_with_invalid_status(root, epic):
+    a = story(root, epic, "A"); b = story(root, epic, "B")
+    artifacts.set_field(a, "Status", "Bogus")
+    rc, out = nxt(root)
+    assert rc == loop.EXIT_WORK and out["story"] == b.id
+    artifacts.set_field(b, "Status", "Done"); index.write(root)
+    rc, out = nxt(root)
+    assert rc == loop.EXIT_AWAITING_HUMAN and "not valid" in out["stories"][0]["why"]

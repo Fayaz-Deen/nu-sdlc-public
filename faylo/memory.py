@@ -59,8 +59,15 @@ def log_event(
     }
     p = _events_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
-    with p.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(event, sort_keys=True) + "\n")
+    with p.open("a+b") as f:
+        # A crashed writer can leave a partial last line with no newline; gluing
+        # this event onto it would lose both. Start on a fresh line.
+        f.seek(0, 2)
+        if f.tell() > 0:
+            f.seek(-1, 2)
+            if f.read(1) != b"\n":
+                f.write(b"\n")
+        f.write((json.dumps(event, sort_keys=True) + "\n").encode("utf-8"))
     return event
 
 

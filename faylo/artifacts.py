@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import human
 from .ids import new_id
 
 STATE_DIR = "faylo-sdlc"
@@ -174,15 +175,31 @@ def set_tier(root: Path, story_id: str, tier: str) -> Artifact:
     return s
 
 
+def depends_on(a: Artifact) -> list[str]:
+    raw = a.fields.get("Depends-On", "")
+    return [x.strip() for x in raw.replace(";", ",").split(",") if x.strip()]
+
+
 def set_depends_on(root: Path, story_id: str, deps: list[str]) -> Artifact:
     s = find(root, story_id)
     if s.kind != "story":
         raise SystemExit(f"{story_id} is a {s.kind}")
+    by_id = {x.id: x for x in load_all(root, "story")}
     for d in deps:
         if d == story_id:
             raise SystemExit(f"{story_id} cannot depend on itself")
-        if find(root, d).kind != "story":
+        if d not in by_id:
             raise SystemExit(f"{d} is not a story")
+    # would this close a cycle? walk from each dep back through Depends-On
+    seen, stack = set(), list(deps)
+    while stack:
+        cur = stack.pop()
+        if cur == story_id:
+            raise SystemExit(f"{story_id}: dependency cycle via {', '.join(deps)}")
+        if cur in seen or cur not in by_id:
+            continue
+        seen.add(cur)
+        stack.extend(depends_on(by_id[cur]))
     set_field(s, "Depends-On", ", ".join(deps))
     return s
 
@@ -206,6 +223,8 @@ def new_artifact(root: Path, kind: str, title: str, *, fields: dict[str, str] | 
     if kind not in KIND_DIRS:
         raise SystemExit(f"unknown kind {kind}; one of {sorted(KIND_DIRS)}")
     fields = dict(fields or {})
+    if _SIGNOFF.search(body or ""):
+        human.require_human("new review (with an Operator-Signoff: line)")
     cfg = load_config(root)
     aid = new_id(kind, now_ms=now_ms)
     date = date or today()

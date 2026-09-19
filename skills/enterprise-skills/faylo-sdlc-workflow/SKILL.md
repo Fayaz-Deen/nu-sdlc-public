@@ -64,8 +64,11 @@ No tier is inherited.
 
 ## What agents never do — humans drive
 
-These are enforced by the `PreToolUse` hook (`faylo/_hooks/block_handwritten_state.py`), not by
-good intentions. An agent that hits one defers with `faylo decision defer` and moves on:
+These are enforced twice, not by good intentions: the `PreToolUse` hook blocks the tool call
+(`faylo/_hooks/block_handwritten_state.py`), and the five human-only code paths themselves refuse
+in any process Claude Code spawned (`CLAUDECODE=1`, `faylo/human.py`) -- so a script, a
+`python -c`, or a renamed invocation is refused too. An agent that hits one defers with
+`faylo decision defer` and moves on:
 
 - **Resolve a decision** (`faylo decision resolve`), **mark a manual AC** (`faylo verify mark`),
   **sign a release** (`faylo signoff`, or any `Operator-Signoff:` text), **stop or restart the

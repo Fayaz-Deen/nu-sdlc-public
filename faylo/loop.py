@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import artifacts, decisions, index, memory, status
+from . import artifacts, decisions, human, index, memory, status
 from .artifacts import Artifact, load_all, load_config, state_root
 
 REGISTRY_NAME = "stage-registry.json"
@@ -86,6 +86,9 @@ def paused(root: Path) -> dict[str, Any] | None:
 
 
 def pause(root: Path, by: str, note: str = "") -> dict[str, Any]:
+    human.require_human("pause")
+    if human.override_name():
+        note = f"{note} [FAYLO_HUMAN={human.override_name()}]".strip()
     d = {"paused": True, "by": by, "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "note": note}
     p = _pause_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -95,6 +98,7 @@ def pause(root: Path, by: str, note: str = "") -> dict[str, Any]:
 
 
 def resume(root: Path, by: str) -> dict[str, Any]:
+    human.require_human("resume")
     p = _pause_path(root)
     if p.exists():
         p.write_text(json.dumps({"paused": False, "by": by}, indent=2) + "\n", encoding="utf-8")
@@ -131,8 +135,7 @@ def _last_event(root: Path, story_id: str) -> Event | None:
 
 
 def _depends_on(s: Artifact) -> list[str]:
-    raw = s.fields.get("Depends-On", "")
-    return [x.strip() for x in raw.replace(";", ",").split(",") if x.strip()]
+    return artifacts.depends_on(s)
 
 
 def next_story(root: Path) -> tuple[int, dict[str, Any]]:
@@ -147,8 +150,12 @@ def next_story(root: Path) -> tuple[int, dict[str, Any]]:
         return EXIT_ALL_DONE, {"action": "stop", "reason": "no-stories"}
 
     awaiting: list[dict[str, str]] = []
+    waiting_on_deps: list[dict[str, str]] = []
     for s in stories:  # load_all sorts by filename, and ids are time-sortable
         if s.status == _TERMINAL:
+            continue
+        if s.status not in artifacts.STATUSES:
+            awaiting.append({"story": s.id, "why": f"Status {s.status!r} is not valid -- hand-edited? `faylo gate` reports it; a human fixes the file"})
             continue
         if s.status == "Blocked":
             awaiting.append({"story": s.id, "why": "Blocked -- a human resolves the deferred decision, then `faylo transition <id> <status>` and `faylo resume` if paused"})
@@ -158,9 +165,13 @@ def next_story(root: Path) -> tuple[int, dict[str, Any]]:
             continue
         unmet = [d for d in _depends_on(s) if d not in by_id or by_id[d].status != _TERMINAL]
         if unmet:
-            # not workable yet; whether it's *awaiting a human* depends on the dependency's fate
-            if any(d in by_id and by_id[d].status == "Blocked" for d in unmet):
+            unknown = [d for d in unmet if d not in by_id]
+            if unknown:
+                awaiting.append({"story": s.id, "why": f"Depends-On names unknown story {', '.join(unknown)} -- fix with `faylo depends`"})
+            elif any(by_id[d].status == "Blocked" for d in unmet):
                 awaiting.append({"story": s.id, "why": f"depends on Blocked {', '.join(unmet)}"})
+            else:
+                waiting_on_deps.append({"story": s.id, "why": f"waiting on {', '.join(unmet)}"})
             continue
         if s.status == "Verified":
             problems = status.problems(root, s, "Done")
@@ -179,6 +190,10 @@ def next_story(root: Path) -> tuple[int, dict[str, Any]]:
             "last_event": ({"stage": last["stage"], "outcome": last["outcome"], "ts": last["ts"], "note": last["note"]} if last else None),
             "max_stories_per_run": cfg.get("max_stories_per_run", DEFAULT_MAX_STORIES_PER_RUN),
         }
+    if waiting_on_deps:
+        # nothing workable, yet stories are waiting on each other: a cycle, or deps that can
+        # never complete. Never report this as all-done.
+        awaiting.extend({"story": w["story"], "why": w["why"] + " -- unresolvable (cycle?); fix with `faylo depends`"} for w in waiting_on_deps)
     if awaiting:
         return EXIT_AWAITING_HUMAN, {"action": "stop", "reason": "awaiting-human", "stories": awaiting}
     return EXIT_ALL_DONE, {"action": "stop", "reason": "all-done"}
@@ -214,6 +229,7 @@ def route_failure(root: Path, stage: str, story_id: str, note: str = "") -> dict
 # ---------- signoff ----------
 
 def signoff(root: Path, story_id: str, by: str, date: str | None = None) -> Artifact:
+    human.require_human("signoff")
     story = artifacts.find(root, story_id)
     if story.kind != "story":
         raise SystemExit(f"{story_id} is a {story.kind}")
@@ -223,6 +239,7 @@ def signoff(root: Path, story_id: str, by: str, date: str | None = None) -> Arti
         fields={"Story": story_id, "Author": "faylo-release-agent", "Reviewer": by, "Verdict": "pass"},
         body=f"Release sign-off by {by}.\n\nOperator-Signoff: {by} {date}\n",
     )
-    memory.log_event(root, "12-release", by, story_id, "ok", note=f"operator sign-off {r.id}")
+    memory.log_event(root, "12-release", by, story_id, "ok",
+                     note=f"operator sign-off {r.id}" + (f" [FAYLO_HUMAN={human.override_name()}]" if human.override_name() else ""))
     index.write(root)
     return r

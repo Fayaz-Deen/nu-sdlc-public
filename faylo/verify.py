@@ -11,6 +11,7 @@ import json
 import subprocess
 from pathlib import Path
 
+from . import human
 from .artifacts import Artifact, find, load_config, set_verified, state_root, today
 
 
@@ -47,6 +48,9 @@ def run_story(root: Path, story: Artifact, *, date: str | None = None) -> dict:
 
 
 def mark_manual(root: Path, story_id: str, n: int, by: str, *, date: str | None = None) -> None:
+    human.require_human("verify mark")
+    if human.override_name():
+        by = f"{by} [FAYLO_HUMAN={human.override_name()}]"
     story = find(root, story_id)
     ac = next((a for a in story.acs if a.n == n), None)
     if ac is None:

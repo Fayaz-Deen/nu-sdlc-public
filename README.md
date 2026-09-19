@@ -104,6 +104,7 @@ faylo-sdlc/                        ← this repo: HOW agents think (Layer 1). No
 │   ├── install.py                 #   agents + skills + registry + hooks into a product repo
 │   ├── scan.py                    #   deterministic agent-contract / state-line / secret checks
 │   ├── hooks.py                   #   canonical Claude Code hooks + idempotent installer
+│   ├── human.py                   #   the human-only boundary, enforced in the code paths (CLAUDECODE=1)
 │   ├── _hooks/block_handwritten_state.py   # the PreToolUse hook itself
 │   └── tests/                     #   pytest -- state core, ledger, loop, install, scan, hooks, prompt lints
 ├── agents/
@@ -268,8 +269,14 @@ The `PreToolUse` hook enforces the boundary at the tool call, for Bash, Edit, Wr
 | `git push --force`, `git reset --hard`, `git checkout -- .`, `git restore .`, `git clean -f`, `git branch -D`, `rm -r` of `/` `~` `.` or anything under `faylo-sdlc/`, `mv` of anything under `faylo-sdlc/` | Irreversible. |
 | Editing `INDEX.md`, `config.json` (which holds `operator_signoff_for`), `decisions.jsonl`, `stage-registry.json`, `.ledger/` | CLI-owned. |
 
-The hook fails open on anything it does not understand, so it can never wedge a session; and the
-gate re-checks every invariant afterwards, so a bypass would still be caught before a commit.
+The hook is the first line, and it fails open on anything it does not understand so it can never
+wedge a session. The second line holds when the first is bypassed: the five human-only code paths
+(`faylo/human.py`) refuse in any process Claude Code spawned — Claude Code sets `CLAUDECODE=1` in
+every Bash call, hook and subagent — so `python -m faylo.cli signoff`, a `python -c` calling
+`loop.signoff()`, or a script all get the same refusal, while your own terminal does not. A human
+driving from inside a Claude Code terminal sets `FAYLO_HUMAN=<name>`; it is written into the ledger
+next to the action, so an agent that sets it leaves a fingerprint. The gate then re-checks every
+invariant before a commit.
 
 ### Scan — deterministic checks inside the gate
 

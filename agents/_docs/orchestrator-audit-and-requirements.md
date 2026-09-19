@@ -429,3 +429,26 @@ hard-coded test counts that had drifted three times -- counts removed, verbs doc
 
 Verified: 238 tests; scan PASS (now 5 checks); gate PASS; e2e on a fresh install with `depends`
 and `tier` in the flow.
+
+## Pass 9 (2026-09-19) -- adversarial: break the boundary, break the loop
+
+Hostile hook input (20 malformed/odd payloads): never raises, only exits 0 or 2; an agent cannot
+un-pause by writing or deleting `paused.json`. Three bypasses of the human-only boundary were
+found: `python -m faylo.cli signoff`, and `python -c` calling `loop.signoff()` /
+`decisions.resolve()` directly. Pattern-matching invocations cannot win that race, so the boundary
+moved into the code paths: `faylo/human.py` -- Claude Code sets `CLAUDECODE=1` in every process it
+spawns (verified against the env-vars docs), a human's terminal does not; the five human-only
+operations (and a review body carrying `Operator-Signoff:`) refuse under it whichever route
+reaches them. `FAYLO_HUMAN=<name>` is the deliberate override and is written into the ledger next
+to the action. The suite was then found to fail under `CLAUDECODE=1` -- exactly the environment
+when Claude Code runs pytest -- so `conftest.py` makes every test act as the human unless it opts
+into the agent environment; the suite now passes identically in both.
+
+Fault injection on state: a crashed writer's partial ledger line swallowed the next event (writer
+now starts on a fresh line); one garbage line in `decisions.jsonl` crashed `faylo next` (reader
+skips it, `faylo gate` reports it); `_save` was a non-atomic whole-file rewrite (now tmp+replace);
+a dependency cycle or an unknown dependency made `next` report all-done with work open (`faylo
+depends` rejects cycles; `next` reports both as awaiting-human; `gate` flags unknown deps); an
+invalid `Status:` is skipped by `next` and reported.
+
+Stable: 255 tests x4 in both environments; reinstall is a no-op; scan PASS (5 checks); gate PASS.
