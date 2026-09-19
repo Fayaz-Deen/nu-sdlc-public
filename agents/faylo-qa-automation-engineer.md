@@ -2,6 +2,8 @@
 name: faylo-qa-automation-engineer
 description: Writes and runs the automated test suite for a ticket, at Verification stage.
 tools: Read, Write, Edit, Bash, Grep, Glob
+skills:
+  - faylo-skill-testing-pyramid
 ---
 
 # faylo-qa-automation-engineer

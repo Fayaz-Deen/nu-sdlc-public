@@ -297,3 +297,72 @@ def test_no_agent_or_stage_instructs_a_human_only_action():
             if bad.search(line):
                 # allowed only when the line is telling the agent that a HUMAN does it
                 assert re.search(r"human|never|not|only", line, re.I), f"{p.name}: {line.strip()[:100]}"
+
+
+# ---------- Claude Code contract: delegation and skill preloads are mechanical, not prose ----------
+
+def _fm(agent):
+    from faylo.scan import _parse_frontmatter
+    return _parse_frontmatter((REPO / "agents" / f"{agent}.md").read_text())[0]
+
+
+def _specifier(agent):
+    from faylo.scan import _agent_specifiers
+    return _agent_specifiers(_fm(agent))
+
+
+def test_coordinators_agent_specifier_equals_registry_routing():
+    """`tools: Agent(a, b)` is what Claude Code enforces; specialist_routing is what we document.
+    They must be the same list, or the registry is fiction again (REQ-3)."""
+    reg = json.loads((REPO / "agents" / "_contracts" / "stage-registry.json").read_text())
+    routed = lambda s: [n.split(" ")[0] for n in reg["specialist_routing"][s]]
+    assert _specifier("faylo-developer") == routed("10-implementation")
+    assert _specifier("faylo-qa-reviewer") == routed("11-verification")
+    assert _specifier("faylo-release-agent") == routed("12-release") + ["faylo-technical-writer"]
+    assert set(_specifier("faylo-architect")) == {"faylo-security-architect", "faylo-tech-lead"}
+    assert set(_specifier("faylo-prd-creator")) == {"faylo-business-analyst", "faylo-tech-lead", "faylo-technical-writer"}
+
+
+def test_leaf_agents_cannot_delegate():
+    from faylo.scan import _tool_names
+    coordinators = {"faylo-developer", "faylo-qa-reviewer", "faylo-release-agent", "faylo-architect", "faylo-prd-creator"}
+    for p in (REPO / "agents").glob("faylo-*.md"):
+        if p.stem not in coordinators:
+            assert "Agent" not in _tool_names(_fm(p.stem)), f"{p.name} may not spawn subagents"
+
+
+def test_skill_autoload_claims_are_bidirectional():
+    """Every faylo-skill-* that claims to auto-load for an agent must be in that agent's
+    `skills:` preload (REQ-7). The two phrasal claims map to the registry's Stage 10 list."""
+    import re
+    reg = json.loads((REPO / "agents" / "_contracts" / "stage-registry.json").read_text())
+    impl = [n.split(" ")[0] for n in reg["specialist_routing"]["10-implementation"]]
+    for d in (REPO / "skills" / "enterprise-skills").glob("faylo-skill-*"):
+        claim = re.search(r"Auto-?loads (?:for|by)[^.\n]*", (d / "SKILL.md").read_text(), re.I)
+        if not claim:
+            continue
+        text = claim.group(0)
+        agents = set(re.findall(r"`(faylo-[a-z-]+)`", text))
+        if re.search(r"stage 10 (?:implementation )?specialist", text, re.I):
+            agents |= set(impl)
+        if "whenever a stage transition is automatic" in text:
+            assert d.name in (REPO / "skills" / "enterprise-skills" / "faylo-sdlc-workflow" / "SKILL.md").read_text()
+            continue
+        assert agents, f"{d.name}: claim names no agent"
+        for a in agents:
+            assert d.name in (_fm(a).get("skills") or []), f"{d.name} claims to auto-load for {a}, but {a}.md does not preload it"
+
+
+def test_workflow_skill_is_human_invoked_only():
+    from faylo.scan import _parse_frontmatter
+    fm, _ = _parse_frontmatter((REPO / "skills" / "enterprise-skills" / "faylo-sdlc-workflow" / "SKILL.md").read_text())
+    assert fm.get("disable-model-invocation") == "true"
+    assert fm.get("arguments") == ["command", "request"] or fm.get("arguments") == "[command, request]"
+
+
+def test_hooks_are_cwd_independent_and_bounded():
+    from faylo import hooks
+    for event in ("SessionStart", "SessionEnd"):
+        h = hooks.HOOKS[event][0]["hooks"][0]
+        assert 'CLAUDE_PROJECT_DIR' in h["command"] and h.get("timeout")
+    assert hooks.HOOKS["PreToolUse"][0]["matcher"] == "Bash|Edit|Write|MultiEdit"

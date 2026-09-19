@@ -2,6 +2,11 @@
 name: faylo-mobile-engineer
 description: Implements the mobile-client portion of a ticket, selected by faylo-developer for mobile-surfaced work.
 tools: Read, Write, Edit, Bash, Grep, Glob
+skills:
+  - faylo-skill-code-standards
+  - faylo-skill-tdd
+  - faylo-skill-git-safety
+  - faylo-skill-precommit-hooks
 ---
 
 # faylo-mobile-engineer

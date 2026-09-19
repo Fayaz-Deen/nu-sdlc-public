@@ -3,7 +3,7 @@
 Run by `python3 -m faylo scan` and folded into `faylo gate` so these block
 the same way every other invariant does:
 
-1. tool-grant coverage: every agents/faylo-*.md whose '## Outputs' section
+1. tool-grant coverage and allowlists: every agents/faylo-*.md whose '## Outputs' section
    names a file path must grant a tool (Write, Edit, or Bash) capable of
    writing it. Catches the bug class that left five agents unable to
    produce their own declared outputs.
@@ -61,18 +61,44 @@ _WALK_EXCLUDE_DIRS = {
 }
 
 
-def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
+def _parse_frontmatter(text: str) -> tuple[dict[str, object], str]:
+    """The subset of YAML Claude Code agent/skill frontmatter uses: `key: scalar`
+    and `key:` followed by `  - item` lines. A comma-separated scalar for a
+    list-valued key (tools, skills) is normalised to a list."""
     if not text.startswith("---"):
         return {}, text
     end = text.find("\n---", 3)
     if end == -1:
         return {}, text
-    fm: dict[str, str] = {}
+    fm: dict[str, object] = {}
+    key: str | None = None
     for line in text[3:end].strip("\n").splitlines():
-        if ":" in line:
-            k, _, v = line.partition(":")
-            fm[k.strip()] = v.strip()
+        if line.startswith("  - ") and key is not None:
+            fm.setdefault(key, [])
+            if isinstance(fm[key], list):
+                fm[key].append(line[4:].strip())
+            continue
+        if ":" in line and not line.startswith(" "):
+            key, _, v = line.partition(":")
+            key = key.strip()
+            fm[key] = v.strip() if v.strip() else []
+    for k in ("tools", "skills", "disallowedTools"):
+        v = fm.get(k)
+        if isinstance(v, str):
+            fm[k] = [x.strip() for x in v.split(",") if x.strip()]
     return fm, text[end + 4:]
+
+
+def _tool_names(fm: dict[str, object]) -> set[str]:
+    return {str(t).split("(", 1)[0].strip() for t in (fm.get("tools") or [])}
+
+
+def _agent_specifiers(fm: dict[str, object]) -> list[str]:
+    for t in fm.get("tools") or []:
+        m = re.match(r"Agent\((.*)\)\s*$", str(t))
+        if m:
+            return [x.strip() for x in m.group(1).split(",") if x.strip()]
+    return []
 
 
 def check_agent_tool_coverage(root: Path) -> list[str]:
@@ -82,7 +108,7 @@ def check_agent_tool_coverage(root: Path) -> list[str]:
         return errs
     for path in sorted(agents_dir.glob("faylo-*.md")):
         fm, body = _parse_frontmatter(path.read_text(encoding="utf-8"))
-        tools = {t.strip() for t in fm.get("tools", "").split(",") if t.strip()}
+        tools = _tool_names(fm)
         m = re.search(r"^##\s*Outputs\s*$(.*?)(?=^##\s|\Z)", body, re.MULTILINE | re.DOTALL)
         if not m:
             continue
@@ -90,8 +116,32 @@ def check_agent_tool_coverage(root: Path) -> list[str]:
         if names_a_file and not (tools & _WRITE_CAPABLE):
             errs.append(
                 f"{path.name}: '## Outputs' names a file path but tools "
-                f"({fm.get('tools') or '(none)'}) grant none of Write/Edit/Bash"
+                f"({', '.join(sorted(tools)) or '(none)'}) grant none of Write/Edit/Bash"
             )
+    return errs
+
+
+def check_agent_allowlists(root: Path) -> list[str]:
+    """Claude Code treats a missing `tools:` as 'inherit everything' -- including
+    Agent, so an agent with no allowlist could spawn any subagent and bypass
+    specialist_routing. Every agent must declare tools, and every name inside
+    an Agent(...) specifier must be a real agent file."""
+    errs: list[str] = []
+    agents_dir = root / "agents"
+    if not agents_dir.is_dir():
+        return errs
+    known = {p.stem for p in agents_dir.glob("faylo-*.md")}
+    for path in sorted(agents_dir.glob("faylo-*.md")):
+        fm, _ = _parse_frontmatter(path.read_text(encoding="utf-8"))
+        if not fm.get("tools"):
+            errs.append(f"{path.name}: no `tools:` allowlist -- would inherit every tool, including Agent")
+            continue
+        for name in _agent_specifiers(fm):
+            if name not in known:
+                errs.append(f"{path.name}: Agent(...) names {name!r}, which is not an agent file")
+        for s in fm.get("skills") or []:
+            if not (root / "skills" / "enterprise-skills" / str(s) / "SKILL.md").is_file():
+                errs.append(f"{path.name}: skills: names {s!r}, which has no SKILL.md")
     return errs
 
 
@@ -165,4 +215,5 @@ def check_secrets(root: Path) -> list[str]:
 
 def run(root: Path) -> list[str]:
     root = Path(root)
-    return check_agent_tool_coverage(root) + check_hand_written_state_lines(root) + check_secrets(root)
+    return (check_agent_tool_coverage(root) + check_agent_allowlists(root)
+            + check_hand_written_state_lines(root) + check_secrets(root))

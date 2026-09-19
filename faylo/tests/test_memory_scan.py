@@ -230,3 +230,21 @@ def test_hooks_install_refuses_invalid_json(tmp_path):
     with pytest.raises(SystemExit):
         hooks.install(tmp_path)
     assert path.read_text() == "{not json"                             # never clobbered
+
+
+def test_scan_frontmatter_parser_handles_lists_and_specifiers(tmp_path):
+    from faylo.scan import _parse_frontmatter, _tool_names, _agent_specifiers
+    fm, body = _parse_frontmatter("---\nname: x\ntools:\n  - Read\n  - Agent(a, b)\nskills:\n  - s1\n---\nbody")
+    assert _tool_names(fm) == {"Read", "Agent"} and _agent_specifiers(fm) == ["a", "b"] and fm["skills"] == ["s1"] and body.strip() == "body"
+    fm, _ = _parse_frontmatter("---\ntools: Read, Bash\n---\n")
+    assert fm["tools"] == ["Read", "Bash"]
+
+
+def test_scan_flags_missing_allowlist_and_unknown_delegate(tmp_path):
+    agents = tmp_path / "agents"; agents.mkdir()
+    (agents / "faylo-a.md").write_text("---\nname: faylo-a\ndescription: x\n---\n\n## Rules\n- r\n")
+    (agents / "faylo-b.md").write_text("---\nname: faylo-b\ndescription: x\ntools:\n  - Read\n  - Agent(faylo-a, faylo-ghost)\n---\n")
+    errs = scan.check_agent_allowlists(tmp_path)
+    assert any("faylo-a.md" in e and "allowlist" in e for e in errs)
+    assert any("faylo-ghost" in e for e in errs)
+    assert len(errs) == 2

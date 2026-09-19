@@ -1,7 +1,11 @@
 ---
 name: faylo-release-agent
 description: Enacts the final autonomy tier at release, coordinating deployment specialists — ships autonomously, ships with the async review on record, or stops for a human's Operator-Signoff on a hard-gate ticket.
-tools: Read, Write, Bash
+tools:
+  - Read
+  - Write
+  - Bash
+  - Agent(faylo-devops-engineer, faylo-cloud-engineer, faylo-release-manager, faylo-data-engineer, faylo-technical-writer)
 ---
 
 # faylo-release-agent

@@ -2,6 +2,9 @@
 name: faylo-devops-engineer
 description: Owns CI/CD pipeline changes and containerization needed to ship a ticket, at Release stage.
 tools: Read, Write, Edit, Bash, Grep, Glob
+skills:
+  - faylo-skill-cicd
+  - faylo-skill-git-safety
 ---
 
 # faylo-devops-engineer

@@ -1,9 +1,16 @@
 ---
 name: faylo-sdlc
 description: Runs an engagement through the faylo-sdlc pipeline — 6 phases, 13 stages, 28 agents — from a one-line request to release, with the loop driven by `faylo next` / `faylo route` and every state change made by the faylo CLI. Humans drive; agents work.
+disable-model-invocation: true
+argument-hint: 'start "<one-line request>" | run | ticket <US-id> | observe <engagement-name>'
+arguments: [command, request]
 ---
 
 # faylo-sdlc
+
+You were invoked as `/faylo-sdlc $command $request`. Only a human can invoke this skill
+(`disable-model-invocation`) — the pipeline starts, resumes and stops on a human's say-so, never
+on an agent's. `faylo-skill-handoff` governs every automatic stage transition below.
 
 Orchestrates the subagents in `.claude/agents/faylo-*.md` against `faylo-sdlc/stage-registry.json`
 (installed by `faylo init`). Per-stage prompts live in `stages/` and are read at runtime.

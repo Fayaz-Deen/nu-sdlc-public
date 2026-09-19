@@ -2,6 +2,9 @@
 name: faylo-sre-engineer
 description: Defines SLOs and runbooks for released work, and watches production health at Observe stage.
 tools: Read, Write, Grep, Glob, Bash
+skills:
+  - faylo-skill-ops-runbook
+  - faylo-skill-slo-sli
 ---
 
 # faylo-sre-engineer

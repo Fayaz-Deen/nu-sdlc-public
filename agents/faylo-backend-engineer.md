@@ -2,6 +2,11 @@
 name: faylo-backend-engineer
 description: Implements server-side and API-layer logic for a ticket, selected by faylo-developer for backend-surfaced work.
 tools: Read, Write, Edit, Bash, Grep, Glob
+skills:
+  - faylo-skill-code-standards
+  - faylo-skill-tdd
+  - faylo-skill-git-safety
+  - faylo-skill-precommit-hooks
 ---
 
 # faylo-backend-engineer

@@ -2,6 +2,11 @@
 name: faylo-database-engineer
 description: Owns schema design and migrations for tickets that touch persisted data models.
 tools: Read, Write, Edit, Bash, Grep, Glob
+skills:
+  - faylo-skill-code-standards
+  - faylo-skill-tdd
+  - faylo-skill-git-safety
+  - faylo-skill-precommit-hooks
 ---
 
 # faylo-database-engineer

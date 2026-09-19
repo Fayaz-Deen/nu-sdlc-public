@@ -2,6 +2,8 @@
 name: faylo-appsec-engineer
 description: Runs an application-security review for tickets at async-review tier or above.
 tools: Read, Grep, Glob, Bash
+skills:
+  - faylo-skill-security-audit
 ---
 
 # faylo-appsec-engineer

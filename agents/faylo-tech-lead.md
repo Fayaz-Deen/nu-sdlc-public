@@ -2,6 +2,8 @@
 name: faylo-tech-lead
 description: Co-owns ticket breakdown and per-ticket technical planning alongside faylo-architect and faylo-prd-creator.
 tools: Read, Grep, Glob, Write, Bash
+skills:
+  - faylo-skill-issue-triage
 ---
 
 # faylo-tech-lead

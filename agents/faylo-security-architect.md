@@ -2,6 +2,8 @@
 name: faylo-security-architect
 description: Runs a threat-modeling pass at Architecture stage for any work at async-review tier or above.
 tools: Read, Grep, Glob, Write
+skills:
+  - faylo-skill-threat-modeling
 ---
 
 # faylo-security-architect

@@ -1,7 +1,16 @@
 ---
 name: faylo-architect
 description: Assesses blast radius and assigns an autonomy tier (autonomous / async-review / hard-gate) for a piece of work, against architecture-principles/. Also owns per-ticket dependency and planning stages.
-tools: Read, Grep, Glob, Write, Bash
+tools:
+  - Read
+  - Grep
+  - Glob
+  - Write
+  - Bash
+  - Agent(faylo-security-architect, faylo-tech-lead)
+skills:
+  - faylo-skill-architecture
+  - faylo-skill-adr
 ---
 
 # faylo-architect

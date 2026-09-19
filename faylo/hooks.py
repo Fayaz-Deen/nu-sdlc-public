@@ -6,6 +6,11 @@ repo the pipeline runs in gets them without anyone copying files around.
 This conventions repo's own .claude/settings.json is generated the same
 way, so the two can't drift.
 
+  All three pass --root "$CLAUDE_PROJECT_DIR" because Claude Code runs hook
+  commands in the current working directory, which an agent may have `cd`ed
+  out of; PreToolUse itself is path-regex based and cwd-independent.
+  SessionEnd hooks share a 1.5 s budget by default; explicit timeouts raise it.
+
   SessionStart  logs a `session` start event and prints `faylo status`,
                 which Claude Code injects as context -- every session opens
                 knowing the current delivery state.
@@ -38,19 +43,21 @@ _PRE_TOOL_USE_CMD = (
     '[ "$rc" -eq 2 ] && exit 2; exit 0'
 )
 
+_ROOT = '--root "${CLAUDE_PROJECT_DIR:-.}"'   # hooks run in the *current* cwd, which an agent may have changed
+
 HOOKS: dict[str, list[dict]] = {
     "SessionStart": [
-        {"hooks": [{"type": "command", "command":
-            'python3 -m faylo log session claude-code "" started >/dev/null 2>&1; '
-            "python3 -m faylo status 2>/dev/null || true"}]},
+        {"hooks": [{"type": "command", "timeout": 20, "command":
+            f'python3 -m faylo {_ROOT} log session claude-code "" started >/dev/null 2>&1; '
+            f"python3 -m faylo {_ROOT} status 2>/dev/null || true"}]},
     ],
     "SessionEnd": [
-        {"hooks": [{"type": "command", "command":
-            'python3 -m faylo log session claude-code "" ok >/dev/null 2>&1 || true'}]},
+        {"hooks": [{"type": "command", "timeout": 10, "command":
+            f'python3 -m faylo {_ROOT} log session claude-code "" ok >/dev/null 2>&1 || true'}]},
     ],
     "PreToolUse": [
         {"matcher": "Bash|Edit|Write|MultiEdit",
-         "hooks": [{"type": "command", "command": _PRE_TOOL_USE_CMD}]},
+         "hooks": [{"type": "command", "timeout": 20, "command": _PRE_TOOL_USE_CMD}]},
     ],
 }
 

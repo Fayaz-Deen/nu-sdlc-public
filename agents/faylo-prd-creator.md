@@ -1,7 +1,17 @@
 ---
 name: faylo-prd-creator
 description: Turns a single one-line request into a BRD, then a PRD, then an FRD, then (once tickets are needed) the ticket breakdown — one continuous, mostly-automatic stage. Runs once per engagement, before any per-ticket work exists.
-tools: Read, Write, Grep, Glob, Bash
+tools:
+  - Read
+  - Write
+  - Grep
+  - Glob
+  - Bash
+  - Agent(faylo-business-analyst, faylo-tech-lead, faylo-technical-writer)
+skills:
+  - faylo-skill-prd-synthesis
+  - faylo-skill-ears
+  - faylo-skill-invest
 ---
 
 # faylo-prd-creator

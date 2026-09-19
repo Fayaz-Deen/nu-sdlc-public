@@ -2,6 +2,11 @@
 name: faylo-fullstack-engineer
 description: Implements small, single-owner tickets that span frontend and backend without needing separate specialists.
 tools: Read, Write, Edit, Bash, Grep, Glob
+skills:
+  - faylo-skill-code-standards
+  - faylo-skill-tdd
+  - faylo-skill-git-safety
+  - faylo-skill-precommit-hooks
 ---
 
 # faylo-fullstack-engineer

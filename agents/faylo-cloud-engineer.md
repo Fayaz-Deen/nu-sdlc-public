@@ -2,6 +2,8 @@
 name: faylo-cloud-engineer
 description: Owns infrastructure-as-code changes for a ticket, at Release stage.
 tools: Read, Write, Edit, Bash, Grep, Glob
+skills:
+  - faylo-skill-cloud-infra
 ---
 
 # faylo-cloud-engineer

@@ -362,3 +362,42 @@ Found and fixed:
 
 Verified after: 224 tests (stable over 3 runs); scan PASS; gate PASS; e2e with the planning phase
 logged against the epic, a simulated death inside Stage 05, and the coordinators' exact commands.
+
+## Revalidation, third round (2026-09-19, sixth pass) -- against Claude Code's contracts
+
+Passes four and five validated the system against itself. This one validated the assumptions the
+safety layer rests on against Claude Code's own documentation (code.claude.com/docs: hooks,
+sub-agents, skills).
+
+Confirmed: hook event names; PreToolUse stdin shape (`tool_name`, `tool_input.command` /
+`file_path`); exit 2 blocks and cannot be overridden, stderr is the message the agent sees; matcher
+`Bash|Edit|Write|MultiEdit` is exact and case-sensitive; project `.claude/settings.json` honoured;
+SessionStart stdout is injected as context; `.claude/agents/` with comma-separated `tools`;
+`.claude/skills/<dir>/SKILL.md` invoked as `/<dir>` (our install dir is `faylo-sdlc`);
+subdirectory files are the documented pattern; **hooks fire inside subagents** with `agent_type`
+in the payload, so the boundary holds for every specialist.
+
+Found and fixed:
+- `tools:` is an allowlist and delegation needs the `Agent` tool. No coordinator had it, so
+  `faylo-developer` could not spawn a specialist at all -- Stage 10 was impossible as written.
+  Now `Agent(<names>)` on the five coordinators, with the specifier list generated from
+  `specialist_routing`; a test asserts they are equal (REQ-3 is now enforced by Claude Code, not
+  documented). Leaf agents have no `Agent`, tested. `faylo scan` gained check 2: every agent must
+  declare `tools` (omitted = inherits everything, including `Agent`), every `Agent(...)` name must
+  be a real agent, every `skills:` entry must exist.
+- REQ-7 closed mechanically: each agent preloads the knowledge skills that claim to auto-load for
+  it, via the `skills:` frontmatter field (19 files); a test parses every claim and checks the
+  reverse edge.
+- `/faylo-sdlc` is `disable-model-invocation: true` -- only a human starts, resumes or observes --
+  and declares `arguments: [command, request]`.
+- Hooks pass `--root "$CLAUDE_PROJECT_DIR"` (Claude Code runs them in the *current* cwd, which an
+  agent may have `cd`ed out of; verified from a subdirectory) and carry explicit timeouts
+  (SessionEnd otherwise shares a 1.5 s budget).
+- Frontmatter parser in `scan.py` handles YAML lists and `Tool(spec)` entries.
+
+Not adopted, noted: `maxTurns` per subagent would bound a runaway specialist's spend; the right
+number needs a real run's data rather than a guess. `permissionMode` and the hook `if` field are
+available if finer control is wanted later.
+
+Verified after: 231 tests; scan PASS; gate PASS; installed layout carries the new frontmatter; the
+hook blocks a subagent-shaped payload; SessionStart resolves the root from a subdirectory.

@@ -2,6 +2,11 @@
 name: faylo-frontend-engineer
 description: Implements the client-side portion of a ticket, selected by faylo-developer for frontend-surfaced work.
 tools: Read, Write, Edit, Bash, Grep, Glob
+skills:
+  - faylo-skill-code-standards
+  - faylo-skill-tdd
+  - faylo-skill-git-safety
+  - faylo-skill-precommit-hooks
 ---
 
 # faylo-frontend-engineer

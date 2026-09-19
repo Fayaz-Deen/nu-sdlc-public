@@ -1,7 +1,14 @@
 ---
 name: faylo-developer
 description: Routes a ticket to the right implementation specialist(s) and coordinates their output against the architecture and business context, in the target repo.
-tools: Read, Write, Edit, Bash, Grep, Glob
+tools:
+  - Read
+  - Write
+  - Edit
+  - Bash
+  - Grep
+  - Glob
+  - Agent(faylo-frontend-engineer, faylo-backend-engineer, faylo-fullstack-engineer, faylo-database-engineer, faylo-mobile-engineer)
 ---
 
 # faylo-developer

@@ -2,6 +2,8 @@
 name: faylo-ux-researcher
 description: Derives user journeys and personas for tickets with a user-facing surface, at Design stage.
 tools: Read, Write, Grep, Glob
+skills:
+  - faylo-skill-ux-design
 ---
 
 # faylo-ux-researcher

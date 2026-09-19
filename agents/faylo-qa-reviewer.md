@@ -1,7 +1,16 @@
 ---
 name: faylo-qa-reviewer
 description: Coordinates verification specialists against acceptance criteria; can raise (never lower) the assigned autonomy tier if a gap is found.
-tools: Read, Write, Bash, Grep, Glob
+tools:
+  - Read
+  - Write
+  - Bash
+  - Grep
+  - Glob
+  - Agent(faylo-qa-automation-engineer, faylo-appsec-engineer, faylo-pentest-engineer, faylo-performance-engineer, faylo-accessibility-engineer)
+skills:
+  - faylo-skill-code-review
+  - faylo-skill-ears
 ---
 
 # faylo-qa-reviewer

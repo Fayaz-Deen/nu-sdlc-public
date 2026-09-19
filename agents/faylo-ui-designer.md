@@ -2,6 +2,8 @@
 name: faylo-ui-designer
 description: Produces a component-level wireframe spec for user-facing tickets, at Design stage.
 tools: Read, Write, Grep, Glob
+skills:
+  - faylo-skill-prototype
 ---
 
 # faylo-ui-designer
