@@ -1,8 +1,9 @@
 """The gate: every invariant, one exit code. Runs before commit and in CI; `--release` before a tag.
 
 Checks: file structure, index drift, tier monotonicity, status invariants for every story at its
-current status, review independence. `--release` additionally re-executes every Verify: line on
-stories that are Verified/Done, and requires an operator sign-off on EVERY story whose tier needs
+current status, review independence, and the deterministic scan (agent tool-grant coverage,
+hand-written state lines, secret patterns). `--release` additionally re-executes every Verify: line
+on stories that are Verified/Done, and requires an operator sign-off on EVERY story whose tier needs
 one, regardless of status.
 """
 
@@ -10,7 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import index, status, tier, verify
+from . import index, scan, status, tier, verify
 from .artifacts import STATUSES, TIERS, load_all, load_config
 
 
@@ -35,6 +36,7 @@ def run(root: Path, *, release: bool = False) -> list[str]:
 
     errs += index.check(root)
     errs += tier.check(root, write_ledger=not errs)
+    errs += scan.run(root)
 
     if release:
         for s in stories:

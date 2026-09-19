@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "Stage-to-agent mapping for faylo-sdlc, organized into 6 phases: Planning & Requirements, Design & Prototyping, Development, Testing & Security, Infrastructure & Deployment, Operations & Monitoring. Stage 01 is optional and tier-gated. Stages 02-06 run automatically back to back from a single one-line request, with no manual document authoring in between. Stages 07-12 run per ticket (07 conditional on UI surface), gated only where the tier faylo-architect assigned actually requires it. Stage 13 runs continuously post-release and closes the loop by feeding new work items back into Stage 01.",
+  "description": "Stage-to-agent mapping for faylo-sdlc, organized into 6 phases: Planning & Requirements, Design & Prototyping, Development, Testing & Security, Infrastructure & Deployment, Operations & Monitoring. Stage 01 is optional and tier-gated. Stages 02-06 run automatically back to back from a single one-line request, with no manual document authoring in between. Stages 07-12 run per ticket (07 conditional on UI surface), gated only where the tier faylo-architect assigned actually requires it. Stage 13 runs continuously post-release and closes the loop by feeding new work items back into Stage 01. `specialist_routing` and `triggers` below are the single source of truth for routing and failure hand-off -- agent files reference them rather than keeping their own copies (see AGENT-CONTRACT-SPEC.md).",
   "phases": [
     {"phase": 1, "name": "Planning & Requirements", "level": "engagement", "stages": ["01-clarify", "02-brd", "03-prd", "04-frd", "05-architecture", "06-tickets"]},
     {"phase": 2, "name": "Design & Prototyping", "level": "per-ticket", "stages": ["07-design"]},
@@ -28,6 +28,14 @@
     "10-implementation": ["faylo-frontend-engineer", "faylo-backend-engineer", "faylo-fullstack-engineer", "faylo-database-engineer", "faylo-mobile-engineer"],
     "11-verification": ["faylo-qa-automation-engineer", "faylo-appsec-engineer (conditional)", "faylo-pentest-engineer (hard-gate only)", "faylo-performance-engineer", "faylo-accessibility-engineer (conditional)"],
     "12-release": ["faylo-devops-engineer", "faylo-cloud-engineer (conditional)", "faylo-release-manager", "faylo-data-engineer (conditional)"]
+  },
+  "triggers": {
+    "_comment": "on_fail: which agent a stage's orchestrating skill re-invokes when that stage's `faylo` command exits non-zero, instead of stalling. on_new_work_item: where Stage 13 output re-enters the pipeline. Log every trigger firing with `faylo log <stage> <agent> <artifact-id> deferred|fail` so faylo-engineering-manager's rework-rate query reflects it.",
+    "05-architecture": {"on_fail": "faylo-tech-lead"},
+    "10-implementation": {"on_fail": "faylo-developer"},
+    "11-verification": {"on_fail": "faylo-developer"},
+    "12-release": {"on_fail": "faylo-release-agent"},
+    "13-observe": {"on_new_work_item": "faylo-prd-creator"}
   },
   "advisory": ["faylo-engineering-manager", "faylo-technical-writer"]
 }

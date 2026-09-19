@@ -42,3 +42,15 @@ execute acceptance criteria and enforce the gates.
 | any | `faylo gate` before every commit; `faylo status`; `faylo decision list` |
 
 Never write an id, a `Verified:` line, a `Status:` value or an `Operator-Signoff:` line by hand. The gate catches all four.
+
+## Failure hand-off and event log
+
+`agents/_contracts/stage-registry.json`'s `triggers` block is the single source of truth for what
+happens when a stage's `faylo` command exits non-zero: it names the agent to re-invoke (`on_fail`),
+instead of the orchestrating skill stalling or guessing. `13-observe`'s `on_new_work_item` trigger is
+how a finding there re-enters Stage 01 as a new engagement, concretely, rather than as prose.
+
+Every stage transition — success, failure, or a deferred decision — is recorded with
+`python3 -m faylo log <stage> <agent> <artifact-id> <started|ok|fail|deferred>`, so
+`faylo-engineering-manager` and `faylo-qa-reviewer` can query real cycle-time and rework data with
+`python3 -m faylo history --summary` instead of citing an audit trail that doesn't exist.

@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import artifacts, decisions, gate, index, status, tier, verify, orchestrator
+from . import artifacts, decisions, gate, index, memory, scan, status, tier, verify
 
 
 def _p(obj) -> None:
@@ -150,16 +150,33 @@ def cmd_gate(a) -> int:
     return 1 if errs else 0
 
 
-def cmd_run(a) -> int:
-    orchestrator.run(
-        Path(a.root), 
-        epic_id=getattr(a, 'epic', None), 
-        continuous=getattr(a, 'continuous', False),
-        fast=getattr(a, 'fast', False),
-        model=getattr(a, 'model', None),
-        interval=getattr(a, 'interval', 15)
-    )
+def cmd_log(a) -> int:
+    event = memory.log_event(Path(a.root), a.stage, a.agent, a.artifact_id, a.outcome, note=a.note or "")
+    _p(event)
     return 0
+
+
+def cmd_history(a) -> int:
+    if a.summary:
+        _p({
+            "cycle_time_seconds_by_stage": memory.cycle_time_by_stage(Path(a.root)),
+            "rework_rate_by_stage": memory.rework_rate_by_stage(Path(a.root)),
+        })
+        return 0
+    events = memory.read_events(Path(a.root), stage=a.stage, agent=a.agent, artifact_id=a.artifact_id, limit=a.limit)
+    for e in events:
+        print(f"  {e['ts']}  {e['stage']:<16} {e['agent']:<28} {e['outcome']:<9} {e['artifact_id']}  {e['note']}")
+    if not events:
+        print("no events")
+    return 0
+
+
+def cmd_scan(a) -> int:
+    errs = scan.run(Path(a.root))
+    for e in errs:
+        print(f"  [FAIL] {e}")
+    print(f"scan: {'PASS' if not errs else 'FAIL'} ({len(errs)} violation(s))")
+    return 1 if errs else 0
 
 
 def build() -> argparse.ArgumentParser:
@@ -197,14 +214,21 @@ def build() -> argparse.ArgumentParser:
     p.set_defaults(f=cmd_decision)
 
     p = sp.add_parser("tier-gate", help="tier monotonicity check"); p.set_defaults(f=cmd_tier_gate)
-    p = sp.add_parser("gate", help="all invariants; --release adds re-verify and sign-off"); p.add_argument("--release", action="store_true"); p.set_defaults(f=cmd_gate)
-    p = sp.add_parser("run", help="execute the multi-agent orchestrator")
-    p.add_argument("--epic", help="Optional Epic ID to focus on")
-    p.add_argument("--continuous", action="store_true", help="Run the orchestrator continuously as a daemon")
-    p.add_argument("--fast", action="store_true", help="Run with faster execution settings (lighter model, shorter sleep)")
-    p.add_argument("--model", help="Specify a custom model (e.g., gemini-3.7-flash)")
-    p.add_argument("--interval", type=int, default=15, help="Continuous mode polling interval in seconds")
-    p.set_defaults(f=cmd_run)
+    p = sp.add_parser("gate", help="all invariants (incl. scan); --release adds re-verify and sign-off"); p.add_argument("--release", action="store_true"); p.set_defaults(f=cmd_gate)
+
+    p = sp.add_parser("log", help="append a deterministic event to the ledger (stage/agent audit trail)")
+    p.add_argument("stage"); p.add_argument("agent"); p.add_argument("artifact_id", nargs="?", default="")
+    p.add_argument("outcome", choices=list(memory.OUTCOMES)); p.add_argument("--note", default="")
+    p.set_defaults(f=cmd_log)
+
+    p = sp.add_parser("history", help="query the event ledger, or --summary for cycle-time/rework-rate")
+    p.add_argument("--stage"); p.add_argument("--agent"); p.add_argument("--artifact-id", dest="artifact_id")
+    p.add_argument("--limit", type=int); p.add_argument("--summary", action="store_true")
+    p.set_defaults(f=cmd_history)
+
+    p = sp.add_parser("scan", help="deterministic agent-contract / secret / hand-written-state checks")
+    p.set_defaults(f=cmd_scan)
+
     return ap
 
 
