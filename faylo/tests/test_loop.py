@@ -24,10 +24,16 @@ def epic(root):
     return artifacts.new_artifact(root, "epic", "Export")
 
 
+_CLOCK = [1_800_000_000_000]
+
+
 def story(root, epic, title="Do thing", tier="autonomous", acs=None, fields=None):
+    """Stories get strictly increasing ids: two created in the same millisecond
+    would otherwise tie on the time prefix and sort by the random tail."""
     f = {"Epic": epic.id, "Tier": tier}
     f.update(fields or {})
-    s = artifacts.new_artifact(root, "story", title, fields=f, acs=acs or [("G W T", "shell true")])
+    _CLOCK[0] += 1
+    s = artifacts.new_artifact(root, "story", title, fields=f, acs=acs or [("G W T", "shell true")], now_ms=_CLOCK[0])
     index.write(root)
     return s
 
@@ -194,7 +200,12 @@ def test_registry_triggers_are_bounded_and_point_at_real_agents():
 
 
 @pytest.mark.parametrize("stage,must_mention", [
-    ("06-tickets", ["faylo new epic", "faylo new story", "faylo log 06-tickets"]),
+    ("01-clarify", ["faylo log 01-clarify", "faylo decision defer"]),
+    ("02-brd", ["faylo new epic", "faylo log 02-brd", "engagement_name"]),
+    ("03-prd", ["faylo log 03-prd"]),
+    ("04-frd", ["faylo log 04-frd", "outputs/faylo-prd-creator-output.json"]),
+    ("05-architecture", ["faylo log 05-architecture", "faylo route 05-architecture", "--tier"]),
+    ("06-tickets", ["faylo new story", "faylo log 06-tickets", "Depends-On"]),
     ("08-dependencies", ["faylo route 08-dependencies", "faylo log 08-dependencies"]),
     ("09-planning", ["faylo transition <US-id> Ready", "faylo route 09-planning"]),
     ("10-implementation", ['faylo transition <US-id> "In Progress"', "faylo decision defer", "faylo route 10-implementation"]),
@@ -264,3 +275,25 @@ def test_registry_covers_every_stage_the_prompts_route_to():
     for p in (REPO / "skills" / "enterprise-skills" / "faylo-sdlc-workflow" / "stages").glob("*.md"):
         for stage in set(re.findall(r"faylo route (\S+)", p.read_text())):
             assert "on_fail" in reg["triggers"].get(stage, {}), f"{p.name} routes to {stage} but the registry has no on_fail for it"
+
+
+@pytest.mark.parametrize("agent,must_mention", [
+    ("faylo-developer", ['specialist_routing["10-implementation"]', "faylo route 10-implementation", "faylo log 10-implementation", 'transition <ticket-id> "In Progress"', "faylo decision defer"]),
+    ("faylo-qa-reviewer", ['specialist_routing["11-verification"]', "faylo verify run", "faylo new review", "transition <ticket-id> Verified", "faylo route 11-verification"]),
+    ("faylo-release-agent", ['specialist_routing["12-release"]', "faylo gate --release --story", "transition <ticket-id> Done", "faylo route 12-release", "Operator-Signoff"]),
+])
+def test_coordinators_use_registry_and_cli_not_private_lists(agent, must_mention):
+    text = (REPO / "agents" / f"{agent}.md").read_text()
+    for needle in must_mention:
+        assert needle in text, f"{agent}.md must mention {needle!r}"
+    assert "audit log" not in text and "audit trail" not in text
+
+
+def test_no_agent_or_stage_instructs_a_human_only_action():
+    import re
+    bad = re.compile(r"faylo (decision resolve|verify mark|signoff|pause|resume)\b")
+    for p in list((REPO / "agents").glob("faylo-*.md")) + list((REPO / "skills" / "enterprise-skills" / "faylo-sdlc-workflow" / "stages").glob("*.md")):
+        for line in p.read_text().splitlines():
+            if bad.search(line):
+                # allowed only when the line is telling the agent that a HUMAN does it
+                assert re.search(r"human|never|not|only", line, re.I), f"{p.name}: {line.strip()[:100]}"

@@ -17,7 +17,7 @@ per `agents/_contracts/WORKSPACE-CONVENTION.md`; delivery state never leaves `fa
 
 | Command | Does |
 |---|---|
-| `/faylo-sdlc start "{one-line request}"` | Stage 01 (only if the request is ambiguous or provisionally async-review/hard-gate) → 02 → 03 → 04 → 05 → 06, back to back. Then continues into `run`. |
+| `/faylo-sdlc start "{one-line request}"` | Stage 01 (only if the request is ambiguous or provisionally async-review/hard-gate) → 02 → 03 → 04 → 05 → 06, back to back, all logged against the engagement's epic. Then continues into `run`. Interrupted during planning? Run `start` again with the same request: `faylo history --artifact-id <EP-id>` shows the last stage that logged `ok`; resume at the next one, don't redraft what exists. |
 | `/faylo-sdlc run` | The loop: `faylo next` → work that story through Stages 07–12 → repeat, until `faylo next` says stop. This is the command to resume after any interruption. |
 | `/faylo-sdlc ticket {ticket-id}` | One story, Stages 07–12, no loop. |
 | `/faylo-sdlc observe {engagement-name}` | One Stage 13 pass on demand. |
@@ -41,8 +41,9 @@ mid-stage resumes in that stage. Never restart a story from Stage 08 because a s
 Before the first `faylo next` of a session, `faylo status` and `faylo history --limit 20` give the
 overall picture.
 
-**Every stage** begins with `faylo log <stage> <owning-agent> <story-id> started` and ends with
-`faylo log <stage> <owning-agent> <story-id> ok`. When the stage's `faylo` command exits non-zero,
+**Every stage** begins with `faylo log <stage> <owning-agent> <id> started` and ends with
+`faylo log <stage> <owning-agent> <id> ok` — `<id>` is the epic for Stages 01–06 and the story for
+07–12. When the stage's `faylo` command exits non-zero,
 or a specialist's output fails the stage's contract, run **`faylo route <stage> <story-id> --note
 "<what failed>"`** and do what it says: `retry` → re-invoke the named agent once more for this
 stage; `exhausted` → the story is now Blocked with a deferred decision; go back to `faylo next`.
@@ -74,7 +75,8 @@ good intentions. An agent that hits one defers with `faylo decision defer` and m
 
 | Stage | Command |
 |---|---|
-| 06 Tickets | `faylo new epic "..."`, then `faylo new story "..." --epic EP-... --tier <tier> --ac "..." --verify "shell <cmd>" [--field Depends-On=US-...,US-...]` |
+| 02 BRD | `faylo new epic "<request>"` unless the human already created it — the engagement's anchor |
+| 06 Tickets | `faylo new story "..." --epic EP-... --tier <tier> --ac "..." --verify "shell <cmd>" [--field Depends-On=US-...,US-...]` |
 | 09 Planning | `faylo transition US-... Ready` (fails unless every AC has a `Verify:` line) |
 | 10 Implementation | `faylo transition US-... "In Progress"`; a judgment call → `faylo decision defer US-... "question" --option a --option b` and keep going |
 | 11 Verification | `faylo verify run US-...`, then `faylo new review "..." --story US-... --author <seat> --reviewer <other seat> --verdict pass\|fail`, then `faylo transition US-... Verified` |

@@ -330,3 +330,35 @@ Found and fixed:
 
 Verified after: 215 tests; scan PASS; gate PASS; hook/prompt cross-check 0 mismatches; e2e in a
 scratch repo with resume.
+
+## Revalidation, second round (2026-09-19, fifth pass) -- the planning phase and the coordinators
+
+Different angle from the fourth pass, which covered 07-12, the hook and discovery. Checked: stage
+prompts 01-05 (never touched until now), every agent file for instructions the hook would block or
+claims the new system made stale, registry owners vs. prompt owners, and the coordinators against
+REQ-3.
+
+Found and fixed:
+- Stages 01-05 made no `faylo` call and never logged: the planning phase was invisible to the
+  ledger, unmeasured, and unresumable. Stage 02 also stopped to "confirm the engagement_name with
+  Faylo". Now: the epic is created once at Stage 02 (or reused if the human pre-created it) and is
+  the engagement's anchor -- every planning stage logs against `<EP-id>`, `faylo history
+  --artifact-id <EP-id>` is the engagement timeline and `start`'s resume point; engagement_name is
+  derived (kebab-case, WORKSPACE-CONVENTION pattern) and recorded, not waited on; Stage 05 routes.
+  Stage 06 no longer creates a second epic.
+- `faylo-qa-reviewer.md` still cited "the audit log" for tier changes (the REQ-5 phantom).
+- REQ-3's unfinished part: `faylo-developer`, `faylo-qa-reviewer` and `faylo-release-agent` kept
+  private specialist lists and never named `faylo route`/`faylo log`/the registry. Rewritten to
+  read `specialist_routing[...]` from `faylo-sdlc/stage-registry.json`, open/close with `faylo log`,
+  fail through `faylo route`, and name their exact transition/verify/review/gate calls.
+  `faylo-release-agent` explicitly never writes or smuggles an `Operator-Signoff:`; it stops.
+  Both QA and release gained `Write` (they declared JSON outputs with Bash only).
+- Test flake: two stories created in the same millisecond tie on the id's time prefix and sort by
+  the random tail -- `faylo next`'s order is by id, deterministic but not creation order within a
+  millisecond. Tests now pin `now_ms`. Documented as a known property, not a bug.
+- Lints added: every stage 01-13 names its CLI calls and logs; coordinators reference the registry
+  and contain no "audit log/trail"; no agent or stage file instructs a human-only action except
+  while saying a human does it.
+
+Verified after: 224 tests (stable over 3 runs); scan PASS; gate PASS; e2e with the planning phase
+logged against the epic, a simulated death inside Stage 05, and the coordinators' exact commands.
