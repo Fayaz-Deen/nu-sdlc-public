@@ -228,3 +228,39 @@ def test_release_gate_scoped_to_one_story(root, epic):
     assert gate.run(root, release=True, story=a.id) == []                          # per-story: A is releasable
     assert cli.main(["--root", str(root), "gate", "--release", "--story", a.id]) == 0
     assert cli.main(["--root", str(root), "gate", "--release", "--story", "US-NOPE"]) == 1
+
+
+# ---------- resume_at ----------
+
+def test_next_resume_at_by_status_and_ledger(root, epic):
+    s = story(root, epic)
+    assert nxt(root)[1]["resume_at"] == "08-dependencies"                      # Draft, no history
+    memory.log_event(root, "08-dependencies", "faylo-architect", s.id, "ok")
+    assert nxt(root)[1]["resume_at"] == "09-planning"
+    memory.log_event(root, "09-planning", "faylo-architect", s.id, "started")
+    assert nxt(root)[1]["resume_at"] == "09-planning"                          # interrupted inside 09
+    status.transition(root, s.id, "Ready")
+    memory.log_event(root, "09-planning", "faylo-architect", s.id, "ok")
+    assert nxt(root)[1]["resume_at"] == "10-implementation"
+    memory.log_event(root, "07-design", "faylo-ux-researcher", s.id, "started")
+    assert nxt(root)[1]["resume_at"] == "07-design"
+    memory.log_event(root, "07-design", "faylo-ux-researcher", s.id, "ok")
+    assert nxt(root)[1]["resume_at"] == "10-implementation"
+    status.transition(root, s.id, "In Progress")
+    memory.log_event(root, "10-implementation", "faylo-developer", s.id, "ok")
+    assert nxt(root)[1]["resume_at"] == "11-verification"
+    loop.route_failure(root, "11-verification", s.id)                          # fail -> retry inside 11
+    out = nxt(root)[1]
+    assert out["resume_at"] == "11-verification" and out["last_event"]["outcome"] == "fail"
+    cli.main(["--root", str(root), "verify", "run", s.id])
+    artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "eng", "Reviewer": "qa", "Verdict": "pass"})
+    assert status.transition(root, s.id, "Verified") == []
+    assert nxt(root)[1]["resume_at"] == "12-release"
+
+
+def test_registry_covers_every_stage_the_prompts_route_to():
+    import re
+    reg = json.loads((REPO / "agents" / "_contracts" / "stage-registry.json").read_text())
+    for p in (REPO / "skills" / "enterprise-skills" / "faylo-sdlc-workflow" / "stages").glob("*.md"):
+        for stage in set(re.findall(r"faylo route (\S+)", p.read_text())):
+            assert "on_fail" in reg["triggers"].get(stage, {}), f"{p.name} routes to {stage} but the registry has no on_fail for it"

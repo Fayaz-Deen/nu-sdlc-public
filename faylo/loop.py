@@ -104,6 +104,32 @@ def resume(root: Path, by: str) -> dict[str, Any]:
 
 # ---------- next ----------
 
+_PER_TICKET_ORDER = ["08-dependencies", "09-planning", "07-design", "10-implementation", "11-verification", "12-release"]
+
+
+def _resume_at(s: Artifact, last: Event | None) -> str:
+    """Which stage the loop enters for this story. Derived from status and the
+    last ledger event, so a Verified story goes straight to 12 and an
+    interrupted one resumes where it stopped instead of restarting at 08."""
+    if s.status == "Verified":
+        return "12-release"
+    if last and last["stage"] in _PER_TICKET_ORDER:
+        st = last["stage"]
+        if last["outcome"] in ("started", "fail"):
+            return st                                   # interrupted or retrying inside this stage
+        if last["outcome"] == "ok":                      # completed this stage: the next one
+            i = _PER_TICKET_ORDER.index(st)
+            if st == "09-planning" and s.status == "Ready":
+                return "10-implementation"               # 07 only if the 08/09 output flags a UI surface
+            return _PER_TICKET_ORDER[min(i + 1, len(_PER_TICKET_ORDER) - 1)]
+    return {"Ready": "10-implementation", "In Progress": "10-implementation"}.get(s.status, "08-dependencies")  # Draft, no history
+
+
+def _last_event(root: Path, story_id: str) -> Event | None:
+    ev = memory.read_events(root, artifact_id=story_id, limit=1)
+    return ev[-1] if ev else None
+
+
 def _depends_on(s: Artifact) -> list[str]:
     raw = s.fields.get("Depends-On", "")
     return [x.strip() for x in raw.replace(";", ",").split(",") if x.strip()]
@@ -141,6 +167,7 @@ def next_story(root: Path) -> tuple[int, dict[str, Any]]:
             if problems and all("Operator-Signoff" in p_ for p_ in problems):
                 awaiting.append({"story": s.id, "why": f"hard-gate: needs `faylo signoff {s.id} --by <name>` from a human"})
                 continue
+        last = _last_event(root, s.id)
         return EXIT_WORK, {
             "action": "work",
             "story": s.id,
@@ -148,6 +175,8 @@ def next_story(root: Path) -> tuple[int, dict[str, Any]]:
             "status": s.status,
             "tier": s.tier or cfg["tier_default"],
             "epic": s.fields.get("Epic", ""),
+            "resume_at": _resume_at(s, last),
+            "last_event": ({"stage": last["stage"], "outcome": last["outcome"], "ts": last["ts"], "note": last["note"]} if last else None),
             "max_stories_per_run": cfg.get("max_stories_per_run", DEFAULT_MAX_STORIES_PER_RUN),
         }
     if awaiting:

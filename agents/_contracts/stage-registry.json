@@ -32,6 +32,7 @@
   "triggers_doc": "Read by `faylo route <stage> <story>` after a stage's command fails: it logs the failure, re-invokes `on_fail` while attempts <= `max_retries`, and otherwise moves the story to Blocked and defers a decision to a human. `on_new_work_item` is where Stage 13 output re-enters the pipeline (`faylo new epic`). Every firing is in the ledger, so `faylo history --summary` reflects it.",
   "triggers": {
     "05-architecture": {"on_fail": "faylo-tech-lead", "max_retries": 1},
+    "07-design": {"on_fail": "faylo-ui-designer", "max_retries": 1},
     "08-dependencies": {"on_fail": "faylo-architect", "max_retries": 1},
     "09-planning": {"on_fail": "faylo-architect", "max_retries": 1},
     "10-implementation": {"on_fail": "faylo-developer", "max_retries": 2},

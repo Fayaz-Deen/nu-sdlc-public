@@ -60,17 +60,60 @@ _HUMAN_ONLY_CLI = re.compile(
     r"(?:python3?\s+-m\s+faylo|\bfaylo)\s+(?:decision\s+resolve|verify\s+mark|signoff|pause|resume)\b"
 )
 _DESTRUCTIVE = re.compile(
-    r"\bgit\s+push\b[^\n;&|]*(?:\s-f\b|\s--force\b|\s--force-with-lease\b)"
+    r"\bgit\s+push\b[^\n;&|]*(?:\s-f\b|\s--force\b|\s--force-with-lease\b|\s--force-if-includes\b|\s\+\w)"
     r"|\bgit\s+reset\s+--hard\b"
-    r"|\bgit\s+checkout\s+--\s+\."
-    r"|\bgit\s+restore\s+(?:--\s+)?\."
+    r"|\bgit\s+checkout\s+(?:--\s+)?(?:\.(?:\s|$)|[^\s;&|]*faylo-sdlc)"
+    r"|\bgit\s+restore\s+(?:--\s+)?(?:\.(?:\s|$)|[^\s;&|]*faylo-sdlc)"
     r"|\bgit\s+clean\s+-\w*f"
     r"|\bgit\s+branch\s+-D\b"
     r"|\brm\s+(?:-\w*r\w*\s+|-\w*f\w*\s+)+(?:/|~|\$HOME|\.)(?:\s|$)"
-    r"|\b(?:rm|mv)\s[^\n;&|]*\bfaylo-sdlc/"
+    r"|\b(?:rm|mv)\s+[^\n;&|]*?(?<![\w-])faylo-sdlc(?![\w-])"
 )
-_SELF_MODIFY_PATH = re.compile(r"\.claude/(?:settings(?:\.local)?\.json|agents/|skills/)")
-_CLI_OWNED_PATH = re.compile(r"faylo-sdlc/(?:INDEX\.md|config\.json|decisions\.jsonl|stage-registry\.json|\.ledger\b)")
+# Files an agent may read but never write, by any means. Any command segment that names one of
+# these and does not start with a read-only verb is blocked -- an allowlist, so `cp`, `rsync`,
+# `truncate`, `chmod`, a python one-liner or a heredoc are all covered without being enumerated.
+_SELF_MODIFY_PATH = re.compile(r"\.claude(?:/(?:settings(?:\.local)?\.json|agents(?:/|\b)|skills(?:/|\b)|\*)|(?=\s|$))")
+_CLI_OWNED_PATH = re.compile(r"faylo-sdlc/(?:INDEX\.md|config\.json|decisions\.jsonl|stage-registry\.json|\.ledger\b|\*)")
+_READ_ONLY_VERBS = {
+    "cat", "less", "more", "head", "tail", "grep", "rg", "egrep", "fgrep", "ls", "find", "wc", "diff",
+    "stat", "file", "jq", "yq", "md5sum", "sha256sum", "sort", "uniq", "cut", "awk", "tr", "echo",
+    "printf", "test", "[", "true", "cd", "pwd", "which", "type", "python3", "python",
+}
+_READ_ONLY_GIT = {"diff", "log", "status", "show", "blame", "ls-files"}
+_SEGMENT_SPLIT = re.compile(r"\s*(?:&&|\|\||[;|\n])\s*")
+_PY_WRITE = re.compile(r"open\([^)]*['\"](?:w|a|x|r\+|w\+|a\+)['\"]|write_text|write_bytes|shutil\.|os\.(?:remove|unlink|rename|replace|truncate)|Path\([^)]*\)\.(?:unlink|rename|replace)")
+
+
+def _segments(cmd: str) -> list[str]:
+    return [s for s in _SEGMENT_SPLIT.split(cmd) if s.strip()]
+
+
+def _read_only_segment(seg: str) -> bool:
+    toks = seg.strip().split()
+    if not toks:
+        return True
+    verb = toks[0].rsplit("/", 1)[-1]
+    if verb in ("sudo", "env", "time", "nice"):
+        toks = toks[1:]
+        verb = toks[0].rsplit("/", 1)[-1] if toks else ""
+    if verb == "git":
+        return len(toks) > 1 and toks[1] in _READ_ONLY_GIT
+    if verb in ("python", "python3"):
+        # the faylo CLI is allowed; any other python touching the path is a write until proven otherwise
+        return bool(re.match(r"python3?\s+-m\s+faylo\b", seg.strip()))
+    if verb in ("echo", "printf") or verb in _READ_ONLY_VERBS:
+        return not _WRITE_IDIOM.search(seg)   # `echo x > protected` is a write
+    return False
+
+
+def _touches_protected_unsafely(cmd: str, path_re: re.Pattern) -> bool:
+    for seg in _segments(cmd):
+        if path_re.search(seg) and not _read_only_segment(seg):
+            return True
+    # a heredoc / multi-line python body that names the path
+    if path_re.search(cmd) and _PY_WRITE.search(cmd):
+        return True
+    return False
 
 R_HUMAN_ONLY = ("Human-only action: decision resolve, verify mark, signoff, pause, resume and any "
                 "`Operator-Signoff:` line are done by a human in a terminal, never by an agent "
@@ -124,14 +167,13 @@ def _decide_bash(cmd: str) -> tuple[int, str]:
         return 2, R_HUMAN_ONLY
     if _DESTRUCTIVE.search(cmd):
         return 2, R_DESTRUCTIVE
-    writes = bool(_WRITE_IDIOM.search(cmd))
-    if writes and _SELF_MODIFY_PATH.search(cmd):
+    if _touches_protected_unsafely(cmd, _SELF_MODIFY_PATH):
         return 2, R_SELF_MODIFY
+    if _touches_protected_unsafely(cmd, _CLI_OWNED_PATH):
+        return 2, R_CLI_OWNED
     if _FAYLO_CLI.search(cmd):
         return 0, ""
-    if writes and _CLI_OWNED_PATH.search(cmd):
-        return 2, R_CLI_OWNED
-    if writes and _carries_protected(cmd):
+    if _WRITE_IDIOM.search(cmd) and _carries_protected(cmd):
         return 2, R_RULE_1
     return 0, ""
 

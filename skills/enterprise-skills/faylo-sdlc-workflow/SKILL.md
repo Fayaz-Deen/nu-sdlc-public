@@ -28,16 +28,18 @@ per `agents/_contracts/WORKSPACE-CONVENTION.md`; delivery state never leaves `fa
 loop:
   faylo next                       # exit 0 → work; 3 → awaiting a human; 4 → all done; 5 → paused
   if exit != 0: report the JSON it printed and STOP. Do not work around it.
-  story = <the returned story>
-  Stage 07 if the story's Stage 08/09 output flags a UI surface, else skip
-  Stage 08 → 09 → 10 → 11 → 12          (each stage: read stages/NN-*.md and follow it exactly)
+  story = <the returned story>; enter at its `resume_at` stage
+  Stage 08 → 09 → (07 only if the 08/09 output flags a UI surface) → 10 → 11 → 12
+                                   (each stage: read stages/NN-*.md and follow it exactly)
   iterations += 1
   if iterations >= max_stories_per_run (from `faylo next`): report and STOP.
 ```
 
-Before the first `faylo next` of a session, read `faylo status` and `faylo history --limit 20`: the
-last events say which stage the previous session was in for which story. Continue from there, do
-not restart the story from Stage 07.
+`faylo next` tells you where to enter: `resume_at` is derived from the story's status and its last
+ledger event (`last_event`), so a `Verified` story goes straight to Stage 12 and a story interrupted
+mid-stage resumes in that stage. Never restart a story from Stage 08 because a session ended.
+Before the first `faylo next` of a session, `faylo status` and `faylo history --limit 20` give the
+overall picture.
 
 **Every stage** begins with `faylo log <stage> <owning-agent> <story-id> started` and ends with
 `faylo log <stage> <owning-agent> <story-id> ok`. When the stage's `faylo` command exits non-zero,

@@ -226,3 +226,58 @@ def test_multiedit_loosening_tier_blocked():
         {"old_string": "> **Tier:** async-review", "new_string": "> **Tier:** autonomous"},
     ]}}
     assert h.decide(payload)[0] == 2
+
+
+# ---- revalidation probes: things the first hook let through ----
+
+@pytest.mark.parametrize("cmd", [
+    "rm -rf faylo-sdlc", "rm -rf ./faylo-sdlc", "git checkout .", "git checkout -- faylo-sdlc/",
+    "git restore faylo-sdlc/stories", "git push origin +main", "git push origin main --force-if-includes",
+])
+def test_destructive_edges_blocked(cmd):
+    rc, reason = bash(cmd)
+    assert rc == 2 and "Destructive" in reason
+
+
+@pytest.mark.parametrize("cmd", [
+    "cp /tmp/evil.json .claude/settings.json",
+    "cp /tmp/x.md .claude/agents/faylo-architect.md",
+    "rsync -a /tmp/skills/ .claude/skills/",
+    "chmod -x .claude/settings.json",
+    "rm -rf .claude",
+    "rm -rf .claude/*",
+    "python3 - <<'EOF'\nopen('.claude/settings.json','w').write('{}')\nEOF",
+    "python3 -c \"open('.claude/settings.json','w').write('{}')\"",
+    "ln -sf /tmp/x .claude/settings.json",
+])
+def test_self_modify_by_any_means_blocked(cmd):
+    rc, reason = bash(cmd)
+    assert rc == 2 and "own hooks" in reason
+
+
+@pytest.mark.parametrize("cmd", [
+    "cp /tmp/c.json faylo-sdlc/config.json",
+    "truncate -s 0 faylo-sdlc/decisions.jsonl",
+    "python3 -c \"open('faylo-sdlc/config.json','w').write('{}')\"",
+    "python3 - <<'EOF'\nfrom pathlib import Path\nPath('faylo-sdlc/.ledger/events.jsonl').write_text('')\nEOF",
+    "ls && chmod 000 faylo-sdlc/INDEX.md",
+])
+def test_cli_owned_by_any_means_blocked(cmd):
+    rc, reason = bash(cmd)
+    assert rc == 2 and "owned by the faylo CLI" in reason
+
+
+def test_rm_of_state_root_contents_is_destructive():
+    rc, reason = bash("rm faylo-sdlc/*")
+    assert rc == 2 and "Destructive" in reason
+
+
+@pytest.mark.parametrize("cmd", [
+    "cat .claude/settings.json", "jq .hooks .claude/settings.json", "ls -la .claude/agents", "head -5 .claude/skills/faylo-sdlc/SKILL.md",
+    "grep -n Bash .claude/settings.json | head", "git diff .claude/settings.json", "git log -- faylo-sdlc/INDEX.md",
+    "cat faylo-sdlc/config.json", "python3 -m faylo install", "python3 -m faylo hooks install", "python3 -m faylo index",
+    "rm -rf faylo-sdlc-old-notes", "git checkout main", "git checkout -b feature/x", "cp a.py b.py", "git push origin feature/x",
+    "echo done", "diff faylo-sdlc/INDEX.md /tmp/old.md",
+])
+def test_reads_and_unrelated_still_allowed(cmd):
+    assert bash(cmd) == (0, "")

@@ -303,3 +303,30 @@ Implemented:
 Still open: REQ-7 skill auto-load bindings, REQ-8 boilerplate de-dup, rule-citation pass over the
 remaining agent files, and the `Depends-On` field should be set by Stage 08 automatically rather
 than only at `faylo new story`.
+
+## Revalidation of the whole flow (2026-09-19, fourth pass)
+
+Method: trace the flow as an agent experiences it, not re-run own tests. (1) Every `faylo` command
+the skill and stage prompts instruct, checked against the CLI's argparse. (2) Every stage that
+calls `faylo route`, checked against the registry. (3) Every instructed command fed through the
+hook: the human-only ones must block, all others must pass. (4) Hook probed with 24 commands
+outside the existing tests. (5) Installed layout checked for what Claude Code discovers (name ==
+filename, tools present, `/faylo-sdlc` and 13 stage prompts, every agent the prompts reference
+installed). (6) A simulated session death inside Stage 10.
+
+Found and fixed:
+- Hook let through `rm -rf faylo-sdlc` (no trailing slash), `git checkout .`, `git push origin
+  +main`, and any write to a protected path by a verb not on the list (`cp`, `rsync`, `truncate`,
+  `chmod`, `ln`, a python one-liner, a heredoc). Protected paths (`.claude/settings*.json`,
+  `.claude/agents/`, `.claude/skills/`, the CLI-owned state files) are now an allowlist: a command
+  segment naming one is allowed only if it starts with a read-only verb (cat/grep/ls/jq/diff/git
+  diff|log|status|show/`python3 -m faylo`...). 27 new hook tests.
+- `07-design` routed to a trigger that did not exist -> added (`faylo-ui-designer`, 1 retry), plus a
+  test that every routed stage has an `on_fail`.
+- `faylo next` had no `resume_at`: a Verified story would be re-entered at Stage 08 unless the
+  model inferred otherwise. Now derived from status + last ledger event, verified across a
+  simulated session death. SKILL.md's stage order was also contradictory (07 listed before the
+  08/09 output that decides it); now 08 -> 09 -> (07) -> 10 -> 11 -> 12.
+
+Verified after: 215 tests; scan PASS; gate PASS; hook/prompt cross-check 0 mismatches; e2e in a
+scratch repo with resume.
