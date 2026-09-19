@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import artifacts, decisions, gate, hooks, index, install, loop, memory, scan, status, tier, verify
+from . import adopt, artifacts, decisions, gate, hooks, index, install, loop, memory, scan, status, tier, verify
 
 
 def _p(obj) -> None:
@@ -157,6 +157,11 @@ def cmd_gate(a) -> int:
     return 1 if errs else 0
 
 
+def cmd_adopt(a) -> int:
+    _p(adopt.adopt(Path(a.root), a.product))
+    return 0
+
+
 def cmd_tier(a) -> int:
     s = artifacts.set_tier(Path(a.root), a.id, a.tier)
     index.write(Path(a.root))
@@ -198,6 +203,9 @@ def cmd_hooks(a) -> int:
 
 
 def cmd_install(a) -> int:
+    if a.user:
+        _p(install.install_user(a.assets, with_hooks=a.hooks))
+        return 0
     _p(install.install(Path(a.root), a.assets, with_hooks=not a.no_hooks))
     return 0
 
@@ -282,6 +290,8 @@ def build() -> argparse.ArgumentParser:
     p.add_argument("--release", action="store_true"); p.add_argument("--story", help="with --release: scope re-verify and sign-off to one story")
     p.set_defaults(f=cmd_gate)
 
+    p = sp.add_parser("adopt", help="Stage 00: inventory an existing codebase into baseline.json, open the adoption epic, create in-flight stories")
+    p.add_argument("--product"); p.set_defaults(f=cmd_adopt)
     p = sp.add_parser("tier", help="set a story's tier (Architect/QA seat); refuses to loosen")
     p.add_argument("id"); p.add_argument("tier", choices=list(artifacts.TIERS)); p.add_argument("--stage"); p.add_argument("--by")
     p.set_defaults(f=cmd_tier)
@@ -307,8 +317,11 @@ def build() -> argparse.ArgumentParser:
     h.add_parser("install")
     p.set_defaults(f=cmd_hooks)
 
-    p = sp.add_parser("install", help="(re)install agents, skills, stage registry and hooks into this product repo")
-    p.add_argument("--assets"); p.add_argument("--no-hooks", action="store_true"); p.set_defaults(f=cmd_install)
+    p = sp.add_parser("install", help="(re)install agents, skills, stage registry and hooks into this product repo; --user installs agents+skills into ~/.claude for every repo")
+    p.add_argument("--assets"); p.add_argument("--no-hooks", action="store_true")
+    p.add_argument("--user", action="store_true", help="install into ~/.claude (all repos) instead of this repo")
+    p.add_argument("--hooks", action="store_true", help="with --user: also install the hooks user-wide (they then guard every repo)")
+    p.set_defaults(f=cmd_install)
 
     p = sp.add_parser("next", help="next story to work, or why to stop (exit 0 work, 3 awaiting human, 4 all done, 5 paused)")
     p.set_defaults(f=cmd_next)

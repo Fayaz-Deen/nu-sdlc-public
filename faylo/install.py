@@ -64,6 +64,32 @@ def _copy_tree(src: Path, dst: Path) -> int:
     return changed
 
 
+def user_claude_dir() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or (Path.home() / ".claude"))
+
+
+def install_user(assets: Path | None = None, *, with_hooks: bool = False) -> dict:
+    """Agents and skills into ~/.claude/ so `/faylo-sdlc` and the `faylo-*` subagents are
+    visible in every repo on this machine (Claude Code reads ~/.claude/agents and
+    ~/.claude/skills as personal ones). Hooks stay per-project by default -- they are
+    installed by `faylo init` into the repo they guard -- unless with_hooks=True."""
+    assets = Path(assets) if assets else assets_root()
+    if assets is None or not _is_checkout(assets):
+        raise SystemExit("no faylo-sdlc sources found; pass --assets /path/to/faylo-sdlc or set FAYLO_ASSETS")
+    claude = user_claude_dir()
+    report: dict = {"target": str(claude), "assets": str(assets), "agents": 0, "skills": 0, "hooks": None}
+    for f in sorted((assets / "agents").glob("faylo-*.md")):
+        report["agents"] += _copy_file(f, claude / "agents" / f.name)
+    report["skills"] += _copy_tree(assets / WORKFLOW_SRC, claude / "skills" / WORKFLOW_DST_NAME)
+    for d in sorted((assets / "skills" / "enterprise-skills").glob("faylo-skill-*")):
+        if (d / "SKILL.md").is_file():
+            report["skills"] += _copy_tree(d, claude / "skills" / d.name)
+    if with_hooks:
+        path, changed = hooks.install_settings(claude / "settings.json")
+        report["hooks"] = {"path": str(path), "changed": changed}
+    return report
+
+
 def install(root: Path, assets: Path | None = None, *, with_hooks: bool = True) -> dict:
     root = Path(root)
     if assets is not None:

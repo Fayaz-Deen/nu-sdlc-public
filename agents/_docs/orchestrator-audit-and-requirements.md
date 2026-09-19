@@ -468,3 +468,29 @@ the installed layout is what Claude Code discovers; state survives truncated, ga
 concurrent writes; and the suite passes identically inside and outside Claude Code. What it does
 not mean: a live Claude Code run has been observed. That remains the next step, and
 `scripts/validate.sh` is what to run after it.
+
+## Pass 11 (2026-09-19) -- brownfield adoption, global visibility, and the editable-install trap
+
+Asked how the pipeline applies to an existing application with code already in flight. It didn't:
+the pipeline was greenfield. Added Stage 00 -- `faylo adopt` (deterministic inventory to a
+CLI-owned `baseline.json`; adoption epic; one in-flight story per unmerged branch / dirty tree,
+created first so `faylo next` hands them out before anything new, each with a manual AC that only
+a human decides) and `stages/00-adopt.md` (the as-is documents, written from the code with file
+citations; later `start`s are deltas). Registry gained phase 0 and a trigger; Stages 02 and 05 read
+the as-is documents when a baseline exists. 8 tests on a real brownfield fixture (branches ahead,
+dirty tree, TODOs, CI).
+
+"Why can't I see faylo in skills?" -- because Claude Code discovers project skills from
+`.claude/skills/` and personal ones from `~/.claude/skills/`; nothing had installed to either in
+the checkout, and a product repo needs `faylo init` first. `faylo install --user` now copies the
+skill and agents into `~/.claude/` (hooks stay per-project unless `--hooks`), and the global
+installer runs it.
+
+The installer itself had a trap that would have bitten on a Mac: pipx's venv carried an old
+setuptools that cannot do a PEP 660 editable install of a pyproject-only package, and pip silently
+copied the package instead -- `import faylo` even looked editable while `faylo.cli` was stale, which
+is why `faylo adopt` "didn't exist" minutes after being written. The script now verifies editability
+against `faylo.cli.__file__`, upgrades setuptools inside the venv and reinstalls, and falls back to
+pip --user (also verified) -- so `git pull` really does update the tool.
+
+Verified: 263 tests; scan PASS; installer end-to-end in this VM including `install --user`.

@@ -47,7 +47,7 @@ from pathlib import PurePath
 STATE_DIR = "faylo-sdlc"
 _ARTIFACT_DIRS = {"epics", "stories", "reviews"}
 _CLI_OWNED_DIRS = {".ledger"}
-_CLI_OWNED_FILES = {"INDEX.md", "config.json", "decisions.jsonl", "stage-registry.json"}
+_CLI_OWNED_FILES = {"INDEX.md", "config.json", "decisions.jsonl", "stage-registry.json", "baseline.json"}
 _TIER_ORDER = {"autonomous": 0, "async-review": 1, "hard-gate": 2}
 
 _PROTECTED = re.compile(r"(?:\*\*)?(Status|Verified|Operator-Signoff):(?:\*\*)?")
@@ -73,7 +73,7 @@ _DESTRUCTIVE = re.compile(
 # these and does not start with a read-only verb is blocked -- an allowlist, so `cp`, `rsync`,
 # `truncate`, `chmod`, a python one-liner or a heredoc are all covered without being enumerated.
 _SELF_MODIFY_PATH = re.compile(r"\.claude(?:/(?:settings(?:\.local)?\.json|agents(?:/|\b)|skills(?:/|\b)|\*)|(?=\s|$))")
-_CLI_OWNED_PATH = re.compile(r"faylo-sdlc/(?:INDEX\.md|config\.json|decisions\.jsonl|stage-registry\.json|\.ledger\b|\*)")
+_CLI_OWNED_PATH = re.compile(r"faylo-sdlc/(?:INDEX\.md|config\.json|decisions\.jsonl|stage-registry\.json|baseline\.json|\.ledger\b|\*)")
 _READ_ONLY_VERBS = {
     "cat", "less", "more", "head", "tail", "grep", "rg", "egrep", "fgrep", "ls", "find", "wc", "diff",
     "stat", "file", "jq", "yq", "md5sum", "sha256sum", "sort", "uniq", "cut", "awk", "tr", "echo",
@@ -124,8 +124,8 @@ R_SELF_MODIFY = ("An agent may not modify its own hooks, agent definitions or sk
                  "(.claude/settings*.json, .claude/agents/, .claude/skills/). Change them in the "
                  "faylo-sdlc checkout and run `faylo install`.")
 R_CLI_OWNED = ("This file under faylo-sdlc/ is owned by the faylo CLI (INDEX.md, config.json, "
-               "decisions.jsonl, stage-registry.json, .ledger/). Use `python3 -m faylo index` / "
-               "`decision` / `log` / `install` instead of editing it directly.")
+               "decisions.jsonl, stage-registry.json, baseline.json, .ledger/). Use `python3 -m faylo index` / "
+               "`decision` / `log` / `install` / `adopt` instead of editing it directly.")
 R_RULE_1 = ("AGENTS.md rule 1: ids, Status:, Verified: and Operator-Signoff: lines are written only by "
             "`python3 -m faylo` (new / transition / verify / gate), never by hand. Use the CLI.")
 R_TIER = "AGENTS.md rule 2: a tier may only tighten (autonomous -> async-review -> hard-gate), never loosen."

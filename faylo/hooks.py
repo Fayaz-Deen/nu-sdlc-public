@@ -102,6 +102,14 @@ def merge(settings: dict) -> tuple[dict, bool]:
     return settings, changed
 
 
+def install_settings(path: Path) -> tuple[Path, bool]:
+    settings, changed = merge(_load(path))
+    if changed or not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    return path, changed
+
+
 def install(root: Path) -> tuple[Path, bool]:
     path = Path(root) / SETTINGS_REL
     settings, changed = merge(_load(path))

@@ -144,6 +144,7 @@ requires a human; 13 runs continuously and feeds new work back into 01.
 
 | Phase | Stages | Owner |
 |---|---|---|
+| 0 Adoption (existing code only) | 00 Adopt — `faylo adopt` + as-is documents; in-flight work first | `faylo-architect`, `faylo-business-analyst`, `faylo-technical-writer` |
 | 1 Planning & Requirements | 01 Clarify (optional) → 02 BRD → 03 PRD → 04 FRD → 05 Architecture → 06 Tickets | `faylo-business-analyst`, `faylo-prd-creator`, `faylo-architect` (+ `faylo-security-architect`, `faylo-tech-lead`) |
 | 2 Design | 07 Design (UI tickets only) | `faylo-ux-researcher`, `faylo-ui-designer`, `faylo-accessibility-engineer` |
 | 3 Development | 08 Dependencies → 09 Planning → 10 Implementation | `faylo-architect`, `faylo-tech-lead`, `faylo-developer` → one specialist engineer |
@@ -267,7 +268,7 @@ The `PreToolUse` hook enforces the boundary at the tool call, for Bash, Edit, Wr
 | Loosening `> **Tier:**` (an Edit whose old→new tier is looser) | AGENTS.md rule 2. Tightening is `faylo tier`, which refuses to loosen. |
 | Writing `.claude/settings*.json`, `.claude/agents/`, `.claude/skills/` | An agent may not change its own hooks, definitions or skills. They are edited in this repo and re-installed with `faylo install`. |
 | `git push --force`, `git reset --hard`, `git checkout -- .`, `git restore .`, `git clean -f`, `git branch -D`, `rm -r` of `/` `~` `.` or anything under `faylo-sdlc/`, `mv` of anything under `faylo-sdlc/` | Irreversible. |
-| Editing `INDEX.md`, `config.json` (which holds `operator_signoff_for`), `decisions.jsonl`, `stage-registry.json`, `.ledger/` | CLI-owned. |
+| Editing `INDEX.md`, `config.json` (which holds `operator_signoff_for`), `decisions.jsonl`, `stage-registry.json`, `baseline.json`, `.ledger/` | CLI-owned. |
 
 The hook is the first line, and it fails open on anything it does not understand so it can never
 wedge a session. The second line holds when the first is bypassed: the five human-only code paths
@@ -339,7 +340,16 @@ it's editable, `git pull` in the checkout updates the tool. Zero runtime depende
 Manual alternative: `pip install -e ~/faylo-sdlc` (`agents/_docs/decision-0001-packaging.md`).
 `PYTHONPATH` works for one shell but hooks and CI won't see it.
 
-### 2. Initialise a product repo
+### 2. Make it visible in Claude Code
+
+The installer already ran `faylo install --user`, which copies the `/faylo-sdlc` skill, the 21
+knowledge skills and the 28 `faylo-*` subagents into `~/.claude/` — Claude Code's *personal*
+skills and agents, visible in every repo. Type `/` in Claude Code and `faylo-sdlc` is in the list;
+`@faylo-architect` and the others are addressable. It is not a plugin. Hooks are deliberately not
+installed user-wide (they would guard every repo on the machine); `faylo init` installs them into
+each product repo. `faylo install --user --hooks` if you want them everywhere.
+
+### 3. Initialise a product repo
 
 ```bash
 cd your-product
@@ -353,13 +363,32 @@ That one command puts everything where Claude Code looks: the 28 agents in `.cla
 state, and the hooks in `.claude/settings.json` (merged, idempotent). Re-run `faylo install` after
 pulling a newer `faylo-sdlc`.
 
-### 3. Put a request at the top of the funnel
+### 4. Existing application? Adopt it first
+
+```bash
+faylo adopt --product your-product     # Stage 00 -- once, before the first start
+```
+
+The pipeline is otherwise greenfield. `faylo adopt` inventories the repo into a CLI-owned
+`faylo-sdlc/baseline.json` — stack from manifests, a test-command guess, docs/ADRs/CI present,
+source shape, and git state: current branch, commits ahead of the default branch, uncommitted
+changes, every unmerged branch — opens the adoption epic, and creates **one in-flight story per
+unmerged branch and one for a dirty tree**, first in `faylo next`'s order, each with a single
+manual acceptance criterion: *a human decides whether this ships, is re-scoped, or is dropped.* Then
+`/faylo-sdlc adopt` in Claude Code has the agents write the as-is documents from the code —
+`as-is-product.md`, `as-is-requirements.md` (existing behaviour as EARS statements, each citing
+where it is implemented), `as-is-architecture.md` (modules, contracts, invariants, blast-radius
+map), `in-flight.md` (what each open branch actually changes, from the diffs, with a
+recommendation) and a `business-context` draft for this repo. Every later `start` is a delta
+against those. `start` on a repo that has code but no baseline runs Stage 00 first, automatically.
+
+### 5. Put a request at the top of the funnel
 
 ```bash
 faylo new epic "Feature: user authentication via OAuth"
 ```
 
-### 4. Run the pipeline in Claude Code
+### 6. Run the pipeline in Claude Code
 
 Open Claude Code in `your-product` (the skill and agents are read from this repo — see
 `CLAUDE.md` → "Workspace Convention") and:
@@ -377,7 +406,7 @@ story, `faylo-developer` routes to one specialist, `faylo-qa-reviewer` runs `fay
 judgment call through `faylo decision defer`. Every step logs to the ledger. Interrupted? Open Claude
 Code again and run `/faylo-sdlc run` — it reads the ledger and continues.
 
-### 5. What you do
+### 7. What you do
 
 ```bash
 faylo next                         # what the loop would do next, and why it is waiting on you
@@ -399,6 +428,7 @@ faylo gate --release               # repo-wide: tag a product release (every har
 | Command | Purpose |
 |---|---|
 | `init [--product NAME] [--assets DIR] [--no-install] [--no-hooks]` | Create `faylo-sdlc/`, then install agents, skills, registry and hooks. Idempotent. |
+| `adopt [--product NAME]` | Stage 00 for an existing codebase: `baseline.json`, the adoption epic, in-flight stories from unmerged branches and uncommitted work. Idempotent; re-run to refresh the baseline. |
 | `new epic\|story\|review "title" [...]` | Create an artifact. Ids are allocated here, never by hand. Stories need `--epic`, `--tier`, ≥1 `--ac` (paired positionally with `--verify "shell <cmd>"` or `manual`); `--field Depends-On=US-…,US-…` orders them for `next`. Reviews need `--story --author --reviewer --verdict`. |
 | `status` | One-screen summary: epics, stories by status, AC pass counts, open decisions. |
 | `transition <id> <status>` | Move a story (`Draft → Ready → In Progress → Verified → Done`, or `Blocked`), enforcing invariants. |
@@ -416,7 +446,7 @@ faylo gate --release               # repo-wide: tag a product release (every har
 | `tier-gate` | Tier monotonicity only. |
 | `gate [--release [--story <id>]]` | Every invariant including `scan`. `--release` re-runs `Verify:` lines and requires operator sign-off wherever the tier needs one — repo-wide (a product release), or one story with `--story` (Stage 12). Exit 1 on any violation. |
 | `index [--check]` | Regenerate `INDEX.md` from the files, or fail if it is stale. |
-| `install [--assets DIR] [--no-hooks]` · `hooks install` | (Re)install agents, skills, registry and hooks into this product repo. |
+| `install [--assets DIR] [--no-hooks]` · `install --user [--hooks]` · `hooks install` | (Re)install agents, skills, registry and hooks into this product repo; `--user` installs the skill and agents into `~/.claude` for every repo. |
 
 ---
 

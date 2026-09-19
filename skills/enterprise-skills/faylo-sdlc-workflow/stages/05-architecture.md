@@ -2,7 +2,7 @@
 
 `faylo log 05-architecture faylo-architect <EP-id> started`.
 
-Invoke `faylo-architect` against the FRD and `architecture-principles/*.md`. It assigns the
+Invoke `faylo-architect` against the FRD, `architecture-principles/*.md`, and — for an adopted codebase — `artifacts/00-adopt/as-is-architecture.md`, whose blast-radius map is the starting point. It assigns the
 engagement's autonomy tier — `autonomous`, `async-review` or `hard-gate` — and flags the blast
 radius, into `outputs/faylo-architect-output.json`. If the provisional read is
 async-review/hard-gate, or the FRD touches auth, payments, PII or a shared contract,

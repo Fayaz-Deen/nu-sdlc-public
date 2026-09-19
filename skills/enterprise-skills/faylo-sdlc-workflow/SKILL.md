@@ -24,10 +24,19 @@ per `agents/_contracts/WORKSPACE-CONVENTION.md`; delivery state never leaves `fa
 
 | Command | Does |
 |---|---|
+| `/faylo-sdlc adopt` | **Existing application?** Stage 00: `faylo adopt` inventories the repo and creates in-flight stories from unmerged branches and uncommitted work; the agents write the as-is documents (`stages/00-adopt.md`). Run once before the first `start`. `start` on a repo that has source code but no `faylo-sdlc/baseline.json` runs this first, automatically. |
 | `/faylo-sdlc start "{one-line request}"` | Stage 01 (only if the request is ambiguous or provisionally async-review/hard-gate) → 02 → 03 → 04 → 05 → 06, back to back, all logged against the engagement's epic. Then continues into `run`. Interrupted during planning? Run `start` again with the same request: `faylo history --artifact-id <EP-id>` shows the last stage that logged `ok`; resume at the next one, don't redraft what exists. |
 | `/faylo-sdlc run` | The loop: `faylo next` → work that story through Stages 07–12 → repeat, until `faylo next` says stop. This is the command to resume after any interruption. |
 | `/faylo-sdlc ticket {ticket-id}` | One story, Stages 07–12, no loop. |
 | `/faylo-sdlc observe {engagement-name}` | One Stage 13 pass on demand. |
+
+## Brownfield: continuing from where the code is
+
+After Stage 00, everything is a delta. Stages 02–05 read `artifacts/00-adopt/*` before drafting:
+the BRD says what changes against `as-is-product.md`, the PRD amends `as-is-requirements.md` by
+reference, Stage 05 uses `as-is-architecture.md` for blast radius. In-flight stories (`Origin:
+in-flight`) are first in `faylo next`; a new story that touches the same area as an in-flight one
+gets `faylo depends <new> --on <in-flight>` at Stage 08.
 
 ## The loop (`run`)
 
@@ -85,6 +94,7 @@ in any process Claude Code spawned (`CLAUDECODE=1`, `faylo/human.py`) -- so a sc
 
 | Stage | Command |
 |---|---|
+| 00 Adopt | `faylo adopt --product <name>` (existing codebases; once), then `faylo tier` per in-flight story |
 | 02 BRD | `faylo new epic "<request>"` unless the human already created it — the engagement's anchor |
 | 06 Tickets | `faylo new story "..." --epic EP-... --tier <tier> --ac "..." --verify "shell <cmd>" [--field Depends-On=US-...,US-...]` |
 | 08 Dependencies | `faylo depends US-... --on US-...,US-...` |

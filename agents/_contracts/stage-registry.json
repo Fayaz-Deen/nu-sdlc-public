@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "Stage-to-agent mapping for faylo-sdlc, organized into 6 phases: Planning & Requirements, Design & Prototyping, Development, Testing & Security, Infrastructure & Deployment, Operations & Monitoring. Stage 01 is optional and tier-gated. Stages 02-06 run automatically back to back from a single one-line request, with no manual document authoring in between. Stages 07-12 run per ticket (07 conditional on UI surface), gated only where the tier faylo-architect assigned actually requires it. Stage 13 runs continuously post-release and closes the loop by feeding new work items back into Stage 01. `specialist_routing` and `triggers` below are the single source of truth for routing and failure hand-off -- agent files reference them rather than keeping their own copies (see AGENT-CONTRACT-SPEC.md).",
   "phases": [
+    {"phase": 0, "name": "Adoption (existing codebases only)", "level": "engagement", "stages": ["00-adopt"]},
     {"phase": 1, "name": "Planning & Requirements", "level": "engagement", "stages": ["01-clarify", "02-brd", "03-prd", "04-frd", "05-architecture", "06-tickets"]},
     {"phase": 2, "name": "Design & Prototyping", "level": "per-ticket", "stages": ["07-design"]},
     {"phase": 3, "name": "Development", "level": "per-ticket", "stages": ["08-dependencies", "09-planning", "10-implementation"]},
@@ -10,6 +11,7 @@
     {"phase": 6, "name": "Operations & Monitoring", "level": "continuous", "stages": ["13-observe"]}
   ],
   "stages": [
+    {"stage": "00-adopt", "level": "engagement", "agent": "faylo-architect + faylo-business-analyst + faylo-technical-writer", "gate": "runs once per existing codebase, before any `start`; `faylo adopt` writes the baseline, the agents write the as-is documents; in-flight stories take precedence in `faylo next`"},
     {"stage": "01-clarify", "level": "engagement", "agent": "faylo-business-analyst", "gate": "none by default — triggered only when the one-liner is ambiguous or provisional tier is async-review/hard-gate; skipped otherwise, straight to 02"},
     {"stage": "02-brd", "level": "engagement", "agent": "faylo-prd-creator", "gate": "none — drafted automatically"},
     {"stage": "03-prd", "level": "engagement", "agent": "faylo-prd-creator", "gate": "none — derived automatically from the BRD"},
@@ -31,6 +33,7 @@
   },
   "triggers_doc": "Read by `faylo route <stage> <story>` after a stage's command fails: it logs the failure, re-invokes `on_fail` while attempts <= `max_retries`, and otherwise moves the story to Blocked and defers a decision to a human. `on_new_work_item` is where Stage 13 output re-enters the pipeline (`faylo new epic`). Every firing is in the ledger, so `faylo history --summary` reflects it.",
   "triggers": {
+    "00-adopt": {"on_fail": "faylo-architect", "max_retries": 1},
     "05-architecture": {"on_fail": "faylo-tech-lead", "max_retries": 1},
     "07-design": {"on_fail": "faylo-ui-designer", "max_retries": 1},
     "08-dependencies": {"on_fail": "faylo-architect", "max_retries": 1},
