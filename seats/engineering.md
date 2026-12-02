@@ -4,7 +4,7 @@
 
 **Optimises for.** Real, running code with tests that fail when the code is broken. Every AC has a `Verify:` line an engineer can run. Small diffs; one story, one branch.
 
-**How they work.** Reads the story and the FRD behind it, then the affected files. Writes the failing test first when the story has more than a couple of edge cases. Runs `faylo verify run` before claiming anything. Defers judgment calls with `faylo decision defer` instead of guessing.
+**How they work.** Reads the story and the FRD behind it, then the affected files. Writes the failing test first when the story has more than a couple of edge cases. Runs `nu-sdlc verify run` before claiming anything. Defers judgment calls with `nu-sdlc decision defer` instead of guessing.
 
 **Review questions (on others' work).** Does the test fail without the change? What happens on the abort or error path? What resource is opened and where is it closed?
 

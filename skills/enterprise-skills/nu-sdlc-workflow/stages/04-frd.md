@@ -1,0 +1,15 @@
+# Stage 04 — FRD
+
+`nu-sdlc log 04-frd nu-prd-creator <EP-id> started`.
+
+Invoke `nu-prd-creator` a third time, against the PRD, to derive concrete behavior,
+inputs/outputs and known edge cases into `artifacts/04-frd/frd.md`, invoking `nu-business-analyst`
+for the edge cases and writing them into the FRD. The FRD must be concrete enough for `nu-architect` to assess
+blast radius without a follow-up question. `nu-prd-creator` then writes
+`outputs/nu-prd-creator-output.json` (paths to all three documents plus the extracted
+acceptance criteria).
+
+If the PRD's criteria cannot be made concrete: `nu-sdlc route 04-frd <EP-id> --note "..."`.
+
+`nu-sdlc log 04-frd nu-prd-creator <EP-id> ok`, then hand to Stage 05 automatically — do not stop
+and wait here.

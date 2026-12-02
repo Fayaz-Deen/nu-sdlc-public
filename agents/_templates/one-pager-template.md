@@ -1,7 +1,7 @@
 # One-Pager: {title}
 
 **Engagement name (proposed):** {engagement-name-kebab-case}
-**Type:** Faylo Pulse product work | Client engagement | Internal ops
+**Type:** Nu Pulse product work | Client engagement | Internal ops
 
 ## Product
 - Problem statement
@@ -15,5 +15,5 @@
 
 ## Engineering
 - Rough T-shirt size (S/M/L/XL)
-- Sizing mode: strict (client) | relaxed (Faylo Pulse internal)
+- Sizing mode: strict (client) | relaxed (Nu Pulse internal)
 - Known open questions

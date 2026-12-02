@@ -1,7 +1,7 @@
 # BRD: {title}
 
 **Engagement name:** {engagement-name-kebab-case}
-**Drafted automatically by:** faylo-prd-creator, Stage 02 — from a single one-line request (and faylo-business-analyst's Stage 01 answers, if that stage triggered), before any human writes a word of it
+**Drafted automatically by:** nu-prd-creator, Stage 02 — from a single one-line request (and nu-business-analyst's Stage 01 answers, if that stage triggered), before any human writes a word of it
 
 ## Problem
 {the one-liner, expanded}

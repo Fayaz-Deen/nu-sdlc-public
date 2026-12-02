@@ -1,21 +1,21 @@
-# Packaging for faylo-core. Build-time only: setuptools is never imported at
-# runtime, and `dependencies` is empty -- faylo stays Python 3.10+ stdlib
+# Packaging for nu-core. Build-time only: setuptools is never imported at
+# runtime, and `dependencies` is empty -- nu-sdlc stays Python 3.10+ stdlib
 # (AGENTS.md rule 8). Decision record: agents/_docs/decision-0001-packaging.md
 [build-system]
 requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "faylo-sdlc"
+name = "nu-sdlc"
 version = "1.0.0"
-description = "faylo-core: the deterministic state layer for faylo-sdlc"
+description = "nu-core: the deterministic state layer for nu-sdlc"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "Proprietary"}
 dependencies = []
 
 [project.scripts]
-faylo = "faylo.cli:main"
+nu-sdlc = "nu_sdlc.cli:main"
 
 [tool.setuptools]
-packages = ["faylo", "faylo._hooks"]
+packages = ["nu_sdlc", "nu_sdlc._hooks"]

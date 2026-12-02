@@ -6,7 +6,7 @@
           {
             "type": "command",
             "timeout": 20,
-            "command": "python3 -m faylo --root \"${CLAUDE_PROJECT_DIR:-.}\" log session claude-code \"\" started >/dev/null 2>&1; python3 -m faylo --root \"${CLAUDE_PROJECT_DIR:-.}\" status 2>/dev/null || true"
+            "command": "python3 -m nu_sdlc --root \"${CLAUDE_PROJECT_DIR:-.}\" log session claude-code \"\" started >/dev/null 2>&1; python3 -m nu_sdlc --root \"${CLAUDE_PROJECT_DIR:-.}\" status 2>/dev/null || true"
           }
         ]
       }
@@ -17,7 +17,7 @@
           {
             "type": "command",
             "timeout": 10,
-            "command": "python3 -m faylo --root \"${CLAUDE_PROJECT_DIR:-.}\" log session claude-code \"\" ok >/dev/null 2>&1 || true"
+            "command": "python3 -m nu_sdlc --root \"${CLAUDE_PROJECT_DIR:-.}\" log session claude-code \"\" ok >/dev/null 2>&1 || true"
           }
         ]
       }
@@ -29,7 +29,7 @@
           {
             "type": "command",
             "timeout": 20,
-            "command": "python3 -m faylo._hooks.block_handwritten_state; rc=$?; [ \"$rc\" -eq 2 ] && exit 2; exit 0"
+            "command": "python3 -m nu_sdlc._hooks.block_handwritten_state; rc=$?; [ \"$rc\" -eq 2 ] && exit 2; exit 0"
           }
         ]
       }

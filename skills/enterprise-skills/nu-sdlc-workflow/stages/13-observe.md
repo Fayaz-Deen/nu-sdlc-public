@@ -1,0 +1,28 @@
+# Stage 13 — Observe (on demand, for the life of the engagement)
+
+`/nu-sdlc observe <engagement-name>` runs one pass. Find the engagement's epic: the `ok` event
+of its Stage 02 carries `engagement_name=<name>` in its note (`nu-sdlc history --stage 02-brd`).
+`nu-sdlc log 13-observe nu-sre-engineer <EP-id> started`.
+
+Invoke the four watchers in one message so they run at the same time: `nu-sre-engineer` (SLOs
+and runbooks), `nu-secops-analyst` (security incidents), `nu-data-engineer` (pipeline
+freshness and data quality), `nu-performance-engineer` (performance against the budgets). Give
+each the engagement folder, the release outputs under it, and the telemetry source.
+
+The telemetry source is what the engagement provides: an MCP server configured from `mcp/`, or the
+log and metric files its `business-context/` file names. A watcher with no source returns
+`blocked: no telemetry source`; nothing is reported healthy without data.
+
+Each finding is a decision for a human, on the engagement's epic:
+
+`nu-sdlc decision defer <EP-id> "open an epic for: <finding>?" --option open --option drop`
+
+An agent never opens the epic itself (`business-context/nu-pulse.md`: a signal queues for
+triage). When the human answers `open`, the human runs `/nu-sdlc start "<finding>"`; that epic
+goes through Stage 01 onward with **no inherited tier**. An incident that needs a human now is
+deferred the same way and named first in your report. `nu-sdlc pause` is human-only: an agent cannot
+stop the loop, only ask.
+
+One pass ends here: `nu-sdlc log 13-observe nu-sre-engineer <EP-id> ok --note "<n> findings"`,
+or `nu-sdlc log 13-observe nu-sre-engineer <EP-id> fail --note "no telemetry source"` when no
+watcher had data. Then stop.

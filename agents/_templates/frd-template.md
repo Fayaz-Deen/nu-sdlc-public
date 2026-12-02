@@ -1,6 +1,6 @@
 # FRD: {title}
 
-**Drafted automatically by:** faylo-prd-creator + faylo-business-analyst, Stage 04 — derived from the PRD; this is what faylo-architect sizes against
+**Drafted automatically by:** nu-prd-creator + nu-business-analyst, Stage 04 — derived from the PRD; this is what nu-architect sizes against
 
 ## Behavior
 {precise description of what the system does, step by step}

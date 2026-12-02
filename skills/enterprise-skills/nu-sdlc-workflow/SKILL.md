@@ -1,0 +1,111 @@
+---
+name: nu-sdlc
+description: Runs an engagement through the nu-sdlc pipeline — 7 phases, 14 stages, 28 agents — from a one-line request to release, with the loop driven by `nu-sdlc next` / `nu-sdlc route` and every state change made by the nu-sdlc CLI. Humans drive; agents work.
+disable-model-invocation: true
+argument-hint: 'adopt | start "<one-line request>" | run | ticket <US-id> | observe <engagement-name>'
+arguments: [command, request]
+---
+
+# nu-sdlc
+
+You were invoked as `/nu-sdlc $command $request`. Only a human can invoke this skill
+(`disable-model-invocation`) — the pipeline starts, resumes and stops on a human's say-so, never
+on an agent's. `nu-skill-handoff` governs every automatic stage transition below.
+
+Orchestrates the subagents in `.claude/agents/nu-*.md` against `nu-sdlc/stage-registry.json`
+(installed by `nu-sdlc init`). Per-stage prompts live in `stages/` and are read at runtime.
+
+**Where you run.** In the product repo — the one with `nu-sdlc/` and `.claude/settings.json`.
+Every `nu-sdlc` command below assumes that is the working directory (`--root` otherwise).
+Engagement documents go under `$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/{engagement_name}/`
+per `agents/_contracts/WORKSPACE-CONVENTION.md`; delivery state never leaves `nu-sdlc/`.
+
+**Paths.** In every stage prompt and agent file, `artifacts/`, `outputs/` and `inputs/` are relative to the engagement folder for Stages 00 to 06 and 13, and to `tickets/<US-id>/` under it for Stages 07 to 12.
+
+**Who runs commands.** You, the main session, run every `nu-sdlc` command a stage prompt gives, unless the prompt says an agent runs it. An agent with no Bash tool returns what it needs in its reply; you run the command for it.
+
+## Usage
+
+| Command | Does |
+|---|---|
+| `/nu-sdlc adopt` | **Existing application?** Stage 00: `nu-sdlc adopt` inventories the repo and creates in-flight stories from unmerged branches and uncommitted work; the agents write the as-is documents (`stages/00-adopt.md`). Run once before the first `start`. `start` on a repo that has source code but no `nu-sdlc/baseline.json` runs this first, automatically. |
+| `/nu-sdlc start "{one-line request}"` | Stage 01 (only if the request is ambiguous or provisionally async-review/hard-gate) → 02 → 03 → 04 → 05 → 06, back to back, all logged against the engagement's epic. Then continues into `run`. Interrupted during planning? Run `start` again with the same request: `nu-sdlc history --artifact-id <EP-id>` shows the last stage that logged `ok`; resume at the next one, don't redraft what exists. |
+| `/nu-sdlc run` | The loop: `nu-sdlc next` → work that story through Stages 07–12 → repeat, until `nu-sdlc next` says stop. This is the command to resume after any interruption. |
+| `/nu-sdlc ticket {ticket-id}` | One story, no loop. Enter at the stage `nu-sdlc next` would give it (its status, and its last event in `nu-sdlc history --artifact-id <US-id>`). Stop when a stage logs `deferred` or `nu-sdlc route` returns `exhausted`. |
+| `/nu-sdlc observe {engagement-name}` | One Stage 13 pass on demand. |
+
+## Brownfield: continuing from where the code is
+
+After Stage 00, everything is a delta. Stages 02–05 read `artifacts/00-adopt/*` before drafting:
+the BRD says what changes against `as-is-product.md`, the PRD amends `as-is-requirements.md` by
+reference, Stage 05 uses `as-is-architecture.md` for blast radius. In-flight stories (`Origin:
+in-flight`) are first in `nu-sdlc next`; a new story that touches the same area as an in-flight one
+gets `nu-sdlc depends <new> --on <in-flight>` at Stage 08.
+
+## The loop (`run`)
+
+```
+loop:
+  nu-sdlc next                       # exit 0 → work; 3 → awaiting a human; 4 → all done; 5 → paused
+  if exit != 0: report the JSON it printed and STOP. Do not work around it.
+  story = <the returned story>; enter at its `resume_at` stage
+  Stage 08 → 09 → (07 only if the 08/09 output flags a UI surface) → 10 → 11 → 12
+                                   (each stage: read stages/NN-*.md and follow it exactly)
+  iterations += 1
+  if iterations >= max_stories_per_run (from `nu-sdlc next`): report and STOP.
+```
+
+`nu-sdlc next` tells you where to enter: `resume_at` is derived from the story's status and its last
+ledger event (`last_event`), so a `Verified` story goes straight to Stage 12 and a story interrupted
+mid-stage resumes in that stage. Never restart a story from Stage 08 because a session ended.
+Before the first `nu-sdlc next` of a session, `nu-sdlc status` and `nu-sdlc history --limit 20` give the
+overall picture.
+
+**Every stage** begins with `nu-sdlc log <stage> <owning-agent> <id> started` and ends with
+`nu-sdlc log <stage> <owning-agent> <id> ok` — `<id>` is the epic for Stages 00–06 and 13 and the story for
+07–12. When the stage's `nu-sdlc` command exits non-zero,
+or a specialist's output fails the stage's contract, run **`nu-sdlc route <stage> <story-id> --note
+"<what failed>"`** and do what it says: `retry` → re-invoke the named agent once more for this
+stage; `exhausted` → the story is now Blocked with a deferred decision; go back to `nu-sdlc next`.
+Never retry on your own count — `route` holds the count and the bound.
+
+## Stage 13 — on demand
+
+After a release, Stage 13 runs on demand (`observe`). A finding is deferred to a human as a decision on the engagement's epic. When the human answers `open`, the human runs `/nu-sdlc start "<finding>"`; the new epic goes through Stages 01 to 06 with no inherited tier.
+
+## What agents never do — humans drive
+
+These are enforced twice, not by good intentions: the `PreToolUse` hook blocks the tool call
+(`nu_sdlc/_hooks/block_handwritten_state.py`), and the five human-only code paths themselves refuse
+in any process Claude Code spawned (`CLAUDECODE=1`, `nu_sdlc/human.py`) -- so a script, a
+`python -c`, or a renamed invocation is refused too. An agent that hits one defers with
+`nu-sdlc decision defer` and moves on:
+
+- **Resolve a decision** (`nu-sdlc decision resolve`), **mark a manual AC** (`nu-sdlc verify mark`),
+  **sign a release** (`nu-sdlc signoff`, or any `Operator-Signoff:` text), **stop or restart the
+  loop** (`nu-sdlc pause`, `nu-sdlc resume`). These are human actions, done in a terminal.
+- Hand-write an id, a `Status:`, a `Verified:` or an `Operator-Signoff:` line, or edit a CLI-owned
+  file (`INDEX.md`, `config.json`, `decisions.jsonl`, `stage-registry.json`, `.ledger/`).
+- Loosen a tier. Tightening is `nu-sdlc tier` (Architect/QA seats); the CLI refuses to loosen and the hook blocks a hand-edit that would.
+- Modify its own hooks, agent definitions or skills (`.claude/settings*.json`, `.claude/agents/`,
+  `.claude/skills/`).
+- Force-push, hard-reset, discard the working tree, delete branches, or `rm`/`mv` the workspace or
+  anything under `nu-sdlc/`.
+
+## Every state change is a CLI call
+
+| Stage | Command |
+|---|---|
+| 00 Adopt | `nu-sdlc adopt --product <name>` (existing codebases; once), then `nu-sdlc tier` per in-flight story |
+| 01 or 02 | `nu-sdlc new epic "<request>"` unless the human already created it — the engagement's anchor |
+| 06 Tickets | `nu-sdlc new story "..." --epic EP-... --tier <tier> --ac "..." --verify "shell <cmd>" [--field Depends-On=US-...,US-...]` |
+| 08 Dependencies | `nu-sdlc depends US-... --on US-...,US-...` |
+| 09 Planning | `nu-sdlc tier US-... <tier> --stage 09-planning --by nu-architect` if tightening; `nu-sdlc transition US-... Ready` (fails unless every AC has a `Verify:` line) |
+| 10 Implementation | `nu-sdlc transition US-... "In Progress"`; a judgment call → `nu-sdlc decision defer US-... "question" --option a --option b` and keep going |
+| 11 Verification | `nu-sdlc verify run US-...`, then `nu-sdlc new review "..." --story US-... --author Engineering --reviewer QA --verdict pass\|fail`, then `nu-sdlc transition US-... Verified` |
+| 12 Release | `nu-sdlc gate --release --story US-...`; autonomous / async-review → `nu-sdlc transition US-... Done`; unsigned hard-gate (the gate fails only with "cannot release") → no route, log `deferred`, report that a human must run `nu-sdlc signoff`, return to `nu-sdlc next` |
+| any failure | `nu-sdlc route <stage> US-... --note "..."` |
+| any | `nu-sdlc log`, `nu-sdlc gate` before every commit, `nu-sdlc status`, `nu-sdlc decision list`, `nu-sdlc history --summary` |
+
+Never write an id, a `Verified:` line, a `Status:` value or an `Operator-Signoff:` line by hand.
+The hook blocks it at write time; the gate catches it after.

@@ -1,6 +1,6 @@
 # PRD: {title}
 
-**Drafted automatically by:** faylo-prd-creator, Stage 03 — derived from the BRD, no manual handoff
+**Drafted automatically by:** nu-prd-creator, Stage 03 — derived from the BRD, no manual handoff
 
 ## User story
 As a {user}, I want {capability}, so that {outcome}.

@@ -1,0 +1,343 @@
+"""nu-sdlc command line. `python3 -m nu_sdlc <command>`; see `--help` on each."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import adopt, artifacts, decisions, gate, hooks, index, install, loop, memory, scan, status, tier, verify
+
+
+def _p(obj) -> None:
+    print(json.dumps(obj, indent=2, sort_keys=True))
+
+
+def cmd_init(a) -> int:
+    root = Path(a.root)
+    sr = artifacts.state_root(root)
+    for d in ("epics", "stories", "reviews", ".ledger"):
+        (sr / d).mkdir(parents=True, exist_ok=True)
+    cfgp = sr / "config.json"
+    if not cfgp.exists():
+        cfgp.write_text(json.dumps({
+            "product": a.product or root.resolve().name,
+            "require_ac_verification": True,
+            "tier_default": "async-review",
+            "verify_timeout_sec": 600,
+            "operator_signoff_for": ["hard-gate"],
+            "max_stories_per_run": loop.DEFAULT_MAX_STORIES_PER_RUN,
+        }, indent=2) + "\n")
+    index.write(root)
+    print(f"initialised {sr}")
+    if not a.no_install:
+        _p(install.install(root, a.assets, with_hooks=not a.no_hooks))
+    elif not a.no_hooks:
+        path, changed = hooks.install(root)
+        print(f"{'installed' if changed else 'hooks already present in'} {path}")
+    return 0
+
+
+def cmd_new(a) -> int:
+    fields = {}
+    for kv in a.field or []:
+        k, _, v = kv.partition("=")
+        fields[k] = v
+    if a.epic:
+        fields["Epic"] = a.epic
+    if a.tier:
+        fields["Tier"] = a.tier
+    if a.story:
+        fields["Story"] = a.story
+    if a.author:
+        fields["Author"] = a.author
+    if a.reviewer:
+        fields["Reviewer"] = a.reviewer
+    if a.verdict:
+        fields["Verdict"] = a.verdict
+    acs = None
+    if a.kind == "story":
+        verifies = a.verify or []
+        acs = [(t, verifies[i] if i < len(verifies) else None) for i, t in enumerate(a.ac or [])]
+    art = artifacts.new_artifact(Path(a.root), a.kind, a.title, fields=fields, acs=acs, body=a.body or "")
+    index.write(Path(a.root))
+    _p({"id": art.id, "path": str(art.path)})
+    return 0
+
+
+def cmd_index(a) -> int:
+    if a.check:
+        errs = index.check(Path(a.root))
+        for e in errs:
+            print(f"  [FAIL] {e}")
+        return 1 if errs else 0
+    print(f"wrote {index.write(Path(a.root))}")
+    return 0
+
+
+def cmd_status(a) -> int:
+    root = Path(a.root)
+    stories = artifacts.load_all(root, "story")
+    by = {}
+    for s in stories:
+        by[s.status] = by.get(s.status, 0) + 1
+    open_dec = [d for d in decisions.load(root) if d["status"] == "open"]
+    print(f"epics={len(artifacts.load_all(root, 'epic'))} stories={len(stories)} "
+          f"{' '.join(f'{k}={v}' for k, v in sorted(by.items()))} reviews={len(artifacts.load_all(root, 'review'))} "
+          f"open_decisions={len(open_dec)}")
+    for s in stories:
+        v = sum(1 for ac in s.acs if ac.passed)
+        print(f"  {s.id}  {s.status:<12} {s.tier or '-':<13} ACs {v}/{len(s.acs)}  {s.title}")
+    return 0
+
+
+def cmd_transition(a) -> int:
+    errs = status.transition(Path(a.root), a.id, a.status)
+    for e in errs:
+        print(f"  [FAIL] {e}")
+    if not errs:
+        index.write(Path(a.root))
+        print(f"{a.id} -> {a.status}")
+    return 1 if errs else 0
+
+
+def cmd_verify(a) -> int:
+    root = Path(a.root)
+    if a.sub == "mark":
+        verify.mark_manual(root, a.id, a.ac, a.by)
+        index.write(root)
+        print(f"{a.id} AC{a.ac} marked by {a.by}")
+        return 0
+    story = artifacts.find(root, a.id)
+    rep = verify.run_story(root, story)
+    index.write(root)
+    for r in rep["results"]:
+        label = 'PASS' if r['pass'] else ('PENDING - needs `nu-sdlc verify mark`' if r['kind'] == 'manual' else 'FAIL')
+        print(f"  AC{r['ac']}: {label} ({r['kind']})" + (f"  {r.get('cmd')}" if r.get("cmd") else ""))
+        for line in r.get("tail", []) if not r["pass"] else []:
+            print(f"      {line}")
+    print(f"verify: {'PASS' if rep['all_pass'] else 'FAIL'} ({story.id})")
+    return 0 if rep["all_pass"] else 1
+
+
+def cmd_decision(a) -> int:
+    root = Path(a.root)
+    if a.sub == "defer":
+        _p(decisions.defer(root, a.story, a.question, a.option or [], asked_by=a.by))
+    elif a.sub == "list":
+        rows = [d for d in decisions.load(root) if a.all or d["status"] == "open"]
+        if not rows:
+            print("no open decisions")
+        for d in rows:
+            print(f"  {d['id']}  [{d['status']}]  {d['story']}  {d['question']}")
+            for o in d["options"]:
+                print(f"      - {o}")
+            if d["answer"]:
+                print(f"      => {d['answer']} ({d['answered_by']}, {d['answered']})")
+    elif a.sub == "resolve":
+        _p(decisions.resolve(root, a.id, a.answer, by=a.by))
+    return 0
+
+
+def cmd_tier_gate(a) -> int:
+    errs = tier.check(Path(a.root))
+    for e in errs:
+        print(f"  [FAIL] {e}")
+    print(f"tier-gate: {'PASS' if not errs else 'FAIL'}")
+    return 1 if errs else 0
+
+
+def cmd_gate(a) -> int:
+    errs = gate.run(Path(a.root), release=a.release, story=a.story)
+    for e in errs:
+        print(f"  [FAIL] {e}")
+    label = "gate" + (" --release" if a.release else "") + (f" --story {a.story}" if a.story else "")
+    print(f"{label}: {'PASS' if not errs else 'FAIL'} ({len(errs)} violation(s))")
+    return 1 if errs else 0
+
+
+def cmd_adopt(a) -> int:
+    _p(adopt.adopt(Path(a.root), a.product))
+    return 0
+
+
+def cmd_tier(a) -> int:
+    s = artifacts.set_tier(Path(a.root), a.id, a.tier)
+    index.write(Path(a.root))
+    memory.log_event(Path(a.root), a.stage or "05-architecture", a.by or "nu-architect", a.id, "ok", note=f"tier={a.tier}")
+    print(f"{s.id} tier -> {a.tier}")
+    return 0
+
+
+def cmd_depends(a) -> int:
+    deps = [x.strip() for x in a.on.replace(";", ",").split(",") if x.strip()]
+    s = artifacts.set_depends_on(Path(a.root), a.id, deps)
+    index.write(Path(a.root))
+    print(f"{s.id} depends on {', '.join(deps) or '(nothing)'}")
+    return 0
+
+
+def cmd_log(a) -> int:
+    event = memory.log_event(Path(a.root), a.stage, a.agent, a.artifact_id, a.outcome, note=a.note or "")
+    _p(event)
+    return 0
+
+
+def cmd_history(a) -> int:
+    if a.summary:
+        _p(memory.summary(Path(a.root)))
+        return 0
+    events = memory.read_events(Path(a.root), stage=a.stage, agent=a.agent, artifact_id=a.artifact_id, limit=a.limit)
+    for e in events:
+        print(f"  {e['ts']}  {e['stage']:<16} {e['agent']:<28} {e['outcome']:<9} {e['artifact_id']}  {e['note']}".rstrip())
+    if not events:
+        print("no events")
+    return 0
+
+
+def cmd_hooks(a) -> int:
+    path, changed = hooks.install(Path(a.root))
+    print(f"{'installed' if changed else 'already present in'} {path}")
+    return 0
+
+
+def cmd_install(a) -> int:
+    if a.user:
+        _p(install.install_user(a.assets, with_hooks=a.hooks))
+        return 0
+    _p(install.install(Path(a.root), a.assets, with_hooks=not a.no_hooks))
+    return 0
+
+
+def cmd_next(a) -> int:
+    rc, out = loop.next_story(Path(a.root))
+    _p(out)
+    return rc
+
+
+def cmd_route(a) -> int:
+    _p(loop.route_failure(Path(a.root), a.stage, a.story, note=a.note or ""))
+    index.write(Path(a.root))
+    return 0
+
+
+def cmd_pause(a) -> int:
+    _p(loop.pause(Path(a.root), a.by, note=a.note or ""))
+    return 0
+
+
+def cmd_resume(a) -> int:
+    _p(loop.resume(Path(a.root), a.by))
+    return 0
+
+
+def cmd_signoff(a) -> int:
+    r = loop.signoff(Path(a.root), a.story, a.by)
+    index.write(Path(a.root))
+    _p({"id": r.id, "path": str(r.path), "signoffs": r.signoffs()})
+    return 0
+
+
+def cmd_scan(a) -> int:
+    errs = scan.run(Path(a.root))
+    for e in errs:
+        print(f"  [FAIL] {e}")
+    print(f"scan: {'PASS' if not errs else 'FAIL'} ({len(errs)} violation(s))")
+    return 1 if errs else 0
+
+
+def build() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="nu-sdlc", description=__doc__)
+    ap.add_argument("--root", default=".", help="product repo root (default: .)")
+    sp = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sp.add_parser("init", help="create nu-sdlc/ in a product repo and install agents, skills, registry and hooks")
+    p.add_argument("--product"); p.add_argument("--assets", help="path to the nu-sdlc checkout (default: the one nu_sdlc was imported from)")
+    p.add_argument("--no-hooks", action="store_true", help="skip .claude/settings.json hooks")
+    p.add_argument("--no-install", action="store_true", help="skip installing agents/skills/registry")
+    p.set_defaults(f=cmd_init)
+
+    p = sp.add_parser("new", help="create an epic, story or review (ids are allocated here, never by hand)")
+    p.add_argument("kind", choices=["epic", "story", "review"]); p.add_argument("title")
+    p.add_argument("--epic"); p.add_argument("--tier", choices=list(artifacts.TIERS))
+    p.add_argument("--ac", action="append", help="acceptance criterion (repeat; pairs positionally with --verify)")
+    p.add_argument("--verify", action="append", help="'shell <cmd>' or 'manual' for the AC at the same position")
+    p.add_argument("--story"); p.add_argument("--author"); p.add_argument("--reviewer"); p.add_argument("--verdict")
+    p.add_argument("--field", action="append", help="extra header field key=value"); p.add_argument("--body")
+    p.set_defaults(f=cmd_new)
+
+    p = sp.add_parser("index", help="regenerate INDEX.md from the files"); p.add_argument("--check", action="store_true"); p.set_defaults(f=cmd_index)
+    p = sp.add_parser("status", help="one-screen summary"); p.set_defaults(f=cmd_status)
+    p = sp.add_parser("transition", help="change a story's status, enforcing invariants")
+    p.add_argument("id"); p.add_argument("status", choices=list(artifacts.STATUSES)); p.set_defaults(f=cmd_transition)
+
+    p = sp.add_parser("verify", help="execute Verify: lines / mark a manual AC")
+    v = p.add_subparsers(dest="sub", required=True)
+    r = v.add_parser("run"); r.add_argument("id")
+    m = v.add_parser("mark"); m.add_argument("id"); m.add_argument("--ac", type=int, required=True); m.add_argument("--by", required=True)
+    p.set_defaults(f=cmd_verify)
+
+    p = sp.add_parser("decision", help="defer / list / resolve human decisions")
+    d = p.add_subparsers(dest="sub", required=True)
+    x = d.add_parser("defer"); x.add_argument("story"); x.add_argument("question"); x.add_argument("--option", action="append"); x.add_argument("--by", default="agent")
+    x = d.add_parser("list"); x.add_argument("--all", action="store_true")
+    x = d.add_parser("resolve"); x.add_argument("id"); x.add_argument("answer"); x.add_argument("--by", required=True)
+    p.set_defaults(f=cmd_decision)
+
+    p = sp.add_parser("tier-gate", help="tier monotonicity check"); p.set_defaults(f=cmd_tier_gate)
+    p = sp.add_parser("gate", help="all invariants (incl. scan); --release adds re-verify and sign-off (repo-wide, or --story <id>)")
+    p.add_argument("--release", action="store_true"); p.add_argument("--story", help="with --release: scope re-verify and sign-off to one story")
+    p.set_defaults(f=cmd_gate)
+
+    p = sp.add_parser("adopt", help="Stage 00: inventory an existing codebase into baseline.json, open the adoption epic, create in-flight stories")
+    p.add_argument("--product"); p.set_defaults(f=cmd_adopt)
+    p = sp.add_parser("tier", help="set a story's tier (Architect/QA seat); refuses to loosen")
+    p.add_argument("id"); p.add_argument("tier", choices=list(artifacts.TIERS)); p.add_argument("--stage"); p.add_argument("--by")
+    p.set_defaults(f=cmd_tier)
+    p = sp.add_parser("depends", help="set a story's Depends-On list (Stage 08)")
+    p.add_argument("id"); p.add_argument("--on", required=True, help="comma-separated story ids; empty string clears")
+    p.set_defaults(f=cmd_depends)
+
+    p = sp.add_parser("log", help="append a deterministic event to the ledger (stage/agent audit trail)")
+    p.add_argument("stage"); p.add_argument("agent"); p.add_argument("artifact_id", nargs="?", default="")
+    p.add_argument("outcome", choices=list(memory.OUTCOMES)); p.add_argument("--note", default="")
+    p.set_defaults(f=cmd_log)
+
+    p = sp.add_parser("history", help="query the event ledger, or --summary for cycle-time/rework-rate")
+    p.add_argument("--stage"); p.add_argument("--agent"); p.add_argument("--artifact-id", dest="artifact_id")
+    p.add_argument("--limit", type=int); p.add_argument("--summary", action="store_true")
+    p.set_defaults(f=cmd_history)
+
+    p = sp.add_parser("scan", help="deterministic agent-contract / secret / hand-written-state checks")
+    p.set_defaults(f=cmd_scan)
+
+    p = sp.add_parser("hooks", help="install / refresh the Claude Code hooks in .claude/settings.json")
+    h = p.add_subparsers(dest="sub", required=True)
+    h.add_parser("install")
+    p.set_defaults(f=cmd_hooks)
+
+    p = sp.add_parser("install", help="(re)install agents, skills, stage registry and hooks into this product repo; --user installs agents+skills into ~/.claude for every repo")
+    p.add_argument("--assets"); p.add_argument("--no-hooks", action="store_true")
+    p.add_argument("--user", action="store_true", help="install into ~/.claude (all repos) instead of this repo")
+    p.add_argument("--hooks", action="store_true", help="with --user: also install the hooks user-wide (they then guard every repo)")
+    p.set_defaults(f=cmd_install)
+
+    p = sp.add_parser("next", help="next story to work, or why to stop (exit 0 work, 3 awaiting human, 4 all done, 5 paused)")
+    p.set_defaults(f=cmd_next)
+    p = sp.add_parser("route", help="a stage failed for a story: retry (with which agent) or Blocked + deferred decision")
+    p.add_argument("stage"); p.add_argument("story"); p.add_argument("--note", default=""); p.set_defaults(f=cmd_route)
+    p = sp.add_parser("pause", help="[human] stop `nu-sdlc next` until resume"); p.add_argument("--by", required=True); p.add_argument("--note", default=""); p.set_defaults(f=cmd_pause)
+    p = sp.add_parser("resume", help="[human] lift a pause"); p.add_argument("--by", required=True); p.set_defaults(f=cmd_resume)
+    p = sp.add_parser("signoff", help="[human] record Operator-Signoff for a hard-gate story"); p.add_argument("story"); p.add_argument("--by", required=True); p.set_defaults(f=cmd_signoff)
+
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    a = build().parse_args(argv)
+    return a.f(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

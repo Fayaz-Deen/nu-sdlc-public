@@ -2,7 +2,7 @@
 
 Last reviewed: 2026-09-19
 
-Calculator App is a standalone, single-tenant web app — not a client engagement, not Faylo Pulse, not a food-business-ops item. Static frontend only: no backend, no auth, no persisted data, no PII.
+Calculator App is a standalone, single-tenant web app — not a client engagement, not Nu Pulse, not a food-business-ops item. Static frontend only: no backend, no auth, no persisted data, no PII.
 
 ## Modules
 

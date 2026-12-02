@@ -1,79 +1,79 @@
 # Agent contract spec
 
-Source of truth for what every `agents/faylo-*.md` file must contain, and for the one conduct
-block they all share. `faylo scan` enforces the mechanical parts; `faylo/tests/test_loop.py`
+Source of truth for what every `agents/nu-*.md` file must contain, and for the one conduct
+block they all share. `nu-sdlc scan` enforces the mechanical parts; `nu_sdlc/tests/test_loop.py`
 enforces the rest. Referenced from `CLAUDE.md`.
 
 ## Frontmatter (Claude Code subagent format)
 
 | Field | Required | Rule |
 |---|---|---|
-| `name` | yes | Equals the filename stem. Lowercase, hyphenated, `faylo-` prefix. |
+| `name` | yes | Equals the filename stem. Lowercase, hyphenated, `nu-` prefix. |
 | `description` | yes | When Claude should delegate to this agent — one sentence. |
-| `tools` | yes | An allowlist. Omitted would inherit every tool, including `Agent`; `faylo scan` fails on a missing `tools`. Any agent whose `## Outputs` names a file path must include `Write`, `Edit` or `Bash`. |
-| `tools: Agent(...)` | coordinators only | The five coordinators (`faylo-prd-creator`, `faylo-architect`, `faylo-developer`, `faylo-qa-reviewer`, `faylo-release-agent`) carry `Agent(<names>)`; the list for 10/11/12 equals `specialist_routing` in `stage-registry.json` (tested). Leaf agents never carry `Agent`. Claude Code does not enforce the list for an agent that runs as a subagent, so the list is a rule the coordinator follows: it invokes only the agents named there. |
-| `skills` | yes | At least one `faylo-skill-*`; `faylo scan` fails on none. Every listed skill names this agent in its "Auto-loads for" sentence, and every skill that names this agent is listed here (tested, both directions). Each listed skill is loaded in full when the agent starts, so list only what the agent uses. |
-| `model` | yes | `inherit`, `opus`, `sonnet` or `haiku`; `faylo scan` fails on anything else. `inherit` (the session's model) for the seats whose judgment carries risk: the five coordinators, `faylo-architect`, `faylo-security-architect`, `faylo-tech-lead`, `faylo-appsec-engineer`, `faylo-pentest-engineer`. `sonnet` for implementation and specialist work. `haiku` for mechanical writing (`faylo-release-manager`, `faylo-engineering-manager`). Move an agent up a tier with evidence from `faylo history` (rework rate), not by guess. |
-| `maxTurns` | yes | A bound on a runaway agent's spend. Defaults: 120 for coordinators, 80 for leaf agents. When hit, the agent stops and the coordinator routes the failure through `faylo route` — bounded retry, then Blocked and a human decision. Tune per agent with evidence from `faylo history`, not by guess. |
+| `tools` | yes | An allowlist. Omitted would inherit every tool, including `Agent`; `nu-sdlc scan` fails on a missing `tools`. Any agent whose `## Outputs` names a file path must include `Write`, `Edit` or `Bash`. |
+| `tools: Agent(...)` | coordinators only | The five coordinators (`nu-prd-creator`, `nu-architect`, `nu-developer`, `nu-qa-reviewer`, `nu-release-agent`) carry `Agent(<names>)`; the list for 10/11/12 equals `specialist_routing` in `stage-registry.json` (tested). Leaf agents never carry `Agent`. Claude Code does not enforce the list for an agent that runs as a subagent, so the list is a rule the coordinator follows: it invokes only the agents named there. |
+| `skills` | yes | At least one `nu-skill-*`; `nu-sdlc scan` fails on none. Every listed skill names this agent in its "Auto-loads for" sentence, and every skill that names this agent is listed here (tested, both directions). Each listed skill is loaded in full when the agent starts, so list only what the agent uses. |
+| `model` | yes | `inherit`, `opus`, `sonnet` or `haiku`; `nu-sdlc scan` fails on anything else. `inherit` (the session's model) for the seats whose judgment carries risk: the five coordinators, `nu-architect`, `nu-security-architect`, `nu-tech-lead`, `nu-appsec-engineer`, `nu-pentest-engineer`. `sonnet` for implementation and specialist work. `haiku` for mechanical writing (`nu-release-manager`, `nu-engineering-manager`). Move an agent up a tier with evidence from `nu-sdlc history` (rework rate), not by guess. |
+| `maxTurns` | yes | A bound on a runaway agent's spend. Defaults: 120 for coordinators, 80 for leaf agents. When hit, the agent stops and the coordinator routes the failure through `nu-sdlc route` — bounded retry, then Blocked and a human decision. Tune per agent with evidence from `nu-sdlc history`, not by guess. |
 
 ## Body
 
-`# <name>`, a stage paragraph naming the stage(s) owned and the exact `faylo` commands run there,
+`# <name>`, a stage paragraph naming the stage(s) owned and the exact `nu-sdlc` commands run there,
 then `## Inputs`, `## Outputs`, `## Steps`, `## When blocked`, `## Rules`, in that order. An agent
-that mutates state cites the AGENTS.md rule number and the `faylo` command that satisfies it. No
+that mutates state cites the AGENTS.md rule number and the `nu-sdlc` command that satisfies it. No
 agent instructs a human-only action (`decision resolve`, `verify mark`, `signoff`, `pause`,
 `resume`) except to say a human does it.
 
 - `## Steps`: the ordered procedure, three to eight numbered steps per stage the agent serves,
-  each naming the command or the file it touches. `faylo scan` fails on a file without it.
+  each naming the command or the file it touches. `nu-sdlc scan` fails on a file without it.
 - `## When blocked`: what the agent does when an input is missing, when a command fails and when
-  it cannot finish. The answer is one of: return `blocked` to the invoker, `faylo decision defer`,
-  or `faylo route`. Never "continue on a guess". `faylo scan` fails on a file without it.
+  it cannot finish. The answer is one of: return `blocked` to the invoker, `nu-sdlc decision defer`,
+  or `nu-sdlc route`. Never "continue on a guess". `nu-sdlc scan` fails on a file without it.
 
 ### Paths
 
 `artifacts/`, `outputs/` and `inputs/` are relative to the engagement folder
-(`$FAYLO_WORKSPACE_ROOT/faylo-project-docs/2026/{engagement_name}/`) for Stages 00 to 06 and 13,
+(`$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/{engagement_name}/`) for Stages 00 to 06 and 13,
 and to the ticket folder under it (`tickets/{ticket-id}/`) for Stages 07 to 12. The story itself
-is `faylo-sdlc/stories/<ticket-id>-<slug>.md` in the product repo.
+is `nu-sdlc/stories/<ticket-id>-<slug>.md` in the product repo.
 
 ### Four rules every agent file follows
 
 1. **One owner per output file.** An agent's `## Outputs` names only its own
-   `outputs/<agent>-output.json` (`faylo scan` fails otherwise). A specialist returns its part in
+   `outputs/<agent>-output.json` (`nu-sdlc scan` fails otherwise). A specialist returns its part in
    its reply; its coordinator writes the coordinator's file.
 2. **No agent reaches an agent it cannot invoke.** A leaf agent that needs another agent says so
    in the `handoff` field of its reply. Its coordinator makes the call.
 3. **Only a coordinator changes a tier.** A specialist reports `tier_tighten_to` with the reason.
-   `faylo-architect` (Stages 05, 08, 09) or `faylo-qa-reviewer` (Stage 11) runs `faylo tier`.
+   `nu-architect` (Stages 05, 08, 09) or `nu-qa-reviewer` (Stage 11) runs `nu-sdlc tier`.
 4. **Every implementer and verifier gets the story.** Its acceptance criteria and their `Verify:`
    commands are in `## Inputs`, and every `Verify:` command passes before the agent returns.
 
-`faylo route` records the failure itself. No agent runs `faylo log <stage> ... fail` for a stage
+`nu-sdlc route` records the failure itself. No agent runs `nu-sdlc log <stage> ... fail` for a stage
 that has an `on_fail` trigger: the second event would use up a retry.
 
 ### Reply fields
 
-A specialist's reply to its invoker uses these fields, defined in `faylo-skill-handoff`:
+A specialist's reply to its invoker uses these fields, defined in `nu-skill-handoff`:
 `result` (pass, fail, done, not-run, no-budget), `changed_files`, `findings`, `handoff`,
 `blocked`, `tier_tighten_to`, `breaking`.
 
 ### Seats
 
-`faylo new review --author <seat> --reviewer <seat>` names seats, never agents.
+`nu-sdlc new review --author <seat> --reviewer <seat>` names seats, never agents.
 
 | Seat | Agents |
 |---|---|
-| Engineering | `faylo-developer`, `faylo-frontend-engineer`, `faylo-backend-engineer`, `faylo-fullstack-engineer`, `faylo-database-engineer`, `faylo-mobile-engineer`, `faylo-devops-engineer`, `faylo-cloud-engineer`, `faylo-data-engineer`, `faylo-sre-engineer`, `faylo-release-agent`, `faylo-release-manager`, `faylo-technical-writer`, `faylo-engineering-manager` |
-| QA | `faylo-qa-reviewer`, `faylo-qa-automation-engineer`, `faylo-performance-engineer`, `faylo-accessibility-engineer` |
-| Product | `faylo-prd-creator`, `faylo-business-analyst`, `faylo-ux-researcher`, `faylo-ui-designer` |
-| Architect | `faylo-architect`, `faylo-tech-lead` |
-| Security | `faylo-security-architect`, `faylo-appsec-engineer`, `faylo-pentest-engineer`, `faylo-secops-analyst` |
+| Engineering | `nu-developer`, `nu-frontend-engineer`, `nu-backend-engineer`, `nu-fullstack-engineer`, `nu-database-engineer`, `nu-mobile-engineer`, `nu-devops-engineer`, `nu-cloud-engineer`, `nu-data-engineer`, `nu-sre-engineer`, `nu-release-agent`, `nu-release-manager`, `nu-technical-writer`, `nu-engineering-manager` |
+| QA | `nu-qa-reviewer`, `nu-qa-automation-engineer`, `nu-performance-engineer`, `nu-accessibility-engineer` |
+| Product | `nu-prd-creator`, `nu-business-analyst`, `nu-ux-researcher`, `nu-ui-designer` |
+| Architect | `nu-architect`, `nu-tech-lead` |
+| Security | `nu-security-architect`, `nu-appsec-engineer`, `nu-pentest-engineer`, `nu-secops-analyst` |
 
 ## Conduct block
 
 The last three bullets of every `## Rules` section are exactly the following, verbatim. They are
-maintained here once; `faylo scan` fails on any file whose block differs (REQ-8: one source, not 28
+maintained here once; `nu-sdlc scan` fails on any file whose block differs (REQ-8: one source, not 28
 copies to drift).
 
 ```
