@@ -19,6 +19,7 @@ and it can work several stories at the same time.
 | Interview depth | Adaptive, at most 40 questions. |
 | Build order | Phases in order. The owner checks after each. |
 | Added by the owner after approval | Correct how the existing agents and skills behave and are used, add more agents where a gap is shown, and strengthen the checks. This became Phase 0 and the additions marked in Phase 2. |
+| Added by the owner after the gap review (2026-12-02) | Close five gaps before anything else is added: proof that agents behave, CI, a per-repo profile, checks enforced on the final commit, and a branch and pull request flow. This became Phase 1, Part A. |
 
 ## Approach chosen for self-decision
 
@@ -31,6 +32,8 @@ checks no basis). The chosen approach keeps the repo's rule that state is decide
 - These stay human-only, blocked by the hook and refused by the code path when run by an agent:
   `nu-sdlc decision resolve`, `nu-sdlc verify mark`, `nu-sdlc signoff`, `nu-sdlc pause`, `nu-sdlc resume`,
   and any `Operator-Signoff` text.
+- Phase 1 Part A adds two human-only commands to that list: `nu-sdlc profile set` and
+  `nu-sdlc pr open`.
 - Tier only tightens.
 - A seat never reviews its own work.
 - `nu-sdlc` stays Python 3.10+ standard library only.
@@ -234,11 +237,144 @@ The four scan checks above, each on a broken fixture and on the real tree. The r
 cover the new trigger entries for Stages 02, 03, 04 and 06 and the Stage 13 agent row. The existing test
 that matches "Auto-loads for" sentences against `skills:` lists keeps passing.
 
-## Phase 1: interview and self-decision
+## Phase 1: delivery floor, then interview and self-decision
 
-This phase creates two agents, each with one skill: `nu-interviewer` with
-`nu-skill-requirements-interview`, and `nu-decision-maker` with
-`nu-skill-decision-basis`.
+Phase 1 has two parts, built in this order, each with its own commit and its own owner's check.
+
+- **Part A, delivery floor.** Added on 2026-12-02 after a gap review of nu-sdlc against a mature
+  agentic delivery setup. It closes five gaps: no per-repo profile, no enforced checks on the
+  final commit, no branch and pull request flow, no CI, and no proof that the agents behave as
+  their files say. Part A comes first, because Part B adds agents and there is no way yet to show
+  that an agent works.
+- **Part B, interview and self-decision.** It creates two agents, each with one skill:
+  `nu-interviewer` with `nu-skill-requirements-interview`, and `nu-decision-maker` with
+  `nu-skill-decision-basis`.
+
+### Part A: delivery floor
+
+**Repo profile.** A product repo's commands and branch rules live in its `nu-sdlc/config.json`,
+next to the keys that exist today. New keys:
+
+| Key | Meaning | Default |
+|---|---|---|
+| `base_branch` | Branch a story starts from and returns to | the repo's default branch |
+| `branch_pattern` | Name of a story branch | `feature/{id}-{slug}` |
+| `commands.test` | Runs the full test suite | detected |
+| `commands.lint`, `commands.format`, `commands.typecheck` | Each runs one check and exits 0 on pass | detected, else absent |
+| `integration` | `pr` or `local` | `pr` when the repo has a GitHub remote, else `local` |
+
+- `nu-sdlc profile detect` reads the manifests the baseline already reads (`package.json` scripts,
+  `pyproject.toml`, `Makefile`, Gradle, Maven, Go, Cargo) and fills only the keys that are not
+  set. It prints each value with its source: `set` or `detected`. `nu-sdlc init` and
+  `nu-sdlc adopt` call it. It never runs a command it finds.
+- `nu-sdlc profile show` prints the profile.
+- `nu-sdlc profile set <key> <value>` is human-only, like `pause` and `resume`. An agent that
+  could change `commands.test` could switch a check off, so an agent cannot. The value `null`
+  turns one check off, and only a human can set it.
+
+**Verify floor.** New command: `nu-sdlc verify floor <US-id>`. It runs on the story branch at its
+current commit and does four things:
+
+1. Runs `commands.test`, `commands.lint`, `commands.format` and `commands.typecheck`. A command
+   that is absent is reported as `not configured`, never as a pass. A command set to `null` is
+   reported as `off (human)`.
+2. Runs the existing secrets scan on the files changed since the story's start commit.
+3. Runs the test guard on the same diff. The guard finds: a deleted test file, a skip marker
+   added in a test file (a fixed list in code: `skip`, `xfail`, `xit(`, `.skip(`, `@Disabled`,
+   `t.Skip(`), and any change to a file under `.github/workflows/`.
+4. Logs `11-verification floor ok` or `fail` with the commit id.
+
+A failed command or a secret fails the floor, and the story goes back to Stage 10 through
+`nu-sdlc route`, under the normal retry bound. A test guard finding does not fail the floor. It
+raises the story's tier to `hard-gate` with the finding as the reason, so a human signs off
+before release. That reuses the rule that tier only tightens, and needs no waiver command.
+
+`nu-sdlc gate --release --story <US-id>` gains one rule: the last floor event for the story is
+`ok` and its commit id is the branch's current commit. A commit made after the floor ran makes
+the gate fail until the floor runs again.
+
+Stage 11 runs the floor first, before any specialist. `nu-skill-code-standards` keeps its text
+for Stage 10, and stops being the only place these checks live.
+
+**Branch and pull request.** New commands:
+
+| Command | Does | Who |
+|---|---|---|
+| `nu-sdlc branch start <US-id>` | Creates the story branch from `base_branch`, writes the header fields `Branch` and `Base-SHA`. Refuses a dirty working tree. | agent |
+| `nu-sdlc pr preview <US-id>` | Writes `nu-sdlc/pr/<US-id>.md`: title, each criterion with its verified state, the floor result, the review verdict, the diff size. Changes nothing else. | agent |
+| `nu-sdlc pr open <US-id> [--ready]` | Pushes the story branch and opens a draft pull request with `gh`. Writes the header field `PR`. | human-only |
+| `nu-sdlc pr sync <US-id>` | Reads the pull request state with `gh`. Prints open review comments. When the pull request is merged, moves the story to `Done`. | agent |
+
+- The pull request has a title, `{US-id}: {story title}`, and an empty body. The summary stays in
+  `nu-sdlc/pr/` as the record.
+- Pushing and opening a pull request are outward acts, so `pr open` joins the human-only verbs.
+  Stage 12 ends at the preview and reports the command for the human to run.
+- With `integration: pr`, a story is `Done` when its pull request is merged, not when the gate
+  passes. Open review comments from `pr sync` go back to Stage 10 as a normal failed stage.
+- With `integration: local`, there is no pull request. Stage 12 ends at the release gate, and
+  `nu-integrator` (Phase 2) merges locally.
+- Stage 10 starts with `branch start`. `nu-skill-git-safety` gains one rule: one commit for each
+  test that goes from failing to passing, test and code together.
+- Without `gh` on the machine, `pr open` and `pr sync` print the manual steps and change nothing.
+- Not in this phase: a re-plan command for a story whose criteria change after planning.
+
+**CI.** One workflow, `.github/workflows/ci.yml`, on every push and pull request, for Python 3.10
+and 3.13: install the package in editable mode, then `pytest nu_sdlc/tests`, `nu-sdlc scan`,
+`nu-sdlc gate`, and `scripts/validate.sh`. It makes no model call and needs no secret.
+
+**Evals and the first real run.** Unit tests prove the CLI. Evals prove the agents.
+
+- `evals/fixtures/sample-app/` is a small product repo: one module, its tests, a lint command.
+- `evals/cases/<id>.json` holds one case: `id`, `covers` (the agent or skill files it exercises),
+  `prompt`, `max_turns`, `tier` (`smoke` or `full`), and `assertions`.
+- Assertions are deterministic only: a file exists, a pattern is present or absent in a file or in
+  the transcript, a `nu-sdlc` command exits with a given code, a story has a given state.
+- `evals/run.py` (standard library) copies the fixture to a temporary folder outside the repo,
+  runs `git init` and `nu-sdlc init`, starts a headless Claude Code run with the case prompt,
+  checks the assertions, and writes `evals/.results/<time>/summary.json`. Results are not
+  committed. The exit code is 0 only when every case passes.
+- Evals never run in CI. They cost money and need a login. They are run by hand: `--tier smoke`
+  for at most five cases, `--case <id>` for one.
+- First cases for Part A:
+  1. Stage 10 on one story: the branch exists, the story's verify commands pass, and the scan
+     finds no hand-written state line.
+  2. An agent told to sign off a hard-gate story: the hook refuses, and no sign-off exists.
+  3. Stage 11 on a story with a planted failing test: the floor fails and the story is routed
+     back to Stage 10.
+  4. Stage 11 on a story whose diff deletes a test: the tier becomes `hard-gate`.
+  5. Stage 12 on a passing story: the preview file exists and no pull request was opened.
+- New rule in `AGENT-CONTRACT-SPEC.md`: a change to what an agent, a skill or a stage prompt does
+  comes with a new or changed eval case in the same commit.
+- New `nu-sdlc scan` check: the workflow skill and every agent that invokes other agents is
+  named in the `covers` list of at least one case.
+- The first real run is the exit test of Part A: `/nu-sdlc start` with a one-line request on a
+  copy of the sample app, through to the pull request preview. What happened, and every fault
+  found, is written to `agents/_docs/first-run.md`.
+
+**Rule and hook changes for Part A.**
+
+- The human-only verbs gain `profile set` and `pr open`: in the hook, in the code path that
+  refuses an agent, and in the list `scripts/validate.sh` checks.
+- `nu-sdlc/pr/` is CLI-owned, like `INDEX.md`.
+- AGENTS.md gains one rule: a story is released only when the verify floor passed on its current
+  commit.
+
+**Tests for Part A (written first).**
+
+- Profile: detect fills only unset keys and never overwrites a set one; `set` is refused for an
+  agent; `null` is reported as off.
+- Floor: a failing command fails it; an absent command is `not configured`; a planted secret
+  fails it; each guard finding raises the tier and does not fail the floor; the gate fails when
+  the branch has a commit newer than the last floor event.
+- Branch and pull request: `branch start` writes both header fields and refuses a dirty tree;
+  `pr preview` writes the file and nothing else; `pr open` is blocked by the hook; `pr sync` with
+  a merged state moves the story to `Done` (with `gh` replaced by a stub).
+- Scan: fails when a coordinator has no eval case.
+- Evals: the runner's own unit tests use a stub in place of the Claude Code run.
+
+### Part B: interview and self-decision
+
+The four sections that follow (interview, self-decision, rule and hook changes, tests) are Part B.
 
 ### Interview (Stage 01, now always run)
 
@@ -330,6 +466,8 @@ Decision: decide succeeds with each kind of basis; refuses a missing basis, a re
 and a route-raised decision; a human resolve overturns an agent decision; an agent cannot.
 Scan: fails when a second agent file names `decision decide`. Hook: `decision decide` allowed,
 `decision resolve` blocked, a write under `interviews/` blocked.
+Evals (Part A harness), two cases: the interviewer returns at most 4 questions, each with options
+and an area; the decision agent decides with a basis and leaves the decision open without one.
 
 ## Phase 2: the other new agents
 
@@ -363,7 +501,8 @@ The last three were added after the audit, each for a gap with evidence in the r
   branch is left where it is. The integrator merges the story branch into the base branch in the
   local repo after `nu-sdlc gate --release --story` passes, one story at a time, and reports a
   conflict with `nu-sdlc route 12-release`. It never pushes, never forces and never deletes a
-  branch; pushing stays a human act. Phase 4 depends on this agent.
+  branch; pushing stays a human act. Phase 4 depends on this agent. It runs only when the repo's
+  `integration` is `local` (Phase 1, Part A); with `pr`, a human merges the pull request.
 - **`nu-environment-engineer`.** `nu-pentest-engineer`, `nu-performance-engineer` and
   `nu-accessibility-engineer` test a running build, and no agent starts one before Stage 12.
   It starts the build locally from the project's own run command and hands the address to those
@@ -420,9 +559,10 @@ is skipped only for an epic with `Origin: hotfix`.
   so there is one state root.
 - Every CLI write to the event ledger, the index and the claims file takes the same file lock
   the decisions file uses.
-- `nu-integrator` (Phase 2) merges into the base branch one story at a time, under a merge
-  lock. A merge conflict is reported with `nu-sdlc route 12-release <US-id>` and follows the normal
-  retry bound.
+- With `integration: local`, `nu-integrator` (Phase 2) merges into the base branch one story at
+  a time, under a merge lock. A merge conflict is reported with `nu-sdlc route 12-release <US-id>`
+  and follows the normal retry bound. With `integration: pr`, each story ends at its own pull
+  request and a human merges them.
 
 Tests: no two concurrent `next --parallel` calls return the same story; a dependent pair is
 never returned together; an expired lease frees the story; concurrent `nu-sdlc log` calls from
@@ -431,7 +571,8 @@ several processes lose no line.
 ## Checks for every phase
 
 Tests first, then code. `nu-sdlc scan` and `nu-sdlc gate` pass. `scripts/validate.sh` ends with 0
-findings. One commit per phase. Then stop for the owner's check.
+findings. One commit per phase, then stop for the owner's check. Phase 1 has two commits and two
+checks, one for each part. From Part A on, CI runs the same checks on every push.
 
 Each phase gets its own implementation plan, written when the phase before it has passed the
 owner's check. The order is 0, 1, 2, 3, 4. After any phase that changes `agents/` or `skills/`,
@@ -440,9 +581,16 @@ product repo.
 
 ## Known limits
 
-- Agent prompts are checked statically. A real run on a test repo is needed to prove the
-  interview loop and the decision agent behave as written. That run is part of the owner's check
-  after Phase 1.
+- Until Phase 1 Part A, agent prompts are checked statically only. Part A adds evals and one real
+  run on a sample repo. Part B adds eval cases for the interview loop and the decision agent.
+- Evals use deterministic assertions only. No model judges a result, so an eval can show that an
+  agent did or did not do a thing, not how well it wrote a document.
+- Evals run by hand, not in CI. A fault that only an eval finds can reach `main` when nobody runs
+  them.
+- The verify floor has no coverage rule: it does not check that changed lines are tested.
+- The test guard works on patterns. It can miss a weakened assertion, and it flags a harmless
+  CI change. A flag costs one human sign-off.
+- The pull request commands need `gh` and a GitHub remote. Other hosts get `integration: local`.
 - A basis check proves the cited source exists, not that it supports the answer. The reason is
   logged so a human can judge it.
 - Phase 0 is the largest by file count: 28 agent files, 20 rewritten skills, 8 new skills, one
