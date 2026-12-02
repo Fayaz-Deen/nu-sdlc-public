@@ -14,7 +14,7 @@ from step 3 into running the pipeline.
 ## 1. Install the command (once per machine)
 
 ```bash
-git clone https://github.com/Fayaz-Deen/ADLC.git ~/nu-sdlc
+git clone https://github.com/Fayaz-Deen/nu-sdlc.git ~/nu-sdlc
 ```
 
 ```bash

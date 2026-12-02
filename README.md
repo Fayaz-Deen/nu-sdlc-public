@@ -1,5 +1,5 @@
 <div align="center">
-  <h1>Nu ADLC</h1>
+  <h1>nu-sdlc</h1>
   <p><strong>An autonomous, gate-checked software delivery lifecycle for Claude Code</strong></p>
   <p>
     <a href="https://python.org"><img src="https://img.shields.io/badge/python-3.10+%20·%20stdlib%20only-blue.svg?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+, stdlib only" /></a>
@@ -330,7 +330,7 @@ Installation on its own, with updating, verifying and troubleshooting: [INSTALL.
 ### 1. Install `nu-sdlc` once per machine
 
 ```bash
-git clone https://github.com/Fayaz-Deen/ADLC.git ~/nu-sdlc
+git clone https://github.com/Fayaz-Deen/nu-sdlc.git ~/nu-sdlc
 ~/nu-sdlc/scripts/install-global.sh
 ```
 

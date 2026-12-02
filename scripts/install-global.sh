@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install `nu-sdlc` globally on this machine (macOS / Linux), from this checkout.
 #
-#   git clone https://github.com/Fayaz-Deen/ADLC.git ~/nu-sdlc   # or wherever
+#   git clone https://github.com/Fayaz-Deen/nu-sdlc.git ~/nu-sdlc   # or wherever
 #   ~/nu-sdlc/scripts/install-global.sh
 #
 # Afterwards, from ANY directory:  nu-sdlc init --product <name>   |   nu-sdlc status   |   nu-sdlc next ...
@@ -49,7 +49,7 @@ if ! command -v pipx >/dev/null || [ -n "${PIPX_FAILED:-}" ]; then
   editable_ok "$PY" || { echo "  pip --user install is not editable either (setuptools too old?). Try: $PY -m pip install --user -U 'setuptools>=64' && re-run."; exit 1; }
 fi
 
-ensure_line(){ grep -qsF -- "$1" "$RC" || { printf '\n# nu-sdlc (ADLC) -- added by scripts/install-global.sh\n%s\n' "$1" >> "$RC"; echo "  added to $RC: $1"; }; }
+ensure_line(){ grep -qsF -- "$1" "$RC" || { printf '\n# nu-sdlc -- added by scripts/install-global.sh\n%s\n' "$1" >> "$RC"; echo "  added to $RC: $1"; }; }
 say "shell setup ($RC)"
 case ":$PATH:" in *":$BIN:"*) echo "  $BIN already on PATH";; *) ensure_line "export PATH=\"$BIN:\$PATH\"";; esac
 ensure_line "export NU_SDLC_ASSETS=\"$REPO\""

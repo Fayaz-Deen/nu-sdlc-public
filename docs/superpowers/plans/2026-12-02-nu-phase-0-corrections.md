@@ -14,7 +14,7 @@
 
 ## Read this first
 
-**Commands.** Run from `/Users/fayaz.m/nu-sdlc`.
+**Commands.** Run from the repository root.
 
 - Tests: `python3 -m pytest nu_sdlc/tests -q -p no:cacheprovider`
 - Scan: `python3 -m nu_sdlc scan`
