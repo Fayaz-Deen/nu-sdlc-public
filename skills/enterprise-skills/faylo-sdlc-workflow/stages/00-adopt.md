@@ -16,13 +16,15 @@ ahead of the default branch, uncommitted changes, every unmerged branch), opens 
 **2. The as-is documents**, under `artifacts/00-adopt/` in the engagement folder — written from the
 code and `baseline.json`, never from assumption; every claim cites a file path:
 
+Invoke `faylo-business-analyst` (both of its files), `faylo-architect` (`as-is-architecture.md`) and `faylo-technical-writer` in one message so they run at the same time. Then invoke `faylo-architect` for `in-flight.md`, which needs `as-is-requirements.md`.
+
 | File | Author | Contains |
 |---|---|---|
-| `as-is-product.md` | `faylo-business-analyst` | What the application does and for whom, as it exists: users, workflows, integrations, the success metric it evidently serves. Open questions the code cannot answer → `faylo decision defer <EP-id> "<question>" --option ...`. |
-| `as-is-requirements.md` | `faylo-business-analyst` | The existing behaviour as EARS statements (WHEN/IF/SHALL), one per observable feature, each citing where it is implemented and whether a test covers it. This is the baseline every later PRD is a delta against. |
-| `as-is-architecture.md` | `faylo-architect` | Modules and boundaries, data stores, external integrations and shared contracts, the test command and its current result (`baseline.json.test_command_guess` — run it), the invariants a change must not break, and a provisional blast-radius map (which areas are `hard-gate` by AGENTS.md rule 3: auth, payments, PII, shared contracts). |
+| `as-is-product.md` | `faylo-business-analyst` | What the application does and for whom, as it exists: users, workflows, integrations, the success metric it evidently serves. Open questions the code cannot answer are listed under `## For a human` in the file; you run `faylo decision defer <EP-id> "<question>" --option ...` for each. |
+| `as-is-requirements.md` | `faylo-business-analyst` | The existing behaviour as EARS sentences (`faylo-skill-ears`), one per observable feature, each citing where it is implemented and whether a test covers it. This is the baseline every later PRD is a delta against. |
+| `as-is-architecture.md` | `faylo-architect` | Modules and boundaries, data stores, external integrations and shared contracts, the test command and its current result (`baseline.json.test_command_guess` — run it), the invariants a change must not break, and a provisional blast-radius map (which areas need a Security review under AGENTS.md rule 3: auth, payments, PII, shared contracts; their provisional tier is async-review or above). |
 | `in-flight.md` | `faylo-architect` | For every `Origin: in-flight` story: what the branch/diff actually changes (`git diff <default>...<branch>`), which as-is requirements it touches, its provisional tier, and a recommendation (ship / re-scope / drop) for the human to decide on AC1. |
-| `business-context-draft.md` | `faylo-technical-writer` | A draft of the `business-context/<product>.md` page for the faylo-sdlc repo (1 page, agent-consumable, specific only). A human copies it into faylo-sdlc; until then, `faylo decision defer <EP-id> "adopt business-context-draft.md into faylo-sdlc/business-context/?" --option yes --option edit-first`. |
+| `business-context-draft.md` | `faylo-technical-writer` | A draft of the `business-context/<product>.md` page for the faylo-sdlc repo (1 page, agent-consumable, specific only). A human copies it into faylo-sdlc; until then, you run `faylo decision defer <EP-id> "adopt business-context-draft.md into faylo-sdlc/business-context/?" --option yes --option edit-first`. |
 
 **3. Tier the in-flight work.** For each in-flight story, `faylo tier <US-id> <tier> --stage 00-adopt
 --by faylo-architect` per `in-flight.md`. Never loosen.

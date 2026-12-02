@@ -16,6 +16,11 @@ the same way every other invariant does:
    agents/_templates/ are exempt: documentation and templates legitimately
    mention or model those fields.
 3. secret patterns: common credential shapes anywhere in the repo.
+4. the agent standard: every agents/faylo-*.md has '## Steps' and
+   '## When blocked', lists at least one skill, and names only its own
+   outputs/<agent>-output.json under '## Outputs'.
+5. the skill standard: every faylo-skill-*/SKILL.md has the five body
+   sections and is at most SKILL_MAX_LINES lines.
 
 Scope and performance: files come from `git ls-files` (tracked plus
 untracked-but-not-ignored) when the root is a git checkout, so build
@@ -192,6 +197,68 @@ def check_agent_conduct_block(root: Path) -> list[str]:
     return errs
 
 
+SKILL_MAX_LINES = 120
+_SKILL_SECTIONS = ("## Applies to", "## Method", "## Checklist", "## Output", "## Do not")
+_AGENT_SECTIONS = ("## Steps", "## When blocked")
+_OUTPUT_FILE = re.compile(r"outputs/(faylo-[a-z-]+)-output\.json")
+
+
+def _agent_files(root: Path) -> list[Path]:
+    d = root / "agents"
+    return sorted(d.glob("faylo-*.md")) if d.is_dir() else []
+
+
+def check_skill_shape(root: Path) -> list[str]:
+    """A knowledge skill teaches a method: the five sections, within the line limit. A skill is
+    loaded in full into every agent that lists it, so the limit is a cost bound."""
+    errs: list[str] = []
+    for path in sorted((root / "skills" / "enterprise-skills").glob("faylo-skill-*/SKILL.md")):
+        lines = [ln.rstrip() for ln in path.read_text(encoding="utf-8").splitlines()]
+        rel = path.relative_to(root)
+        missing = [s for s in _SKILL_SECTIONS if s not in lines]
+        if missing:
+            errs.append(f"{rel}: missing section(s): {', '.join(missing)}")
+        if len(lines) > SKILL_MAX_LINES:
+            errs.append(f"{rel}: {len(lines)} lines; a knowledge skill is at most {SKILL_MAX_LINES}")
+    return errs
+
+
+def check_agent_sections(root: Path) -> list[str]:
+    """Every agent says how it works and what it does when it cannot finish."""
+    errs: list[str] = []
+    for path in _agent_files(root):
+        _, body = _parse_frontmatter(path.read_text(encoding="utf-8"))
+        lines = [ln.rstrip() for ln in body.splitlines()]
+        for section in _AGENT_SECTIONS:
+            if section not in lines:
+                errs.append(f"{path.name}: no '{section}' section (AGENT-CONTRACT-SPEC.md)")
+    return errs
+
+
+def check_agent_skills(root: Path) -> list[str]:
+    errs: list[str] = []
+    for path in _agent_files(root):
+        fm, _ = _parse_frontmatter(path.read_text(encoding="utf-8"))
+        if not fm.get("skills"):
+            errs.append(f"{path.name}: lists no skill -- every agent preloads at least one faylo-skill-*")
+    return errs
+
+
+def check_agent_output_ownership(root: Path) -> list[str]:
+    """One owner per output file: an agent's '## Outputs' may name only its own
+    outputs/<agent>-output.json. A specialist returns its part in its reply."""
+    errs: list[str] = []
+    for path in _agent_files(root):
+        _, body = _parse_frontmatter(path.read_text(encoding="utf-8"))
+        m = re.search(r"^##\s*Outputs\s*$(.*?)(?=^##\s|\Z)", body, re.MULTILINE | re.DOTALL)
+        if not m:
+            continue
+        for owner in sorted(set(_OUTPUT_FILE.findall(m.group(1)))):
+            if owner != path.stem:
+                errs.append(f"{path.name}: '## Outputs' names {owner}'s output file -- an agent writes only its own")
+    return errs
+
+
 def check_hand_written_state_lines(root: Path) -> list[str]:
     errs: list[str] = []
     for top in _STATE_LINE_DIRS:
@@ -263,4 +330,6 @@ def check_secrets(root: Path) -> list[str]:
 def run(root: Path) -> list[str]:
     root = Path(root)
     return (check_agent_tool_coverage(root) + check_agent_allowlists(root) + check_agent_models(root)
-            + check_agent_conduct_block(root) + check_hand_written_state_lines(root) + check_secrets(root))
+            + check_agent_conduct_block(root) + check_agent_sections(root) + check_agent_skills(root)
+            + check_agent_output_ownership(root) + check_skill_shape(root)
+            + check_hand_written_state_lines(root) + check_secrets(root))

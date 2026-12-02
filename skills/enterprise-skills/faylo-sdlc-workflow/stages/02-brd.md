@@ -1,6 +1,6 @@
 # Stage 02 — BRD
 
-**The epic is the engagement's anchor.** If the human already ran `faylo new epic "<request>"`
+**The epic is the engagement's anchor.** If Stage 01 or the human already ran `faylo new epic "<request>"`
 (check `faylo status`: a Draft epic with no stories whose title matches the request), use that
 `EP-id`. Otherwise create it now — `faylo new epic "<one-line request>"` — and use the id it
 prints. Every engagement-level stage logs against it, so `faylo history --artifact-id <EP-id>` is
@@ -18,6 +18,8 @@ If `faylo-sdlc/baseline.json` exists, this is a delta: read `artifacts/00-adopt/
 automatically — do not wait on a human to write it. A business rule that is missing from
 `business-context/` is an open question in the BRD and a `faylo decision defer <EP-id> ...`, never
 an invention (AGENTS.md rule 4).
+
+If the BRD cannot be drafted (no `business-context/` file applies, or the request contradicts one): `faylo route 02-brd <EP-id> --note "..."`.
 
 `faylo log 02-brd faylo-prd-creator <EP-id> ok --note "engagement_name=<name>"`, then straight to
 Stage 03.

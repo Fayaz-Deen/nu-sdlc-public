@@ -1,8 +1,8 @@
 ---
 name: faylo-sdlc
-description: Runs an engagement through the faylo-sdlc pipeline — 6 phases, 13 stages, 28 agents — from a one-line request to release, with the loop driven by `faylo next` / `faylo route` and every state change made by the faylo CLI. Humans drive; agents work.
+description: Runs an engagement through the faylo-sdlc pipeline — 7 phases, 14 stages, 28 agents — from a one-line request to release, with the loop driven by `faylo next` / `faylo route` and every state change made by the faylo CLI. Humans drive; agents work.
 disable-model-invocation: true
-argument-hint: 'start "<one-line request>" | run | ticket <US-id> | observe <engagement-name>'
+argument-hint: 'adopt | start "<one-line request>" | run | ticket <US-id> | observe <engagement-name>'
 arguments: [command, request]
 ---
 
@@ -20,6 +20,10 @@ Every `faylo` command below assumes that is the working directory (`--root` othe
 Engagement documents go under `$FAYLO_WORKSPACE_ROOT/faylo-project-docs/2026/{engagement_name}/`
 per `agents/_contracts/WORKSPACE-CONVENTION.md`; delivery state never leaves `faylo-sdlc/`.
 
+**Paths.** In every stage prompt and agent file, `artifacts/`, `outputs/` and `inputs/` are relative to the engagement folder for Stages 00 to 06 and 13, and to `tickets/<US-id>/` under it for Stages 07 to 12.
+
+**Who runs commands.** You, the main session, run every `faylo` command a stage prompt gives, unless the prompt says an agent runs it. An agent with no Bash tool returns what it needs in its reply; you run the command for it.
+
 ## Usage
 
 | Command | Does |
@@ -27,7 +31,7 @@ per `agents/_contracts/WORKSPACE-CONVENTION.md`; delivery state never leaves `fa
 | `/faylo-sdlc adopt` | **Existing application?** Stage 00: `faylo adopt` inventories the repo and creates in-flight stories from unmerged branches and uncommitted work; the agents write the as-is documents (`stages/00-adopt.md`). Run once before the first `start`. `start` on a repo that has source code but no `faylo-sdlc/baseline.json` runs this first, automatically. |
 | `/faylo-sdlc start "{one-line request}"` | Stage 01 (only if the request is ambiguous or provisionally async-review/hard-gate) → 02 → 03 → 04 → 05 → 06, back to back, all logged against the engagement's epic. Then continues into `run`. Interrupted during planning? Run `start` again with the same request: `faylo history --artifact-id <EP-id>` shows the last stage that logged `ok`; resume at the next one, don't redraft what exists. |
 | `/faylo-sdlc run` | The loop: `faylo next` → work that story through Stages 07–12 → repeat, until `faylo next` says stop. This is the command to resume after any interruption. |
-| `/faylo-sdlc ticket {ticket-id}` | One story, Stages 07–12, no loop. |
+| `/faylo-sdlc ticket {ticket-id}` | One story, no loop. Enter at the stage `faylo next` would give it (its status, and its last event in `faylo history --artifact-id <US-id>`). Stop when a stage logs `deferred` or `faylo route` returns `exhausted`. |
 | `/faylo-sdlc observe {engagement-name}` | One Stage 13 pass on demand. |
 
 ## Brownfield: continuing from where the code is
@@ -58,18 +62,16 @@ Before the first `faylo next` of a session, `faylo status` and `faylo history --
 overall picture.
 
 **Every stage** begins with `faylo log <stage> <owning-agent> <id> started` and ends with
-`faylo log <stage> <owning-agent> <id> ok` — `<id>` is the epic for Stages 01–06 and the story for
+`faylo log <stage> <owning-agent> <id> ok` — `<id>` is the epic for Stages 00–06 and 13 and the story for
 07–12. When the stage's `faylo` command exits non-zero,
 or a specialist's output fails the stage's contract, run **`faylo route <stage> <story-id> --note
 "<what failed>"`** and do what it says: `retry` → re-invoke the named agent once more for this
 stage; `exhausted` → the story is now Blocked with a deferred decision; go back to `faylo next`.
 Never retry on your own count — `route` holds the count and the bound.
 
-## Stage 13 — continuous
+## Stage 13 — on demand
 
-After a release, Stage 13 runs for the life of the engagement. A finding there is a new work item:
-`faylo new epic "<finding>"`, then Stages 02–06 for it (`triggers.13-observe.on_new_work_item`).
-No tier is inherited.
+After a release, Stage 13 runs on demand (`observe`). A finding is deferred to a human as a decision on the engagement's epic. When the human answers `open`, the human runs `/faylo-sdlc start "<finding>"`; the new epic goes through Stages 01 to 06 with no inherited tier.
 
 ## What agents never do — humans drive
 
@@ -95,13 +97,13 @@ in any process Claude Code spawned (`CLAUDECODE=1`, `faylo/human.py`) -- so a sc
 | Stage | Command |
 |---|---|
 | 00 Adopt | `faylo adopt --product <name>` (existing codebases; once), then `faylo tier` per in-flight story |
-| 02 BRD | `faylo new epic "<request>"` unless the human already created it — the engagement's anchor |
+| 01 or 02 | `faylo new epic "<request>"` unless the human already created it — the engagement's anchor |
 | 06 Tickets | `faylo new story "..." --epic EP-... --tier <tier> --ac "..." --verify "shell <cmd>" [--field Depends-On=US-...,US-...]` |
 | 08 Dependencies | `faylo depends US-... --on US-...,US-...` |
 | 09 Planning | `faylo tier US-... <tier> --stage 09-planning --by faylo-architect` if tightening; `faylo transition US-... Ready` (fails unless every AC has a `Verify:` line) |
 | 10 Implementation | `faylo transition US-... "In Progress"`; a judgment call → `faylo decision defer US-... "question" --option a --option b` and keep going |
-| 11 Verification | `faylo verify run US-...`, then `faylo new review "..." --story US-... --author <seat> --reviewer <other seat> --verdict pass\|fail`, then `faylo transition US-... Verified` |
-| 12 Release | `faylo gate --release --story US-...`; autonomous / async-review → `faylo transition US-... Done`; hard-gate → stop and report "awaiting `faylo signoff`" |
+| 11 Verification | `faylo verify run US-...`, then `faylo new review "..." --story US-... --author Engineering --reviewer QA --verdict pass\|fail`, then `faylo transition US-... Verified` |
+| 12 Release | `faylo gate --release --story US-...`; autonomous / async-review → `faylo transition US-... Done`; unsigned hard-gate (the gate fails only with "cannot release") → no route, log `deferred`, report that a human must run `faylo signoff`, return to `faylo next` |
 | any failure | `faylo route <stage> US-... --note "..."` |
 | any | `faylo log`, `faylo gate` before every commit, `faylo status`, `faylo decision list`, `faylo history --summary` |
 

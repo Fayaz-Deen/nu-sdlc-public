@@ -84,7 +84,7 @@ The existing skills are rewritten to this standard.
 | `faylo-skill-performance-budget` | `faylo-performance-engineer` |
 | `faylo-skill-pentest` | `faylo-pentest-engineer` |
 | `faylo-skill-data-pipeline` | `faylo-data-engineer` |
-| `faylo-skill-semver-changelog` | `faylo-release-manager`, `faylo-release-agent` |
+| `faylo-skill-semver-changelog` | `faylo-release-manager` |
 | `faylo-skill-incident-response` | `faylo-secops-analyst`, `faylo-sre-engineer` |
 | `faylo-skill-docs` | `faylo-technical-writer` |
 | `faylo-skill-delivery-metrics` | `faylo-engineering-manager` |
@@ -129,6 +129,8 @@ Four rules are added to the contract and applied to every file they touch:
   agent returns. Today these agents are given the FRD and never the story they are checked
   against.
 
+Claude Code does not enforce the list inside `Agent(...)` for an agent that runs as a subagent. The contract states the list as a rule the coordinator follows. And `faylo route` records a failure itself, so no agent also logs `fail` for a stage that has a failure route: today two agent files do, which uses up a retry.
+
 The contract also gains a table that maps each agent to one of the five seats, so that
 `faylo new review --author ... --reviewer ...` names seats the same way every time.
 
@@ -138,9 +140,9 @@ Found by an audit of all 28 agent files against the stage prompts, the registry 
 
 | Where | Wrong today | Correction |
 |---|---|---|
-| Stage 12 and its specialists | `faylo-devops-engineer`, `faylo-cloud-engineer` and `faylo-data-engineer` change files after Stage 11 has verified and reviewed the story; nobody reviews that diff | When a Stage 12 specialist changed files, the diff gets its own `faylo new review` by another seat before the gate |
+| Stage 12 and its specialists | `faylo-devops-engineer`, `faylo-cloud-engineer` and `faylo-data-engineer` change files after Stage 11 has verified and reviewed the story; nobody reviews that diff | These three move to Stage 10 as conditional specialists of `faylo-developer`, so their changes are verified and reviewed at Stage 11. Stage 12 changes documentation and the changelog only. |
 | `faylo-architect`, `faylo-business-analyst`, `faylo-technical-writer` | Stage 00 gives them the as-is documents; none of the three files mentions Stage 00 | A Stage 00 paragraph with its inputs and outputs in each |
-| `faylo-developer` and the five implementation specialists | Three agents claim the "fullstack" surface; the architect's surface flag has no defined values; no rule says who is picked | The architect's output names `surface` from a fixed list (frontend, backend, fullstack-small, schema, mobile); `faylo-developer` holds the routing table |
+| `faylo-developer` and the five implementation specialists | Three agents claim the "fullstack" surface; the architect's surface flag has no defined values; no rule says who is picked | The architect's output names `surface` from a fixed list (frontend, backend, fullstack-small, schema, mobile, pipeline, infrastructure, instrumentation); `faylo-developer` holds the routing table |
 | `faylo-architect` | On a failed step it logs `fail` and retries by its own count, around `faylo route` | It runs `faylo route` and does what the result says |
 | `faylo-architect`, Stage 09 | Security review happens once, at Stage 05; a story tightened later, or one that touches auth when its epic did not, reaches Ready with none (AGENTS.md rule 3) | Stage 09 invokes `faylo-security-architect` before Ready when the tier is async-review or above, or the story touches auth, payments, personal data or a shared contract, and no threat model covers it |
 | Stage 05 trigger | A failure is retried by `faylo-tech-lead`, which has no Stage 05 role and cannot assign a tier | The trigger names `faylo-architect` |

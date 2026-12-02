@@ -43,7 +43,7 @@ faylo-sdlc/
 ├── architecture-principles/ # Normative technical constraints, engagement-agnostic
 ├── mcp/                     # MCP server configurations for agent dependencies
 ├── agents/                  # Agent definitions and orchestration
-│   ├── faylo-*.md           # Flat subagent files (Claude Code native format) — ~28 agents across 6 phases
+│   ├── faylo-*.md           # Flat subagent files (Claude Code native format) — 28 agents across 7 phases
 │   ├── _contracts/          # Stage registry, I/O specs, workflow mapping
 │   ├── _templates/          # Templates for creating new agents
 │   └── _docs/               # Agent directory documentation
@@ -79,18 +79,18 @@ faylo-sdlc/
 
 > See `agents/_contracts/stage-registry.json` for the complete stage-to-agent mapping.
 
-The pipeline spans 6 phases and 13 stages, run by ~28 flat agent files under `agents/`. A single one-line request drives Stages 01–06 (Phase 1: Planning & Requirements) automatically, with no human authoring the BRD, PRD, or FRD by hand and no manual handoff between them:
+The pipeline spans 7 phases (Phase 0 is adoption of an existing codebase) and 14 stages (00 to 13), run by 28 flat agent files under `agents/`. A single one-line request drives Stages 01–06 (Phase 1: Planning & Requirements) automatically, with no human authoring the BRD, PRD, or FRD by hand and no manual handoff between them:
 
 | Phase | Stages | Level | Owning agent(s) |
 |---|---|---|---|
 | 1 — Planning & Requirements | 01 Clarify (optional, tier-gated) → 02 BRD → 03 PRD → 04 FRD → 05 Architecture → 06 Tickets | Engagement | `faylo-business-analyst`, `faylo-prd-creator`, `faylo-architect` (+ `faylo-security-architect`, `faylo-tech-lead`) |
 | 2 — Design & Prototyping | 07 Design (conditional on UI surface) | Per-ticket | `faylo-ux-researcher`, `faylo-ui-designer`, `faylo-accessibility-engineer` |
-| 3 — Development | 08 Dependencies → 09 Planning → 10 Implementation | Per-ticket | `faylo-architect`, `faylo-tech-lead`, `faylo-developer` (routes to a specialist engineer) |
+| 3 — Development | 08 Dependencies → 09 Planning → 10 Implementation | Per-ticket | `faylo-architect`, `faylo-tech-lead`, `faylo-developer` (routes to specialist engineers, including devops, cloud and data) |
 | 4 — Testing & Security | 11 Verification | Per-ticket | `faylo-qa-reviewer` (coordinates automation/appsec/pentest/performance/accessibility specialists) |
-| 5 — Infrastructure & Deployment | 12 Release | Per-ticket | `faylo-release-agent` (coordinates devops/cloud/release-manager/data specialists) |
-| 6 — Operations & Monitoring | 13 Observe | Continuous | `faylo-sre-engineer`, `faylo-secops-analyst`, `faylo-data-engineer`, `faylo-performance-engineer` |
+| 5 — Infrastructure & Deployment | 12 Release | Per-ticket | `faylo-release-agent` (coordinates the release manager and the technical writer) |
+| 6 — Operations & Monitoring | 13 Observe | On demand | `faylo-sre-engineer`, `faylo-secops-analyst`, `faylo-data-engineer`, `faylo-performance-engineer` |
 
-Stage 01 is the only optional stage: it triggers only when the one-liner is ambiguous or the provisional tier is async-review/hard-gate — a clear, autonomous-tier request skips straight from the one-liner to the BRD. Stage 07 is the only conditional per-ticket stage: it runs only for tickets `faylo-architect` flags with a UI surface. Stage 13 closes the loop — an incident, drift, or performance regression discovered there can open a brand-new engagement fed back into Stage 01, with no inherited tier assumption. Only the tier `faylo-architect` assigned — not a blanket rule — decides whether a human touches any per-ticket stage. `faylo-engineering-manager` and `faylo-technical-writer` are advisory/cross-cutting and do not own a stage outright.
+Stage 01 is the only optional stage: it triggers only when the one-liner is ambiguous or the provisional tier is async-review/hard-gate — a clear, autonomous-tier request skips straight from the one-liner to the BRD. Stage 07 is the only conditional per-ticket stage: it runs only for tickets `faylo-architect` flags with a UI surface. Stage 13 runs on demand — an incident, drift, or performance regression discovered there is deferred to a human, who may open a brand-new engagement at Stage 01, with no inherited tier assumption. Only the tier `faylo-architect` assigned — not a blanket rule — decides whether a human touches any per-ticket stage. `faylo-engineering-manager` and `faylo-technical-writer` are advisory/cross-cutting and do not own a stage outright.
 
 ### Workspace Convention
 
@@ -107,7 +107,7 @@ All work happens under `$FAYLO_WORKSPACE_ROOT` (defaults to `~/workspace`, overr
 
 ### Engagement-Level vs Per-Ticket vs Continuous Phases
 
-Same underlying split as a single-tenant version of this pattern, but the "initiative" is here called an **engagement** because it may be a Faylo product cycle, a client statement of work, or a single fixed-scope build. The 6 phases fall into three levels:
+Same underlying split as a single-tenant version of this pattern, but the "initiative" is here called an **engagement** because it may be a Faylo product cycle, a client statement of work, or a single fixed-scope build. The 7 phases fall into three levels:
 
 **Engagement-Level — Phase 1 (Stages 01-06, `faylo-prd-creator` → `faylo-tech-lead`):**
 - Working directory: `$FAYLO_WORKSPACE_ROOT/faylo-project-docs/2026/{engagement_name}/`
@@ -117,8 +117,8 @@ Same underlying split as a single-tenant version of this pattern, but the "initi
 - Orchestration: `$FAYLO_WORKSPACE_ROOT/faylo-project-docs/2026/{engagement_name}/tickets/{ticket-id}/`
 - Source code: `$FAYLO_WORKSPACE_ROOT/{target-repo}/` (on `feature/{ticket-id}-{slug}` branch)
 
-**Continuous — Phase 6 (Stage 13, `faylo-sre-engineer` and peers):**
-- Runs after release, for the life of the engagement, feeding new work items back into Stage 01 rather than stopping
+**On demand — Phase 6 (Stage 13, `faylo-sre-engineer` and peers):**
+- Runs after release when asked; a finding is deferred to a human, who may open a new engagement at Stage 01
 
 ### Engagement Name
 

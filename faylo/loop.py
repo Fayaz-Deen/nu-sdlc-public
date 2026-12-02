@@ -6,7 +6,8 @@ Everything here is the part of the loop that must not be left to prose:
   next     which story to work on next, or why to stop. Exit codes:
              0 work on the returned story
              3 awaiting a human (blocked stories, open decisions, a
-               hard-gate story waiting for Operator-Signoff)
+               hard-gate story waiting for Operator-Signoff, a story
+               whose Stage 11 was deferred on a pending manual criterion)
              4 everything is Done
              5 paused by a human (`faylo pause`)
   route    a stage just failed for a story: retry (and with which agent),
@@ -118,6 +119,8 @@ def _resume_at(s: Artifact, last: Event | None) -> str:
     interrupted one resumes where it stopped instead of restarting at 08."""
     if s.status == "Verified":
         return "12-release"
+    if last and last["stage"] == "11-verification" and last["outcome"] == "deferred" and s.status == "In Progress":
+        return "11-verification"                         # manual AC now marked: review and transition, not re-implement
     if last and last["stage"] in _PER_TICKET_ORDER:
         st = last["stage"]
         if last["outcome"] in ("started", "fail"):
@@ -176,6 +179,7 @@ def next_story(root: Path) -> tuple[int, dict[str, Any]]:
             else:
                 waiting_on_deps.append({"story": s.id, "why": f"waiting on {', '.join(unmet)}"})
             continue
+        last = _last_event(root, s.id)
         if s.status == "Verified":
             if reviews is None:
                 reviews = status.reviews_by_story(root)
@@ -183,7 +187,11 @@ def next_story(root: Path) -> tuple[int, dict[str, Any]]:
             if problems and all("Operator-Signoff" in p_ for p_ in problems):
                 awaiting.append({"story": s.id, "why": f"hard-gate: needs `faylo signoff {s.id} --by <name>` from a human"})
                 continue
-        last = _last_event(root, s.id)
+        if last and last["stage"] == "11-verification" and last["outcome"] == "deferred":
+            pending = [str(ac.n) for ac in s.acs if (not ac.verify or ac.verify == "manual") and not ac.passed]
+            if pending:
+                awaiting.append({"story": s.id, "why": f"manual AC{', AC'.join(pending)} pending -- a human runs `faylo verify mark {s.id} --ac <n> --by <name>`"})
+                continue
         return EXIT_WORK, {
             "action": "work",
             "story": s.id,

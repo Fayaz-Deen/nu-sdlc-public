@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from faylo import artifacts, cli, decisions, index, loop, memory, status  # noqa: E402
+from faylo import artifacts, cli, decisions, index, loop, memory, status, verify  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -212,7 +212,7 @@ def test_registry_triggers_are_bounded_and_point_at_real_agents():
     ("10-implementation", ['faylo transition <US-id> "In Progress"', "faylo decision defer", "faylo route 10-implementation"]),
     ("11-verification", ["faylo verify run <US-id>", "faylo new review", "faylo transition <US-id> Verified", "faylo route 11-verification"]),
     ("12-release", ["faylo gate --release --story <US-id>", "faylo transition <US-id> Done", "faylo signoff", "faylo route 12-release"]),
-    ("13-observe", ["faylo new epic", "faylo log 13-observe"]),
+    ("13-observe", ["faylo decision defer", "faylo log 13-observe"]),
 ])
 def test_stage_prompts_name_their_cli_calls(stage, must_mention):
     text = (REPO / "skills" / "enterprise-skills" / "faylo-sdlc-workflow" / "stages" / f"{stage}.md").read_text()
@@ -333,25 +333,20 @@ def test_leaf_agents_cannot_delegate():
 
 
 def test_skill_autoload_claims_are_bidirectional():
-    """Every faylo-skill-* that claims to auto-load for an agent must be in that agent's
-    `skills:` preload (REQ-7). The two phrasal claims map to the registry's Stage 10 list."""
+    """A skill's "Auto-loads for" sentence and the agents' `skills:` lists say the same thing,
+    in both directions (REQ-7)."""
     import re
-    reg = json.loads((REPO / "agents" / "_contracts" / "stage-registry.json").read_text())
-    impl = [n.split(" ")[0] for n in reg["specialist_routing"]["10-implementation"]]
+    claims = {}
     for d in (REPO / "skills" / "enterprise-skills").glob("faylo-skill-*"):
         claim = re.search(r"Auto-?loads (?:for|by)[^.\n]*", (d / "SKILL.md").read_text(), re.I)
-        if not claim:
-            continue
-        text = claim.group(0)
-        agents = set(re.findall(r"`(faylo-[a-z-]+)`", text))
-        if re.search(r"stage 10 (?:implementation )?specialist", text, re.I):
-            agents |= set(impl)
-        if "whenever a stage transition is automatic" in text:
-            assert d.name in (REPO / "skills" / "enterprise-skills" / "faylo-sdlc-workflow" / "SKILL.md").read_text()
-            continue
-        assert agents, f"{d.name}: claim names no agent"
-        for a in agents:
+        assert claim, f"{d.name}: no 'Auto-loads for' sentence"
+        claims[d.name] = set(re.findall(r"`(faylo-[a-z-]+)`", claim.group(0)))
+        assert claims[d.name], f"{d.name}: claim names no agent"
+        for a in claims[d.name]:
             assert d.name in (_fm(a).get("skills") or []), f"{d.name} claims to auto-load for {a}, but {a}.md does not preload it"
+    for p in (REPO / "agents").glob("faylo-*.md"):
+        for s in _fm(p.stem).get("skills") or []:
+            assert p.stem in claims.get(s, set()), f"{p.stem} preloads {s}, but {s} does not name it"
 
 
 def test_workflow_skill_is_human_invoked_only():
@@ -498,3 +493,19 @@ def test_next_skips_story_with_invalid_status(root, epic):
     artifacts.set_field(b, "Status", "Done"); index.write(root)
     rc, out = nxt(root)
     assert rc == loop.EXIT_AWAITING_HUMAN and "not valid" in out["stories"][0]["why"]
+
+
+def test_next_holds_a_story_with_a_pending_manual_ac_then_resumes_at_11(root, epic):
+    s = story(root, epic, acs=[("looks right", "manual"), ("G W T", "shell true")])
+    status.transition(root, s.id, "Ready"); status.transition(root, s.id, "In Progress")
+    memory.log_event(root, "10-implementation", "faylo-developer", s.id, "ok")
+    memory.log_event(root, "11-verification", "faylo-qa-reviewer", s.id, "deferred", note="manual AC1 pending")
+    rc, out = nxt(root)                                  # the only story is held
+    assert rc == loop.EXIT_AWAITING_HUMAN
+    assert out["stories"][0]["story"] == s.id and "manual AC1 pending" in out["stories"][0]["why"]
+    other = story(root, epic, title="Other")             # a second story is still handed out
+    rc, out = nxt(root)
+    assert rc == loop.EXIT_WORK and out["story"] == other.id
+    verify.mark_manual(root, s.id, 1, "someone")
+    rc, out = nxt(root)                                  # the first story is workable again, back at Stage 11
+    assert out["story"] == s.id and out["resume_at"] == "11-verification"

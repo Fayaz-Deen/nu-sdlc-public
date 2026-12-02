@@ -1,8 +1,53 @@
 ---
 name: faylo-skill-code-review
-description: What faylo-qa-reviewer checks in a diff beyond passing tests — readability, blast-radius consistency with Stage 05's assessment.
+description: The order of checks, severity scale and verdict rule for reviewing a ticket's diff at Stage 11. Used by the QA reviewer.
 ---
 
 # faylo-skill-code-review
 
-Auto-loads for `faylo-qa-reviewer` at Stage 11. A diff that passes every test can still be flagged if it touches more of the codebase than Stage 05's blast-radius assessment expected — that mismatch is itself a finding, and can raise the ticket's tier.
+## Applies to
+Auto-loads for `faylo-qa-reviewer`. Use it whenever you review a diff against a story.
+
+## Method
+Check in this order. Record every finding as you go.
+1. Each acceptance criterion against the diff: is there code that meets it, and a test or `Verify:` command that decides it?
+2. The changed files against the architect's `blast_radius`. A file outside it is a finding, and set `tier_tighten_to` with the reach it adds. `faylo-qa-reviewer` then runs `python3 -m faylo tier <story-id> <tier> --stage 11-verification --by faylo-qa-reviewer`.
+3. Error handling at boundaries: calls to the network, disk, database and other services. An error is handled or passed up, never swallowed.
+4. Input validation where data enters: request bodies, query strings, files, messages.
+5. Secrets: no key, token or password in code, config or tests.
+6. A test for every new branch of logic (each `if`, each error path).
+7. Names and function size: names say what a thing is; a function does one job.
+8. Dead code: unused functions, commented-out code, debug output.
+
+Give each finding a severity:
+
+| Severity | Meaning |
+|---|---|
+| blocker | A criterion is not met, a secret is exposed, data can be lost or leaked, or a file outside the blast radius changed without a tier raise. |
+| major | A real bug or missing test that is not a blocker. |
+| minor | Clarity or maintainability. |
+
+Any blocker means the verdict is fail.
+
+## Checklist
+- [ ] Every acceptance criterion was checked against the diff.
+- [ ] Every changed file was compared to `blast_radius`.
+- [ ] The review names at least one thing that was checked and could have failed.
+- [ ] Each finding has file, line, problem and fix.
+- [ ] The verdict is fail if there is any blocker.
+
+## Output
+```
+| file:line | severity | problem | fix |
+|---|---|---|---|
+| src/orders/api.py:42 | blocker | request body not validated | validate with the existing OrderSchema |
+
+Checked: <what was checked and could have failed>
+Verdict: pass | fail
+```
+
+## Do not
+- Do not review your own seat's work.
+- Do not rewrite the code. State the fix; the developer makes it.
+- Do not raise style points a formatter handles.
+- Do not pass a diff because the tests pass. Tests show only what they check.

@@ -10,7 +10,7 @@
 
 One line in — `/faylo-sdlc start "User authentication via OAuth"` — and 28 specialised Claude Code
 subagents take it through BRD, PRD, FRD, architecture tier, tickets, implementation, verification
-and release across 13 stages. A human signs only the gates that need a human. Every id and every
+and release across 14 stages. A human signs only the gates that need a human. Every id and every
 state line is written by code, not by an agent, and a hook blocks the agent that tries.
 
 ---
@@ -114,8 +114,8 @@ faylo-sdlc/                        ← this repo: HOW agents think (Layer 1). No
 │   ├── _templates/                # brd / prd / frd / one-pager templates
 │   └── _docs/                     # audit + requirements, decision records
 ├── skills/enterprise-skills/
-│   ├── faylo-sdlc-workflow/       # the orchestration skill: SKILL.md + stages/01..13
-│   └── faylo-skill-*/             # 21 knowledge modules (EARS, INVEST, TDD, STRIDE, …)
+│   ├── faylo-sdlc-workflow/       # the orchestration skill: SKILL.md + stages/00..13
+│   └── faylo-skill-*/             # 28 knowledge modules (EARS, INVEST, TDD, STRIDE, …)
 ├── business-context/              # per-product / per-engagement rules agents ground in
 ├── architecture-principles/       # normative, engagement-agnostic constraints
 ├── seats/                         # five seat cards: engineering, qa, product, architect, security
@@ -138,19 +138,19 @@ your-product/                      ← any product repo (Layer 2). Delivery stat
 
 ## The pipeline
 
-Six phases, thirteen stages. Stages 01–06 run back to back from the one-liner with no manual
+Seven phases, fourteen stages. Stages 01–06 run back to back from the one-liner with no manual
 document authoring; 07–12 run per ticket, gated only where the tier `faylo-architect` assigned
-requires a human; 13 runs continuously and feeds new work back into 01.
+requires a human; 13 runs on demand and a finding is deferred to a human.
 
 | Phase | Stages | Owner |
 |---|---|---|
 | 0 Adoption (existing code only) | 00 Adopt — `faylo adopt` + as-is documents; in-flight work first | `faylo-architect`, `faylo-business-analyst`, `faylo-technical-writer` |
 | 1 Planning & Requirements | 01 Clarify (optional) → 02 BRD → 03 PRD → 04 FRD → 05 Architecture → 06 Tickets | `faylo-business-analyst`, `faylo-prd-creator`, `faylo-architect` (+ `faylo-security-architect`, `faylo-tech-lead`) |
 | 2 Design | 07 Design (UI tickets only) | `faylo-ux-researcher`, `faylo-ui-designer`, `faylo-accessibility-engineer` |
-| 3 Development | 08 Dependencies → 09 Planning → 10 Implementation | `faylo-architect`, `faylo-tech-lead`, `faylo-developer` → one specialist engineer |
+| 3 Development | 08 Dependencies → 09 Planning → 10 Implementation | `faylo-architect`, `faylo-tech-lead`, `faylo-developer` → one specialist engineer (including devops, cloud and data) |
 | 4 Testing & Security | 11 Verification | `faylo-qa-reviewer` → qa-automation / appsec / pentest / performance / accessibility |
-| 5 Release | 12 Release | `faylo-release-agent` → devops / cloud / release-manager / data |
-| 6 Operations | 13 Observe (continuous) | `faylo-sre-engineer`, `faylo-secops-analyst`, `faylo-data-engineer` |
+| 5 Release | 12 Release | `faylo-release-agent` → release-manager / technical-writer |
+| 6 Operations | 13 Observe (on demand) | `faylo-sre-engineer`, `faylo-secops-analyst`, `faylo-data-engineer` |
 
 ### Autonomy tiers
 
@@ -304,9 +304,9 @@ runs before every commit, so this stays proportional to source, not to the check
 
 ```json
 "specialist_routing": {
-  "10-implementation": ["faylo-frontend-engineer", "faylo-backend-engineer", "faylo-fullstack-engineer", "faylo-database-engineer", "faylo-mobile-engineer"],
+  "10-implementation": ["faylo-frontend-engineer", "faylo-backend-engineer", "faylo-fullstack-engineer", "faylo-database-engineer", "faylo-mobile-engineer", "faylo-devops-engineer (conditional)", "faylo-cloud-engineer (conditional)", "faylo-data-engineer (conditional)"],
   "11-verification":   ["faylo-qa-automation-engineer", "faylo-appsec-engineer (conditional)", "faylo-pentest-engineer (hard-gate only)", "faylo-performance-engineer", "faylo-accessibility-engineer (conditional)"],
-  "12-release":        ["faylo-devops-engineer", "faylo-cloud-engineer (conditional)", "faylo-release-manager", "faylo-data-engineer (conditional)"]
+  "12-release":        ["faylo-release-manager"]
 },
 "triggers": {
   "05-architecture":   {"on_fail": "faylo-tech-lead"},
@@ -318,7 +318,7 @@ runs before every commit, so this stays proportional to source, not to the check
 ```
 
 When a stage's `faylo` command exits non-zero, the orchestrating skill re-invokes `on_fail` and
-logs a `fail` event instead of stalling. Stage 13's findings re-enter the pipeline through
+logs a `fail` event instead of stalling. Stage 13's findings are deferred to a human, who may re-enter the pipeline through
 `on_new_work_item`. Agent files reference this block; they do not keep their own copies.
 
 ---
@@ -487,16 +487,16 @@ maxTurns: 120
 |---|---|
 | Planning | `faylo-business-analyst` · `faylo-prd-creator` · `faylo-architect` · `faylo-security-architect` · `faylo-tech-lead` |
 | Design | `faylo-ux-researcher` · `faylo-ui-designer` · `faylo-accessibility-engineer` |
-| Development | `faylo-developer` → `faylo-frontend-engineer` · `faylo-backend-engineer` · `faylo-fullstack-engineer` · `faylo-database-engineer` · `faylo-mobile-engineer` |
+| Development | `faylo-developer` → `faylo-frontend-engineer` · `faylo-backend-engineer` · `faylo-fullstack-engineer` · `faylo-database-engineer` · `faylo-mobile-engineer` · `faylo-devops-engineer` · `faylo-cloud-engineer` · `faylo-data-engineer` |
 | Testing & Security | `faylo-qa-reviewer` → `faylo-qa-automation-engineer` · `faylo-appsec-engineer` · `faylo-pentest-engineer` · `faylo-performance-engineer` |
-| Release | `faylo-release-agent` → `faylo-devops-engineer` · `faylo-cloud-engineer` · `faylo-release-manager` · `faylo-data-engineer` |
+| Release | `faylo-release-agent` → `faylo-release-manager` · `faylo-technical-writer` |
 | Operations | `faylo-sre-engineer` · `faylo-secops-analyst` |
 | Advisory (no stage) | `faylo-engineering-manager` · `faylo-technical-writer` |
 
 What the frontmatter enforces, mechanically: `tools` is an allowlist (Claude Code inherits *every*
 tool, including `Agent`, when it is omitted — `faylo scan` fails on a missing one); only the five
 coordinators carry `Agent(...)`, and their lists are generated from `specialist_routing` and tested
-for equality, so routing is enforced by Claude Code rather than documented; `skills` preloads the
+for equality (Claude Code does not enforce the list at run time for an agent running as a subagent, so it is a rule the coordinator follows); `skills` preloads the
 knowledge modules that claim each agent (tested both directions); `maxTurns` bounds a runaway
 agent — when hit, the agent stops and the coordinator routes it through `faylo route`.
 `faylo scan` also fails if an agent's `tools` stops covering the files its own `## Outputs`
