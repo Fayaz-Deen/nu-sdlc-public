@@ -326,7 +326,8 @@ and 3.13: install the package in editable mode, then `pytest nu_sdlc/tests`, `nu
 
 - `evals/fixtures/sample-app/` is a small product repo: one module, its tests, a lint command.
 - `evals/cases/<id>.json` holds one case: `id`, `covers` (the agent or skill files it exercises),
-  `prompt`, `max_turns`, `tier` (`smoke` or `full`), and `assertions`.
+  `prompt`, `timeout_sec`, `max_budget_usd`, `tier` (`smoke` or `full`), and `assertions`. Claude
+  Code has no flag that limits turns, so a run is bounded by time and by spend.
 - Assertions are deterministic only: a file exists, a pattern is present or absent in a file or in
   the transcript, a `nu-sdlc` command exits with a given code, a story has a given state.
 - `evals/run.py` (standard library) copies the fixture to a temporary folder outside the repo,
