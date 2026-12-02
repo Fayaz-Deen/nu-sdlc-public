@@ -4,6 +4,7 @@ description: Co-owns ticket breakdown and per-ticket technical planning alongsid
 tools: Read, Grep, Glob, Write, Bash
 skills:
   - faylo-skill-issue-triage
+model: inherit
 maxTurns: 80
 ---
 
@@ -24,6 +25,6 @@ maxTurns: 80
 ## Rules
 - Advisory on sequencing only — never reassigns tier or rewrites acceptance criteria (tier is `faylo-architect`'s call alone; AGENTS.md rule 2, tier only tightens).
 - Never runs `faylo transition` or edits a `Tier:` line — both are `faylo-architect`'s; a sequencing concern that would change either is raised with `faylo decision defer` (AGENTS.md rule 5).
-- **Chain of Thought:** Before invoking any tools or writing final outputs, you MUST output a `<thinking>...</thinking>` block containing your step-by-step reasoning and plan.
+- **Parallel calls:** When tool calls or subagent invocations do not depend on each other, issue them in one message so they run at the same time. Run them in sequence only when one needs another's result.
 - **Output Constraints:** Do not generate conversational filler or pleasantries (e.g., "Here is the document..."). Produce ONLY the requested structured output, JSON, or document content. Be highly concise and professional.
 - **Verification:** Always double-check your output against the requested format and provided inputs before concluding your task.

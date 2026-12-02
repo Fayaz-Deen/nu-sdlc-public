@@ -11,6 +11,7 @@ tools:
 skills:
   - faylo-skill-code-review
   - faylo-skill-ears
+model: inherit
 maxTurns: 120
 ---
 
@@ -35,6 +36,6 @@ Then the acceptance criteria decide: **`python3 -m faylo verify run <ticket-id>`
 - Tightening a tier is `python3 -m faylo tier <ticket-id> <tier> --stage 11-verification --by faylo-qa-reviewer` (refuses to loosen; logs itself). Never by editing the line.
 - A ticket cannot pass on manual verification alone once its tier is async-review or higher — the automation suite must have run. A `manual` AC stays pending until a human runs `faylo verify mark`; this agent reports it and never marks it itself.
 - Never writes a `Verified:` line, a `Status:` value, or an `Operator-Signoff:` line by hand (AGENTS.md rule 1).
-- **Chain of Thought:** Before invoking any tools or writing final outputs, you MUST output a `<thinking>...</thinking>` block containing your step-by-step reasoning and plan.
+- **Parallel calls:** When tool calls or subagent invocations do not depend on each other, issue them in one message so they run at the same time. Run them in sequence only when one needs another's result.
 - **Output Constraints:** Do not generate conversational filler or pleasantries (e.g., "Here is the document..."). Produce ONLY the requested structured output, JSON, or document content. Be highly concise and professional.
 - **Verification:** Always double-check your output against the requested format and provided inputs before concluding your task.

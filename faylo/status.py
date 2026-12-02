@@ -23,8 +23,21 @@ def reviews_for(root: Path, story_id: str) -> list[Artifact]:
     return [r for r in load_all(root, "review") if r.fields.get("Story") == story_id]
 
 
-def problems(root: Path, story: Artifact, target: str | None = None) -> list[str]:
-    """Why `story` may not hold `target` (default: its current status). Empty = fine."""
+def reviews_by_story(root: Path) -> dict[str, list[Artifact]]:
+    """Every review, grouped by story, from one pass over reviews/."""
+    out: dict[str, list[Artifact]] = {}
+    for r in load_all(root, "review"):
+        out.setdefault(r.fields.get("Story", ""), []).append(r)
+    return out
+
+
+def problems(root: Path, story: Artifact, target: str | None = None, *,
+             reviews: dict[str, list[Artifact]] | None = None,
+             open_decisions: set[str] | None = None) -> list[str]:
+    """Why `story` may not hold `target` (default: its current status). Empty = fine.
+
+    A caller that checks many stories passes `reviews` (reviews_by_story) and `open_decisions`
+    (decisions.open_story_ids) so each file is read once, not once per story."""
     cfg = load_config(root)
     target = target or story.status
     out: list[str] = []
@@ -44,9 +57,10 @@ def problems(root: Path, story: Artifact, target: str | None = None) -> list[str
             if not ac.passed:
                 out.append(f"{story.id}: AC{ac.n} not verified ({ac.verified})")
     if rank >= _ORDER.index("Done"):
-        if decisions.open_for(root, story.id):
+        has_open = bool(decisions.open_for(root, story.id)) if open_decisions is None else story.id in open_decisions
+        if has_open:
             out.append(f"{story.id}: has open decisions - run `faylo decision list`")
-        revs = reviews_for(root, story.id)
+        revs = reviews.get(story.id, []) if reviews is not None else reviews_for(root, story.id)
         indep = [r for r in revs if r.fields.get("Reviewer") and r.fields.get("Reviewer") != r.fields.get("Author")]
         if not indep:
             out.append(f"{story.id}: no review where Reviewer differs from Author")

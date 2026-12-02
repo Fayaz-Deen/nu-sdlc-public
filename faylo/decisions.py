@@ -116,3 +116,8 @@ def resolve(root: Path, decision_id: str, answer: str, *, by: str, date: str | N
 
 def open_for(root: Path, story_id: str) -> list[dict]:
     return [r for r in load(root) if r["story"] == story_id and r["status"] == "open"]
+
+
+def open_story_ids(root: Path) -> set[str]:
+    """Every story with an open decision, from one read -- for callers that check many stories."""
+    return {r["story"] for r in load(root) if r["status"] == "open"}

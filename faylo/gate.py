@@ -22,7 +22,11 @@ def run(root: Path, *, release: bool = False, story: str | None = None) -> list[
     errs: list[str] = []
 
     stories = load_all(root, "story")
+    story_ids = {s.id for s in stories}
     epics = {e.id for e in load_all(root, "epic")}
+    # read reviews and decisions once: per-story reads made this quadratic (3 s at 400 stories)
+    reviews = status.reviews_by_story(root)
+    open_decisions = decisions.open_story_ids(root)
     for s in stories:
         if s.status not in STATUSES:
             errs.append(f"{s.id}: Status {s.status!r} not in {STATUSES}")
@@ -30,15 +34,15 @@ def run(root: Path, *, release: bool = False, story: str | None = None) -> list[
             errs.append(f"{s.id}: Tier {s.tier!r} not in {TIERS}")
         if s.fields.get("Epic") not in epics:
             errs.append(f"{s.id}: Epic {s.fields.get('Epic')!r} does not exist")
-        errs += status.problems(root, s)
-    for r in load_all(root, "review"):
+        errs += status.problems(root, s, reviews=reviews, open_decisions=open_decisions)
+    for r in sorted((r for rs in reviews.values() for r in rs), key=lambda r: r.path):
         if r.fields.get("Reviewer") == r.fields.get("Author"):
             errs.append(f"{r.id}: Reviewer equals Author ({r.fields.get('Author')}) - a seat never reviews its own work")
 
     errs += decisions.problems(root)
     for s in stories:
         for d in artifacts_depends(s):
-            if d not in {x.id for x in stories}:
+            if d not in story_ids:
                 errs.append(f"{s.id}: Depends-On names unknown story {d}")
     errs += index.check(root)
     errs += tier.check(root, write_ledger=not errs)
@@ -58,6 +62,6 @@ def run(root: Path, *, release: bool = False, story: str | None = None) -> list[
                     errs.append(f"{s.id}: release re-verify failed on AC {', '.join(failed)}")
             t = s.tier or cfg["tier_default"]
             if t in cfg["operator_signoff_for"]:
-                if not any(r.signoffs() for r in status.reviews_for(root, s.id)):
+                if not any(r.signoffs() for r in reviews.get(s.id, [])):
                     errs.append(f"{s.id}: tier {t} ({s.status}) has no 'Operator-Signoff: <name> <date>' review - cannot release")
     return errs

@@ -6,6 +6,7 @@ tools:
   - Write
   - Bash
   - Agent(faylo-devops-engineer, faylo-cloud-engineer, faylo-release-manager, faylo-data-engineer, faylo-technical-writer)
+model: inherit
 maxTurns: 120
 ---
 
@@ -35,6 +36,6 @@ On FAIL: `python3 -m faylo route 12-release <ticket-id> --note "<violations>"`.
 - A hard-gate item that sits blocked past the engagement's SLA is surfaced in the report and in `faylo history`, not silently left pending.
 - A pipeline or infrastructure change ships under the same tier as the code it supports — it does not get a lighter review by default.
 - Plain `faylo gate --release` (repo-wide, every hard-gate signed) is the human's command for tagging a product release; this agent uses `--story`.
-- **Chain of Thought:** Before invoking any tools or writing final outputs, you MUST output a `<thinking>...</thinking>` block containing your step-by-step reasoning and plan.
+- **Parallel calls:** When tool calls or subagent invocations do not depend on each other, issue them in one message so they run at the same time. Run them in sequence only when one needs another's result.
 - **Output Constraints:** Do not generate conversational filler or pleasantries (e.g., "Here is the document..."). Produce ONLY the requested structured output, JSON, or document content. Be highly concise and professional.
 - **Verification:** Always double-check your output against the requested format and provided inputs before concluding your task.

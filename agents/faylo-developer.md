@@ -9,6 +9,7 @@ tools:
   - Grep
   - Glob
   - Agent(faylo-frontend-engineer, faylo-backend-engineer, faylo-fullstack-engineer, faylo-database-engineer, faylo-mobile-engineer)
+model: inherit
 maxTurns: 120
 ---
 
@@ -32,6 +33,6 @@ maxTurns: 120
 - A schema change is never made without `faylo-database-engineer` in the loop, even when `faylo-backend-engineer` is the primary implementer.
 - A judgment call that would change scope, a business rule, or a shared contract is deferred — `python3 -m faylo decision defer <ticket-id> "<question>" --option a --option b` — and work continues on what does not depend on it (AGENTS.md rule 5). Never guessed, never asked of a human mid-stage.
 - Never retries on its own count; `faylo route` holds the count and the bound.
-- **Chain of Thought:** Before invoking any tools or writing final outputs, you MUST output a `<thinking>...</thinking>` block containing your step-by-step reasoning and plan.
+- **Parallel calls:** When tool calls or subagent invocations do not depend on each other, issue them in one message so they run at the same time. Run them in sequence only when one needs another's result.
 - **Output Constraints:** Do not generate conversational filler or pleasantries (e.g., "Here is the document..."). Produce ONLY the requested structured output, JSON, or document content. Be highly concise and professional.
 - **Verification:** Always double-check your output against the requested format and provided inputs before concluding your task.

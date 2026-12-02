@@ -145,6 +145,23 @@ def check_agent_allowlists(root: Path) -> list[str]:
     return errs
 
 
+MODELS = ("inherit", "opus", "sonnet", "haiku")
+
+
+def check_agent_models(root: Path) -> list[str]:
+    """Every agent names the model it runs on. Omitted, each of the 28 agents would run on the
+    session's model, which is the slowest and costliest choice for mechanical roles."""
+    errs: list[str] = []
+    agents_dir = root / "agents"
+    if not agents_dir.is_dir():
+        return errs
+    for path in sorted(agents_dir.glob("faylo-*.md")):
+        fm, _ = _parse_frontmatter(path.read_text(encoding="utf-8"))
+        if fm.get("model") not in MODELS:
+            errs.append(f"{path.name}: `model:` is {fm.get('model')!r}; must be one of {', '.join(MODELS)}")
+    return errs
+
+
 _CONDUCT_SPEC = Path("agents") / "_contracts" / "AGENT-CONTRACT-SPEC.md"
 
 
@@ -245,5 +262,5 @@ def check_secrets(root: Path) -> list[str]:
 
 def run(root: Path) -> list[str]:
     root = Path(root)
-    return (check_agent_tool_coverage(root) + check_agent_allowlists(root) + check_agent_conduct_block(root)
-            + check_hand_written_state_lines(root) + check_secrets(root))
+    return (check_agent_tool_coverage(root) + check_agent_allowlists(root) + check_agent_models(root)
+            + check_agent_conduct_block(root) + check_hand_written_state_lines(root) + check_secrets(root))

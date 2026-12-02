@@ -32,6 +32,7 @@ from typing import Any
 
 from . import artifacts, decisions, human, index, memory, status
 from .artifacts import Artifact, load_all, load_config, state_root
+from .memory import Event
 
 REGISTRY_NAME = "stage-registry.json"
 DEFAULT_MAX_RETRIES = 1
@@ -151,6 +152,8 @@ def next_story(root: Path) -> tuple[int, dict[str, Any]]:
 
     awaiting: list[dict[str, str]] = []
     waiting_on_deps: list[dict[str, str]] = []
+    open_decisions = decisions.open_story_ids(root)       # one read, not one per story
+    reviews: dict[str, list[Artifact]] | None = None      # read on the first Verified story only
     for s in stories:  # load_all sorts by filename, and ids are time-sortable
         if s.status == _TERMINAL:
             continue
@@ -160,7 +163,7 @@ def next_story(root: Path) -> tuple[int, dict[str, Any]]:
         if s.status == "Blocked":
             awaiting.append({"story": s.id, "why": "Blocked -- a human resolves the deferred decision, then `faylo transition <id> <status>` and `faylo resume` if paused"})
             continue
-        if decisions.open_for(root, s.id):
+        if s.id in open_decisions:
             awaiting.append({"story": s.id, "why": "open decision -- `faylo decision list` / `faylo decision resolve`"})
             continue
         unmet = [d for d in _depends_on(s) if d not in by_id or by_id[d].status != _TERMINAL]
@@ -174,7 +177,9 @@ def next_story(root: Path) -> tuple[int, dict[str, Any]]:
                 waiting_on_deps.append({"story": s.id, "why": f"waiting on {', '.join(unmet)}"})
             continue
         if s.status == "Verified":
-            problems = status.problems(root, s, "Done")
+            if reviews is None:
+                reviews = status.reviews_by_story(root)
+            problems = status.problems(root, s, "Done", reviews=reviews, open_decisions=open_decisions)
             if problems and all("Operator-Signoff" in p_ for p_ in problems):
                 awaiting.append({"story": s.id, "why": f"hard-gate: needs `faylo signoff {s.id} --by <name>` from a human"})
                 continue

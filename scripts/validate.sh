@@ -34,13 +34,15 @@ for t in reg["triggers"].values(): ok &= all(t[k] in agents for k in ("on_fail",
 print("  consistent" if ok else "  INCONSISTENT"); sys.exit(0 if ok else 1)
 PYEOF
 echo "== fresh install + end-to-end with a hard-gate story =="
-T=$(mktemp -d); ( cd "$T" && git init -q . && env -u PYTHONPATH python3 -m faylo init --product t >/dev/null ) || bad "init"
-id(){ python3 -c "import json,sys;print(json.load(sys.stdin)['id'])"; }; fa(){ ( cd "$T" && env -u CLAUDECODE python3 -m faylo "$@" ); }
+# the installed command when there is one: `python3` on PATH may be an interpreter faylo was never installed into
+FA="python3 -m faylo"; command -v faylo >/dev/null && FA="faylo"
+T=$(mktemp -d); ( cd "$T" && git init -q . && env -u PYTHONPATH $FA init --product t >/dev/null ) || bad "init ($FA)"
+id(){ python3 -c "import json,sys;print(json.load(sys.stdin)['id'])"; }; fa(){ ( cd "$T" && env -u CLAUDECODE $FA "$@" ); }
 EP=$(fa new epic E | id); A=$(fa new story A --epic "$EP" --tier hard-gate --ac a --verify "shell true" | id)
 fa transition "$A" Ready >/dev/null; fa transition "$A" "In Progress" >/dev/null; fa verify run "$A" >/dev/null
 fa new review r --story "$A" --author faylo-backend-engineer --reviewer faylo-qa-reviewer --verdict pass >/dev/null; fa transition "$A" Verified >/dev/null
 fa next >/dev/null; [ $? -eq 3 ] || bad "hard-gate story handed to an agent"
-( cd "$T" && CLAUDECODE=1 python3 -m faylo signoff "$A" --by agent >/dev/null 2>&1 ) && bad "agent signed off"
+( cd "$T" && CLAUDECODE=1 $FA signoff "$A" --by agent >/dev/null 2>&1 ) && bad "agent signed off"
 fa signoff "$A" --by human >/dev/null && fa gate --release --story "$A" >/dev/null && fa transition "$A" Done >/dev/null || bad "human release path"
 fa next >/dev/null; [ $? -eq 4 ] || bad "not all-done after release"
 fa gate >/dev/null || bad "product gate"; rm -rf "$T"; echo "  ok"

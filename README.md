@@ -325,6 +325,8 @@ logs a `fail` event instead of stalling. Stage 13's findings re-enter the pipeli
 
 ## Getting started
 
+Installation on its own, with updating, verifying and troubleshooting: [INSTALL.md](INSTALL.md).
+
 ### 1. Install `faylo` once per machine
 
 ```bash

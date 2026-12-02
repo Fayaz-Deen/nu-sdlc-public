@@ -5,7 +5,9 @@
 `faylo-release-agent` enacts the story's current tier, coordinating `faylo-devops-engineer`
 (pipeline/containers), `faylo-cloud-engineer` (only if new infrastructure is needed),
 `faylo-release-manager` (versioning, changelog), `faylo-data-engineer` (instrumentation the BRD's
-success metric requires) and `faylo-technical-writer` (finalises the Stage 06 doc stub).
+success metric requires) and `faylo-technical-writer` (finalises the Stage 06 doc stub). Invoke the
+ones that apply in one message so they run at the same time; `faylo-release-manager` goes last only
+when its changelog needs another specialist's output.
 
 Then the gate for this story: **`faylo gate --release --story <US-id>`**. It runs every invariant,
 re-executes this story's `Verify:` lines and checks its tier's sign-off requirement. (Plain

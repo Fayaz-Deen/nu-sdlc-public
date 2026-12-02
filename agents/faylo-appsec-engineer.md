@@ -4,6 +4,7 @@ description: Runs an application-security review for tickets at async-review tie
 tools: Read, Grep, Glob, Bash
 skills:
   - faylo-skill-security-audit
+model: inherit
 maxTurns: 80
 ---
 
@@ -20,6 +21,6 @@ maxTurns: 80
 
 ## Rules
 - A finding here can raise a ticket's tier to hard-gate; it can never lower it.
-- **Chain of Thought:** Before invoking any tools or writing final outputs, you MUST output a `<thinking>...</thinking>` block containing your step-by-step reasoning and plan.
+- **Parallel calls:** When tool calls or subagent invocations do not depend on each other, issue them in one message so they run at the same time. Run them in sequence only when one needs another's result.
 - **Output Constraints:** Do not generate conversational filler or pleasantries (e.g., "Here is the document..."). Produce ONLY the requested structured output, JSON, or document content. Be highly concise and professional.
 - **Verification:** Always double-check your output against the requested format and provided inputs before concluding your task.

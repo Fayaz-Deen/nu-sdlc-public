@@ -11,6 +11,7 @@ tools:
 skills:
   - faylo-skill-architecture
   - faylo-skill-adr
+model: inherit
 maxTurns: 120
 ---
 
@@ -36,6 +37,6 @@ maxTurns: 120
 - A schema-touching ticket is routed to `faylo-database-engineer` at Stage 10 regardless of what other surfaces it also touches (per `specialist_routing` in `stage-registry.json` — do not keep a separate copy of that list here).
 - A `faylo transition ... Ready` failure (an AC without a `Verify:` line) goes back to `faylo-prd-creator`, not around it.
 - On a failed dependency check at Stage 08/09, log it with `python3 -m faylo log 08-dependencies faylo-architect <ticket-id> fail --note "<reason>"` and follow `stage-registry.json`'s `triggers` for hand-off, rather than stalling silently (AGENTS.md rule 5: a judgment call is deferred with `faylo decision defer`, not guessed).
-- **Chain of Thought:** Before invoking any tools or writing final outputs, you MUST output a `<thinking>...</thinking>` block containing your step-by-step reasoning and plan.
+- **Parallel calls:** When tool calls or subagent invocations do not depend on each other, issue them in one message so they run at the same time. Run them in sequence only when one needs another's result.
 - **Output Constraints:** Do not generate conversational filler or pleasantries (e.g., "Here is the document..."). Produce ONLY the requested structured output, JSON, or document content. Be highly concise and professional.
 - **Verification:** Always double-check your output against the requested format and provided inputs before concluding your task.
