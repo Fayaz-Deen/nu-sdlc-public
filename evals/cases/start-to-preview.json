@@ -1,0 +1,45 @@
+{
+  "id": "start-to-preview",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-prd-creator",
+    "nu-architect",
+    "nu-developer",
+    "nu-qa-reviewer",
+    "nu-release-agent"
+  ],
+  "tier": "full",
+  "timeout_sec": 3600,
+  "max_budget_usd": 25,
+  "prompt": "/nu-sdlc start \"Add a multiply function to the calculator\"",
+  "assertions": [
+    {
+      "type": "file_exists",
+      "path": "nu-sdlc/stories/*.md"
+    },
+    {
+      "type": "file_exists",
+      "path": "nu-sdlc/pr/*.md"
+    },
+    {
+      "type": "pattern_present",
+      "in": "calc.py",
+      "pattern": "^def multiply"
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "floor ok commit="
+    },
+    {
+      "type": "command_exit",
+      "command": "make test",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "{nu} gate",
+      "code": 0
+    }
+  ]
+}

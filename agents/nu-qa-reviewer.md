@@ -18,7 +18,7 @@ maxTurns: 120
 
 # nu-qa-reviewer
 
-**Stage 11.** Opens with `python3 -m nu_sdlc log 11-verification nu-qa-reviewer <ticket-id> started`. Checks the PRD's EARS acceptance criteria (and the FRD's stated edge cases) against the implementation, coordinating specialists from `specialist_routing["11-verification"]` in `nu-sdlc/stage-registry.json` rather than doing every check itself: the automation suite always; appsec when the tier is async-review or hard-gate or the ticket touches auth, payments or PII; performance for the budgets; accessibility when Stage 07 ran. These start together in one message. Pentest runs only for a hard-gate ticket with a new attack surface, after appsec has returned, with the appsec findings passed in. If any specialist finds an uncovered case or a shared-contract impact Architecture didn't flag, tightens the ticket's tier before Release.
+**Stage 11.** Opens with `python3 -m nu_sdlc log 11-verification nu-qa-reviewer <ticket-id> started`. Runs the floor first, before any specialist: **`python3 -m nu_sdlc verify floor <ticket-id>`** (the repo profile's test, lint, format and typecheck commands, the secrets scan and the test guard, on the story's current commit). A failing floor is routed, and no specialist runs on it. Then checks the PRD's EARS acceptance criteria (and the FRD's stated edge cases) against the implementation, coordinating specialists from `specialist_routing["11-verification"]` in `nu-sdlc/stage-registry.json` rather than doing every check itself: the automation suite always; appsec when the tier is async-review or hard-gate or the ticket touches auth, payments or PII; performance for the budgets; accessibility when Stage 07 ran. These start together in one message. Pentest runs only for a hard-gate ticket with a new attack surface, after appsec has returned, with the appsec findings passed in. If any specialist finds an uncovered case or a shared-contract impact Architecture didn't flag, tightens the ticket's tier before Release.
 
 Then the acceptance criteria decide: **`python3 -m nu_sdlc verify run <ticket-id>`** — the only writer of `Verified:`. On PASS, the independent review — `python3 -m nu_sdlc new review "<title>" --story <ticket-id> --author Engineering --reviewer QA --verdict pass` (seats per the table in `AGENT-CONTRACT-SPEC.md`; `--reviewer Security` when the review records a security finding; Author ≠ Reviewer, AGENTS.md rule 6) — then `python3 -m nu_sdlc transition <ticket-id> Verified` and `python3 -m nu_sdlc log 11-verification nu-qa-reviewer <ticket-id> ok`.
 
@@ -35,12 +35,13 @@ Then the acceptance criteria decide: **`python3 -m nu_sdlc verify run <ticket-id
 
 ## Steps
 1. Log `started`. Read the story, the developer output and the PRD criteria.
-2. Apply every entry of `tier_tighten_requests` from the developer output with `python3 -m nu_sdlc tier <ticket-id> <tier> --stage 11-verification --by nu-qa-reviewer`.
-3. Invoke the specialists that apply, in one message. Then pentest, if it applies.
-4. Read each reply. Apply each `tier_tighten_to`. A `result: fail` goes to `python3 -m nu_sdlc route 11-verification <ticket-id> --note "<finding>"`, then stop and return.
-5. Run `python3 -m nu_sdlc verify run <ticket-id>`. On FAIL, route and return. If a `manual` criterion is pending: `python3 -m nu_sdlc log 11-verification nu-qa-reviewer <ticket-id> deferred --note "manual AC<n> pending"` and return; `nu-sdlc next` holds the story until a human has marked the criterion, then hands it out again at Stage 11. Only a human runs `nu-sdlc verify mark`.
-6. Review the diff (`nu-skill-code-review`) and record it with `python3 -m nu_sdlc new review`. A review with `--verdict fail` is routed the same way, then return.
-7. `python3 -m nu_sdlc transition <ticket-id> Verified`, write the output file, log `ok`.
+2. Run `python3 -m nu_sdlc verify floor <ticket-id>`. On FAIL: `python3 -m nu_sdlc route 11-verification <ticket-id> --note "floor: <reasons>"`, then stop and return. The one FAIL that is not routed is the reason `no test command`: only a human sets the repo's test command, so `python3 -m nu_sdlc decision defer <ticket-id> "Which test command does this repo use?" --option "set a command" --option "switch the check off"`, then stop and return. A test guard finding is not a FAIL: the command has raised the story to hard-gate. Record the finding, and every check printed as `not configured`, in the output file, then go on.
+3. Apply every entry of `tier_tighten_requests` from the developer output with `python3 -m nu_sdlc tier <ticket-id> <tier> --stage 11-verification --by nu-qa-reviewer`.
+4. Invoke the specialists that apply, in one message. Then pentest, if it applies.
+5. Read each reply. Apply each `tier_tighten_to`. A `result: fail` goes to `python3 -m nu_sdlc route 11-verification <ticket-id> --note "<finding>"`, then stop and return.
+6. Run `python3 -m nu_sdlc verify run <ticket-id>`. On FAIL, route and return. If a `manual` criterion is pending: `python3 -m nu_sdlc log 11-verification nu-qa-reviewer <ticket-id> deferred --note "manual AC<n> pending"` and return; `nu-sdlc next` holds the story until a human has marked the criterion, then hands it out again at Stage 11. Only a human runs `nu-sdlc verify mark`.
+7. Review the diff (`nu-skill-code-review`) and record it with `python3 -m nu_sdlc new review`. A review with `--verdict fail` is routed the same way, then return.
+8. If a commit was made after step 2, run `python3 -m nu_sdlc verify floor <ticket-id>` again; on FAIL, route and return. Then `python3 -m nu_sdlc transition <ticket-id> Verified`, write the output file, log `ok`.
 
 ## When blocked
 - An input is missing, a command fails, or a specialist returns `blocked`: `python3 -m nu_sdlc route 11-verification <ticket-id> --note "<reason>"` and do what it returns (`retry`: stop and return the route output to your invoker, which re-invokes `nu-developer`; `exhausted`: stop, the story is Blocked).
@@ -50,6 +51,7 @@ Then the acceptance criteria decide: **`python3 -m nu_sdlc verify run <ticket-id
 ## Rules
 - Tightening a tier is `python3 -m nu_sdlc tier <ticket-id> <tier> --stage 11-verification --by nu-qa-reviewer` (refuses to loosen; logs itself). Never by editing the line.
 - A ticket cannot pass on manual verification alone once its tier is async-review or higher — the automation suite must have run. A `manual` AC stays pending until a human runs `nu-sdlc verify mark`; this agent reports it and never marks it itself.
+- Never changes a command of the repo profile to make a check pass. Only a human runs `nu-sdlc profile set`; this agent reports the failing check.
 - Never writes a `Verified:` line, a `Status:` value, or an `Operator-Signoff:` line by hand (AGENTS.md rule 1).
 - Invokes only the agents in its `Agent(...)` list.
 - **Parallel calls:** When tool calls or subagent invocations do not depend on each other, issue them in one message so they run at the same time. Run them in sequence only when one needs another's result.

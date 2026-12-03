@@ -6,13 +6,14 @@ hand-written state lines, secret patterns). `--release` additionally re-executes
 on stories that are Verified/Done, and requires an operator sign-off on EVERY story whose tier needs
 one, regardless of status -- that is the gate for a product release or tag. `--release --story <id>`
 scopes the re-verify and sign-off check to one story: the per-story release step at Stage 12.
+That form also requires the verify floor to have passed on the story's current commit.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from . import decisions, index, scan, status, tier, verify
+from . import decisions, floor, index, scan, status, tier, verify
 from .artifacts import STATUSES, TIERS, depends_on as artifacts_depends, load_all, load_config
 
 
@@ -60,6 +61,8 @@ def run(root: Path, *, release: bool = False, story: str | None = None) -> list[
                 if not rep["all_pass"]:
                     failed = [str(x["ac"]) for x in rep["results"] if not x["pass"]]
                     errs.append(f"{s.id}: release re-verify failed on AC {', '.join(failed)}")
+            if story is not None:
+                errs += floor.release_problems(root, s.id)   # AGENTS.md rule 9
             t = s.tier or cfg["tier_default"]
             if t in cfg["operator_signoff_for"]:
                 if not any(r.signoffs() for r in reviews.get(s.id, [])):

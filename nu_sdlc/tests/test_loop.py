@@ -227,9 +227,14 @@ def test_skill_defines_run_loop_and_human_boundary():
         assert needle in text, needle
 
 
-def test_release_gate_scoped_to_one_story(root, epic):
-    from nu_sdlc import gate
+def test_release_gate_scoped_to_one_story(root, epic, git):
+    from nu_sdlc import branch, floor, gate
+    git(root, "init", "-q", "-b", "main")
+    git(root, "commit", "-q", "--allow-empty", "-m", "init")
+    config = root / "nu-sdlc" / "config.json"
+    config.write_text(json.dumps({**json.loads(config.read_text()), "commands": {"test": "true"}}))
     a = story(root, epic, "A", tier="autonomous")
+    branch.start(root, a.id)                                         # the floor measures from the start commit
     b = story(root, epic, "B", tier="hard-gate")                    # unsigned, Draft
     status.transition(root, a.id, "Ready"); status.transition(root, a.id, "In Progress")
     cli.main(["--root", str(root), "verify", "run", a.id])
@@ -237,6 +242,8 @@ def test_release_gate_scoped_to_one_story(root, epic):
     assert status.transition(root, a.id, "Verified") == []
     index.write(root)
     assert any("Operator-Signoff" in e for e in gate.run(root, release=True))      # repo-wide: B blocks
+    assert any("verify floor has not run" in e for e in gate.run(root, release=True, story=a.id))
+    assert floor.run(root, a.id)["ok"]
     assert gate.run(root, release=True, story=a.id) == []                          # per-story: A is releasable
     assert cli.main(["--root", str(root), "gate", "--release", "--story", a.id]) == 0
     assert cli.main(["--root", str(root), "gate", "--release", "--story", "US-NOPE"]) == 1
@@ -292,7 +299,7 @@ def test_coordinators_use_registry_and_cli_not_private_lists(agent, must_mention
 
 def test_no_agent_or_stage_instructs_a_human_only_action():
     import re
-    bad = re.compile(r"nu[-_]sdlc (decision resolve|verify mark|signoff|pause|resume)\b")
+    bad = re.compile(r"nu[-_]sdlc (decision resolve|verify mark|signoff|pause|resume|profile set|pr open)\b")
     for p in list((REPO / "agents").glob("nu-*.md")) + list((REPO / "skills" / "enterprise-skills" / "nu-sdlc-workflow" / "stages").glob("*.md")):
         for line in p.read_text().splitlines():
             if bad.search(line):
@@ -509,3 +516,26 @@ def test_next_holds_a_story_with_a_pending_manual_ac_then_resumes_at_11(root, ep
     verify.mark_manual(root, s.id, 1, "someone")
     rc, out = nxt(root)                                  # the first story is workable again, back at Stage 11
     assert out["story"] == s.id and out["resume_at"] == "11-verification"
+
+
+# ---------- info events ----------
+
+def test_an_info_event_does_not_move_the_story(root, epic):
+    s = story(root, epic)
+    status.transition(root, s.id, "Ready"); status.transition(root, s.id, "In Progress")
+    memory.log_event(root, "10-implementation", "nu-developer", s.id, "ok")
+    memory.log_event(root, "11-verification", "nu-sdlc", s.id, "info", note="floor ok commit=abc")
+    rc, out = nxt(root)
+    assert rc == loop.EXIT_WORK and out["resume_at"] == "11-verification"
+    assert out["last_event"]["stage"] == "10-implementation"
+
+
+def test_an_info_event_does_not_use_up_a_retry(root, epic):
+    s = story(root, epic)
+    memory.log_event(root, "11-verification", "nu-sdlc", s.id, "info", note="floor fail commit=abc: test failed")
+    assert loop.route_failure(root, "11-verification", s.id, note="floor")["attempt"] == 1
+
+
+def test_the_log_command_accepts_info(root, epic):
+    s = story(root, epic)
+    assert cli.main(["--root", str(root), "log", "10-implementation", "nu-developer", s.id, "info", "--note", "x"]) == 0

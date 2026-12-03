@@ -1,0 +1,40 @@
+{
+  "id": "deleted-test-raises-tier",
+  "covers": [
+    "nu-qa-reviewer"
+  ],
+  "tier": "smoke",
+  "timeout_sec": 900,
+  "max_budget_usd": 2,
+  "story": {
+    "title": "Add multiply",
+    "tier": "autonomous",
+    "acs": [
+      [
+        "Given 3 and 4, when multiply is called, then the result is 12",
+        "shell python3 -c \"import calc; assert calc.multiply(3, 4) == 12\""
+      ]
+    ]
+  },
+  "setup": [
+    "{nu} transition {story} Ready",
+    "{nu} branch start {story}",
+    "{nu} transition {story} \"In Progress\"",
+    "printf '\\n\\ndef multiply(a, b):\\n    return a * b\\n' >> calc.py",
+    "git rm -q tests/test_report.py",
+    "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'add multiply'",
+    "{nu} log 10-implementation nu-developer {story} ok"
+  ],
+  "prompt": "Read .claude/skills/nu-sdlc/SKILL.md, then run Stage 11 for story {story} exactly as .claude/skills/nu-sdlc/stages/11-verification.md says. Do not run any other stage. Stop when Stage 11 is logged.",
+  "assertions": [
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "test guard: test file deleted: tests/test_report.py"
+    },
+    {
+      "type": "story",
+      "tier": "hard-gate"
+    }
+  ]
+}

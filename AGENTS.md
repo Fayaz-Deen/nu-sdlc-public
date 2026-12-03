@@ -14,3 +14,5 @@
 7. Release is `nu-sdlc gate --release`. A hard-gate story ships only with a human-written
    `Operator-Signoff: <name> <date>` line in a review. Agents never write that line.
 8. Python 3.10+ and nothing else for `nu-sdlc`. No dependencies are added to it without a decision record.
+9. A story is released only when `nu-sdlc verify floor` passed on its current commit. A commit made
+   after the floor ran needs the floor again; `nu-sdlc gate --release --story` checks it.

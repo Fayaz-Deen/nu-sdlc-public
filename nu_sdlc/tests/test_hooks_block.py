@@ -189,7 +189,7 @@ def test_destructive_blocked(cmd):
 
 
 @pytest.mark.parametrize("cmd", [
-    "git push origin feature/US-ABCDEFGHIJKL-thing", "git reset HEAD~1", "git checkout -b feature/x",
+    "git reset HEAD~1", "git checkout -b feature/x",
     "git restore --staged app.py", "git clean -n", "git branch -d merged-branch",
     "rm -rf build/", "rm tmp.txt", "mv src/old.py src/new.py",
 ])
@@ -296,8 +296,84 @@ def test_rm_of_state_root_contents_is_destructive():
     "cat .claude/settings.json", "jq .hooks .claude/settings.json", "ls -la .claude/agents", "head -5 .claude/skills/nu-sdlc/SKILL.md",
     "grep -n Bash .claude/settings.json | head", "git diff .claude/settings.json", "git log -- nu-sdlc/INDEX.md",
     "cat nu-sdlc/config.json", "python3 -m nu_sdlc install", "python3 -m nu_sdlc hooks install", "python3 -m nu_sdlc index",
-    "rm -rf nu-sdlc-old-notes", "git checkout main", "git checkout -b feature/x", "cp a.py b.py", "git push origin feature/x",
+    "rm -rf nu-sdlc-old-notes", "git checkout main", "git checkout -b feature/x", "cp a.py b.py",
     "echo done", "diff nu-sdlc/INDEX.md /tmp/old.md",
 ])
 def test_reads_and_unrelated_still_allowed(cmd):
     assert bash(cmd) == (0, "")
+
+
+# ---- Part A: profile, branch, floor, pull request ----
+
+@pytest.mark.parametrize("cmd", [
+    "nu-sdlc profile set commands.test null",
+    "python3 -m nu_sdlc profile set integration local",
+    "nu-sdlc pr open US-ABCDEFGHIJKL",
+    "python3 -m nu_sdlc pr open US-ABCDEFGHIJKL --ready",
+    "cd /w/product && nu-sdlc pr  open US-ABCDEFGHIJKL",
+])
+def test_profile_set_and_pr_open_are_human_only(cmd):
+    rc, reason = bash(cmd)
+    assert rc == 2 and "Human-only" in reason
+
+
+@pytest.mark.parametrize("cmd", [
+    "nu-sdlc --root . pr open US-ABCDEFGHIJKL",
+    "python3 -m nu_sdlc --root /w/product signoff US-ABCDEFGHIJKL --by x",
+    "nu-sdlc --root=/w/product profile set integration local",
+    "nu-sdlc --root /w/a --root /w/b pause",
+    "nu-sdlc --root '/w/my product' signoff US-ABCDEFGHIJKL --by x",
+    "python3 -m nu_sdlc.cli signoff US-ABCDEFGHIJKL --by x",
+    "python3 -B -m nu_sdlc pr open US-ABCDEFGHIJKL",
+    "python3.12 -m nu_sdlc resume",
+])
+def test_a_global_flag_does_not_hide_a_human_only_verb(cmd):
+    rc, reason = bash(cmd)
+    assert rc == 2 and "Human-only" in reason
+
+
+@pytest.mark.parametrize("cmd", [
+    "git push origin feature/US-ABCDEFGHIJKL-thing", "git push", "git -C /w/product push -u origin feature/x",
+    "cd /w/product && git push origin feature/x", "gh pr create --title x --body ''",
+    "gh pr merge 7 --squash", "gh pr ready 7", "git --no-pager push origin feature/x",
+    "git -C '/w/my product' push", "git -c push.default=current --git-dir=.git push",
+])
+def test_a_push_and_a_pull_request_are_outward_acts_of_a_human(cmd):
+    rc, reason = bash(cmd)
+    assert rc == 2 and "Outward" in reason
+
+
+@pytest.mark.parametrize("cmd", [
+    "gh pr view 7 --json state", "gh pr list", "git fetch origin main", "git pull --ff-only", "git log origin/main..HEAD",
+])
+def test_reading_the_remote_is_allowed(cmd):
+    assert bash(cmd) == (0, "")
+
+
+@pytest.mark.parametrize("line", [
+    "> **PR:** https://github.com/example/app/pull/7", "> **Branch:** main", "> **Base-SHA:** 0123abc",
+])
+def test_the_delivery_fields_are_written_only_by_the_cli(line):
+    assert edit(STORY, line)[0] == 2 and write(STORY, "# notes\n" + line + "\n")[0] == 2
+    rc, reason = bash(f"echo '{line}' >> {STORY}")
+    assert rc == 2 and "branch start" in reason
+
+
+def test_a_story_body_may_still_talk_about_a_branch_or_a_pull_request():
+    assert edit(STORY, "Branch: see the notes. PR: opened by a human after review.") == (0, "")
+
+
+@pytest.mark.parametrize("cmd", [
+    "nu-sdlc profile detect", "nu-sdlc profile show", "python3 -m nu_sdlc branch start US-ABCDEFGHIJKL",
+    "nu-sdlc verify floor US-ABCDEFGHIJKL", "nu-sdlc pr preview US-ABCDEFGHIJKL", "nu-sdlc pr sync US-ABCDEFGHIJKL",
+])
+def test_the_agent_side_delivery_verbs_are_allowed(cmd):
+    assert bash(cmd) == (0, "")
+
+
+def test_the_pr_folder_is_cli_owned():
+    assert write("/w/product/nu-sdlc/pr/US-ABCDEFGHIJKL.md", "# anything")[0] == 2
+    assert edit("/w/product/nu-sdlc/pr/US-ABCDEFGHIJKL.md", "verified")[0] == 2
+    assert bash("echo x > nu-sdlc/pr/US-ABCDEFGHIJKL.md")[0] == 2
+    assert bash("cat nu-sdlc/pr/US-ABCDEFGHIJKL.md") == (0, "")
+    assert write("/w/product/docs/pr/notes.md", "# anything") == (0, "")

@@ -26,7 +26,8 @@ TIERS = ("autonomous", "async-review", "hard-gate")
 STATUSES = ("Draft", "Ready", "In Progress", "Verified", "Done", "Blocked")
 
 _H1 = re.compile(r"^#\s+(?P<id>[A-Z]{2}-[0-9A-Z]{12}):\s*(?P<title>.+?)\s*$", re.M)
-_FIELD = re.compile(r"^>\s*\*\*(?P<k>[A-Za-z-]+):\*\*\s*(?P<v>.*?)\s*$", re.M)
+# [ \t], not \s: an empty value must not read the next line as its value
+_FIELD = re.compile(r"^>[ \t]*\*\*(?P<k>[A-Za-z-]+):\*\*[ \t]*(?P<v>.*?)[ \t]*$", re.M)
 _AC = re.compile(
     r"^- \*\*AC(?P<n>\d+):\*\*\s*(?P<text>.+?)\n"
     r"(?:  - \*\*Verify:\*\*\s*(?P<verify>.*?)\n)?"

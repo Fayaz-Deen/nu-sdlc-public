@@ -35,7 +35,8 @@ nu-sdlc/
 │                            #   plus the autonomy layer: memory.py (ledger), loop.py (next/route/pause/signoff),
 │                            #   scan.py (deterministic checks), hooks.py + _hooks/ (Claude Code hooks), install.py
 ├── seats/                   # Five seat cards: Engineering, QA, Product (build); Architect, Security (consult)
-├── AGENTS.md                # The eight operating rules every agent follows here
+├── AGENTS.md                # The nine operating rules every agent follows here
+├── evals/                   # Eval cases, the sample app they run on, and the runner; run by hand, never in CI
 ├── business-context/        # Per-engagement / per-product business rules
 │   ├── nu-pulse.md      # Nu's own internal delivery-observability product
 │   ├── client-engagements.md # Composable-commerce & personalization consulting pattern

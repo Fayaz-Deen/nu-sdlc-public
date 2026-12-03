@@ -23,7 +23,9 @@ from typing import Any
 
 from . import artifacts
 
-OUTCOMES = ("started", "ok", "fail", "deferred")
+# `info` records a fact (a floor result, a branch, a pull request) without moving the stage:
+# the loop ignores it when it works out where a story resumes, and `route` does not count it.
+OUTCOMES = ("started", "ok", "fail", "deferred", "info")
 _TS_FMT = "%Y-%m-%dT%H:%M:%SZ"
 _REQUIRED = ("ts", "stage", "agent", "outcome")
 _TERMINAL = ("ok", "fail")

@@ -10,7 +10,8 @@ Blocked, in order of precedence:
 
   human-only     Anything only a human may do, whichever tool carries it:
                  `nu-sdlc decision resolve`, `nu-sdlc verify mark`,
-                 `nu-sdlc signoff`, `nu-sdlc pause`, `nu-sdlc resume`, and any
+                 `nu-sdlc signoff`, `nu-sdlc pause`, `nu-sdlc resume`,
+                 `nu-sdlc profile set`, `nu-sdlc pr open`, and any
                  text writing an `Operator-Signoff:` line -- including via
                  `nu-sdlc new review --body`. The human runs these in a
                  terminal, not through an agent. (AGENTS.md rules 5, 7.)
@@ -18,17 +19,24 @@ Blocked, in order of precedence:
                  `git restore .`, `git clean -f`, `git branch -D`, `rm -r`
                  of / ~ . or anything under nu-sdlc/, `mv` of anything
                  under nu-sdlc/.
+  outward        `git push` in any form, and `gh pr create`, `gh pr merge`,
+                 `gh pr ready`. A human pushes the story branch and opens the
+                 pull request with `nu-sdlc pr open`; a human merges it.
   self-modify    Writes to .claude/settings*.json, .claude/agents/,
                  .claude/skills/ -- an agent may not change its own hooks,
                  definitions or skills. Those are edited in the nu-sdlc
                  checkout and re-installed.
   cli-owned      Writes to INDEX.md, config.json, decisions.jsonl,
-                 stage-registry.json or .ledger/ under a state root, by any
+                 stage-registry.json, .ledger/ or pr/ under a state root, by any
                  tool. (config.json holds operator_signoff_for.)
   rule 1         Under epics/ stories/ reviews/: new content carrying a
                  `Status:` / `Verified:` / `Operator-Signoff:` line (plain or
                  `**bold**`) or an artifact id header. For Bash, only when a
                  write idiom is present; `python3 -m nu_sdlc ...` is exempt.
+  delivery       Under epics/ stories/ reviews/: a `> **Branch:**`, `> **Base-SHA:**`
+                 or `> **PR:**` header line. `nu-sdlc branch start` and the pull
+                 request commands write them; the verify floor and `pr sync`
+                 trust them.
   tier           An Edit that changes `> **Tier:**` to a looser tier
                  (AGENTS.md rule 2: tier only tightens). Tightening is
                  allowed -- the Architect seat sets Tier by hand.
@@ -46,20 +54,27 @@ from pathlib import PurePath
 
 STATE_DIR = "nu-sdlc"
 _ARTIFACT_DIRS = {"epics", "stories", "reviews"}
-_CLI_OWNED_DIRS = {".ledger"}
+_CLI_OWNED_DIRS = {".ledger", "pr"}
 _CLI_OWNED_FILES = {"INDEX.md", "config.json", "decisions.jsonl", "stage-registry.json", "baseline.json"}
 _TIER_ORDER = {"autonomous": 0, "async-review": 1, "hard-gate": 2}
 
 _PROTECTED = re.compile(r"(?:\*\*)?(Status|Verified|Operator-Signoff):(?:\*\*)?")
 _SIGNOFF = re.compile(r"Operator-Signoff:")
+_DELIVERY_FIELD = re.compile(r"\*\*(?:Branch|Base-SHA|PR):\*\*")   # bold only: a story body may say "PR:"
 _ID_HEADER = re.compile(r"#\s*(EP|US|RV)-[0-9A-Z]{12}:")
 _TIER_LINE = re.compile(r"\*\*Tier:\*\*\s*([a-z-]+)")
 _WRITE_IDIOM = re.compile(r"(?<![0-9&<])>{1,2}(?!&)|\btee\b|\bsed\s+(?:-\w*i|--in-place)|\bperl\s+-\w*i")
 # The bare command only counts in command position: the state folder is also named `nu-sdlc`,
 # so `sed -i ... nu-sdlc y` must not pass as a CLI call.
 _NU_SDLC_CLI = re.compile(r"python3?\s+-m\s+nu_sdlc\b|(?:^\s*|[;&|]\s*)(?:\S*/)?nu-sdlc\s+[a-z-]")
-_HUMAN_ONLY_CLI = re.compile(
-    r"(?:python3?\s+-m\s+nu_sdlc|\bnu-sdlc)\s+(?:decision\s+resolve|verify\s+mark|signoff|pause|resume)\b"
+_ARG = r"(?:'[^']*'|\"[^\"]*\"|\S+)"   # one shell word, quoted or not
+_HUMAN_ONLY_CLI = re.compile(   # any python, `nu_sdlc.cli`, and `--root <path>` before the verb
+    r"(?:python[\d.]*\s+(?:-\w+\s+)*-m\s+nu_sdlc(?:\.cli)?|\bnu-sdlc)(?:\s+--root(?:=|\s+)" + _ARG + r")*"
+    r"\s+(?:decision\s+resolve|verify\s+mark|signoff|pause|resume|profile\s+set|pr\s+open)\b"
+)
+_OUTWARD = re.compile(          # any git option may stand before `push`
+    r"\bgit(?:\s+(?:-[cC]\s+" + _ARG + r"|--?[\w-]+(?:=" + _ARG + r")?))*\s+push\b"
+    r"|\bgh\s+pr\s+(?:create|merge|ready)\b"
 )
 _DESTRUCTIVE = re.compile(
     r"\bgit\s+push\b[^\n;&|]*(?:\s-f\b|\s--force\b|\s--force-with-lease\b|\s--force-if-includes\b|\s\+\w)"
@@ -75,7 +90,7 @@ _DESTRUCTIVE = re.compile(
 # these and does not start with a read-only verb is blocked -- an allowlist, so `cp`, `rsync`,
 # `truncate`, `chmod`, a python one-liner or a heredoc are all covered without being enumerated.
 _SELF_MODIFY_PATH = re.compile(r"\.claude(?:/(?:settings(?:\.local)?\.json|agents(?:/|\b)|skills(?:/|\b)|\*)|(?=\s|$))")
-_CLI_OWNED_PATH = re.compile(r"nu-sdlc/(?:INDEX\.md|config\.json|decisions\.jsonl|stage-registry\.json|baseline\.json|\.ledger\b|\*)")
+_CLI_OWNED_PATH = re.compile(r"nu-sdlc/(?:INDEX\.md|config\.json|decisions\.jsonl|stage-registry\.json|baseline\.json|\.ledger\b|pr/|\*)")
 _READ_ONLY_VERBS = {
     "cat", "less", "more", "head", "tail", "grep", "rg", "egrep", "fgrep", "ls", "find", "wc", "diff",
     "stat", "file", "jq", "yq", "md5sum", "sha256sum", "sort", "uniq", "cut", "awk", "tr", "echo",
@@ -117,16 +132,21 @@ def _touches_protected_unsafely(cmd: str, path_re: re.Pattern) -> bool:
         return True
     return False
 
-R_HUMAN_ONLY = ("Human-only action: decision resolve, verify mark, signoff, pause, resume and any "
+R_HUMAN_ONLY = ("Human-only action: decision resolve, verify mark, signoff, pause, resume, profile set, pr open and any "
                 "`Operator-Signoff:` line are done by a human in a terminal, never by an agent "
                 "(AGENTS.md rules 5 and 7). Defer with `nu-sdlc decision defer` and continue on other work.")
 R_DESTRUCTIVE = ("Destructive command blocked: force-push, hard reset, discarding the working tree, "
                  "branch -D, or rm/mv of the workspace or anything under nu-sdlc/ are human decisions.")
+R_OUTWARD = ("Outward action blocked: an agent does not push a branch and does not open, merge or mark ready a "
+             "pull request. Write the record with `nu-sdlc pr preview <US-id>` and stop; a human runs "
+             "`nu-sdlc pr open <US-id>` in a terminal.")
+R_DELIVERY = ("The Branch, Base-SHA and PR header fields are written only by `nu-sdlc branch start` and the "
+              "pull request commands, never by hand. The verify floor and `nu-sdlc pr sync` trust them.")
 R_SELF_MODIFY = ("An agent may not modify its own hooks, agent definitions or skills "
                  "(.claude/settings*.json, .claude/agents/, .claude/skills/). Change them in the "
                  "nu-sdlc checkout and run `nu-sdlc install`.")
 R_CLI_OWNED = ("This file under nu-sdlc/ is owned by the nu-sdlc CLI (INDEX.md, config.json, "
-               "decisions.jsonl, stage-registry.json, baseline.json, .ledger/). Use `python3 -m nu_sdlc index` / "
+               "decisions.jsonl, stage-registry.json, baseline.json, .ledger/, pr/). Use `python3 -m nu_sdlc index` / "
                "`decision` / `log` / `install` / `adopt` instead of editing it directly.")
 R_RULE_1 = ("AGENTS.md rule 1: ids, Status:, Verified: and Operator-Signoff: lines are written only by "
             "`python3 -m nu_sdlc` (new / transition / verify / gate), never by hand. Use the CLI.")
@@ -169,6 +189,8 @@ def _decide_bash(cmd: str) -> tuple[int, str]:
         return 2, R_HUMAN_ONLY
     if _DESTRUCTIVE.search(cmd):
         return 2, R_DESTRUCTIVE
+    if _OUTWARD.search(cmd):
+        return 2, R_OUTWARD
     if _touches_protected_unsafely(cmd, _SELF_MODIFY_PATH):
         return 2, R_SELF_MODIFY
     if _touches_protected_unsafely(cmd, _CLI_OWNED_PATH):
@@ -177,6 +199,8 @@ def _decide_bash(cmd: str) -> tuple[int, str]:
         return 0, ""
     if _WRITE_IDIOM.search(cmd) and _carries_protected(cmd):
         return 2, R_RULE_1
+    if _WRITE_IDIOM.search(cmd) and _DELIVERY_FIELD.search(cmd):
+        return 2, R_DELIVERY
     return 0, ""
 
 
@@ -200,6 +224,8 @@ def _decide_write(tool: str, inp: dict) -> tuple[int, str]:
         return 2, R_CLI_OWNED
     if _carries_protected(new_text):
         return 2, R_RULE_1
+    if _DELIVERY_FIELD.search(new_text):
+        return 2, R_DELIVERY
     if any(_tier_loosened(o, n) for o, n in edits):
         return 2, R_TIER
     return 0, ""

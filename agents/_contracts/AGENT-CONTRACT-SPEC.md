@@ -22,7 +22,7 @@ enforces the rest. Referenced from `CLAUDE.md`.
 then `## Inputs`, `## Outputs`, `## Steps`, `## When blocked`, `## Rules`, in that order. An agent
 that mutates state cites the AGENTS.md rule number and the `nu-sdlc` command that satisfies it. No
 agent instructs a human-only action (`decision resolve`, `verify mark`, `signoff`, `pause`,
-`resume`) except to say a human does it.
+`resume`, `profile set`, `pr open`) except to say a human does it.
 
 - `## Steps`: the ordered procedure, three to eight numbered steps per stage the agent serves,
   each naming the command or the file it touches. `nu-sdlc scan` fails on a file without it.
@@ -51,6 +51,13 @@ is `nu-sdlc/stories/<ticket-id>-<slug>.md` in the product repo.
 
 `nu-sdlc route` records the failure itself. No agent runs `nu-sdlc log <stage> ... fail` for a stage
 that has an `on_fail` trigger: the second event would use up a retry.
+
+### Evals
+
+A change to what an agent, a skill or a stage prompt does comes with a new or changed eval case
+(`evals/cases/<id>.json`) in the same commit. `nu-sdlc scan` fails when the workflow skill, or an
+agent that invokes other agents, is named in the `covers` list of no case. Evals are run by hand
+(`python3 evals/run.py --tier smoke`), never in CI: they cost money and need a login.
 
 ### Reply fields
 

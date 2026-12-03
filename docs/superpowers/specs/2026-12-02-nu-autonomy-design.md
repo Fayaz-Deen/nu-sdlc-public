@@ -352,6 +352,88 @@ and 3.13: install the package in editable mode, then `pytest nu_sdlc/tests`, `nu
   copy of the sample app, through to the pull request preview. What happened, and every fault
   found, is written to `agents/_docs/first-run.md`.
 
+**Decisions made while planning Part A.** The plan is
+`docs/superpowers/plans/2026-12-02-nu-phase-1a-delivery-floor.md`.
+
+- An eval case has `timeout_sec` and `max_budget_usd`. Claude Code has no flag that limits turns.
+- The ledger has a fifth outcome, `info`. It records a fact (a floor result, a branch, a pull
+  request) and does not move a story: `nu-sdlc next` and `nu-sdlc route` skip it.
+- The floor result is an `info` event under the agent name `nu-sdlc`. `nu-sdlc log` refuses that
+  name, so an agent cannot write a floor result by hand.
+- `integration` and `branch_pattern` are stored only when detected or set. Until then the default
+  is worked out on each call, so a repo that gains a GitHub remote later is seen.
+- `nu-sdlc pr preview` also writes one ledger event. With `integration: pr` that event holds the
+  story in `nu-sdlc next` until the pull request is merged.
+- `nu-sdlc pr sync` sends a story back to Stage 10 only when the review decision is "changes
+  requested". It prints every review comment. Unresolved review threads are not read.
+- Stage 12 runs the floor again after its own commits, and writes the preview in both
+  integration modes. With `integration: local` the story still moves to `Done` at Stage 12, as
+  before, until `nu-integrator` exists.
+- There is a sixth eval case, `start-to-preview` (tier `full`). It is the first real run, and it
+  is the case that covers `nu-prd-creator` and `nu-architect` for the scan check.
+- The sample app has two modules, so that deleting one test file leaves the suite passing.
+- An eval case has four fields the first design did not name: `story` (the story the runner
+  creates), `setup` (shell commands run before the agent), and the runner flags `--list` and
+  `--keep`. `NU_SDLC_EVAL_CLAUDE` names the Claude Code binary. The runner keeps `nu-sdlc/` and
+  `.claude/` out of git in the copy, and makes no commit after a setup that ran the floor.
+
+**Decisions made after the review of Part A.** Two reviews of the finished build found cases
+where the floor could pass without checking anything. These rules close them.
+
+- The floor needs a start commit, and there is no fallback to the merge base. The record of the
+  branch and the start commit is the ledger event `nu-sdlc branch start` writes. The `Branch` and
+  `Base-SHA` header fields mirror it. The floor measures from the event, fails when the fields
+  differ from it, and `nu-sdlc branch start` puts them back.
+- The floor runs only on the story's branch, and the release rule compares the floor commit with
+  the tip of that branch, not with whatever is checked out.
+- The floor fails when the start commit is not behind the branch, and when git cannot read the
+  diff.
+- The floor fails when the profile has no test command. A human sets one, or sets it to `null`.
+  The other three checks may stay "not configured".
+- The test guard also flags a changed `Makefile` when a check command starts with `make`, and
+  any change to the `scripts` of `package.json` when a check command starts with `npm`, `yarn` or
+  `pnpm`. A skip marker is matched after `.` or `@`, or as a call, never as a bare word. A deleted
+  test file is a move only when git pairs it with a new path as a rename.
+- `nu-sdlc branch start` starts a new branch from `origin/<base>` when that is ahead of the local
+  base branch. It refuses a switch that would change a tracked `nu-sdlc/` folder. Uncommitted
+  in-flight work (`Branch: <working-tree>`) moves onto a new branch from the current commit.
+- `nu-sdlc pr sync` sends a story back one time for each review that asks for changes. It clears
+  the `PR` field when the pull request was closed without a merge, and it refuses a `PR` field
+  that is not a pull request URL. `nu-sdlc pr open` records an open pull request that already
+  exists, and it refuses to push a commit the floor has not passed on.
+- `nu-sdlc next` holds a story for a pull request only while `integration` is `pr`, and
+  `nu-sdlc pr preview` writes the hold only for a Verified story.
+- The hook blocks `git push` in any form and `gh pr create`, `gh pr merge`, `gh pr ready`. Before
+  this, an agent could do by hand what `nu-sdlc pr open` refuses. The price: in a repo with these
+  hooks an agent can never push, also when a human asks it to. A human pushes in a terminal.
+- The hook blocks a hand-written `Branch`, `Base-SHA` or `PR` header field under the artifact
+  folders. It sees a human-only verb behind `--root <path>`, behind another Python binary and
+  behind `nu_sdlc.cli`, and a push behind any git option.
+- Text from a pull request (reviews, comments) is data. The Stage 10 and Stage 12 prompts, the
+  workflow skill, `nu-developer` and `nu-release-agent` say so.
+
+**Known gaps after Part A.** These are not closed; each needs a design of its own.
+
+- An agent that runs Python directly can call `memory.log_event` and write a floor result. The
+  reserved agent name stops `nu-sdlc log`, not a script.
+- The hook matches text. A command built to hide a path (`cd` into the state folder, a glob, a
+  variable) can still write `config.json` or the ledger. A command that also holds a CLI call
+  skips the check for a hand-written state line. The same holds for an agent that clears
+  `CLAUDECODE` or sets `NU_SDLC_HUMAN` before a human-only verb.
+- The guard knows two sources of a check command, the `Makefile` and `package.json`. A change to
+  another one (`pytest.ini`, `tox.ini`, a script the command calls) gives no finding. An
+  attribute named `.skip` in a test file gives a finding it should not.
+- `nu-sdlc pr sync` moves a merged story to `Done` without asking for a floor pass on the merged
+  commit: the merge has already happened.
+- With `integration: pr`, `nu-sdlc transition <id> Done` is not tied to the merge, and a `PR`
+  field may name a pull request of another repository.
+- The secrets scan reads the files at the branch tip. A secret that was added and then removed
+  inside the branch stays in its history. Large and binary files are skipped.
+- The eval runner passes the caller's whole environment to the agent, with unrestricted Bash.
+- CI pins GitHub actions by tag, not by commit id.
+- The test guard reads patterns. An agent can still write a test that asserts nothing, or weaken
+  an assertion.
+
 **Rule and hook changes for Part A.**
 
 - The human-only verbs gain `profile set` and `pr open`: in the hook, in the code path that

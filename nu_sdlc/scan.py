@@ -21,6 +21,8 @@ the same way every other invariant does:
    outputs/<agent>-output.json under '## Outputs'.
 5. the skill standard: every nu-skill-*/SKILL.md has the five body
    sections and is at most SKILL_MAX_LINES lines.
+6. eval coverage: every coordinator agent and the workflow skill is named
+   in the `covers` list of at least one case under evals/cases/.
 
 Scope and performance: files come from `git ls-files` (tracked plus
 untracked-but-not-ignored) when the root is a git checkout, so build
@@ -36,6 +38,7 @@ review in AGENTS.md rule 3 was missing, not a security product.
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -311,9 +314,10 @@ def _looks_binary(path: Path) -> bool:
         return True
 
 
-def check_secrets(root: Path) -> list[str]:
+def secrets_in(root: Path, paths: list[Path]) -> list[str]:
+    """Secret patterns in the given files. The verify floor calls this with a story's diff."""
     errs: list[str] = []
-    for path in _candidate_files(root):
+    for path in paths:
         try:
             if not path.is_file() or path.stat().st_size > MAX_BYTES or _looks_binary(path):
                 continue
@@ -327,9 +331,36 @@ def check_secrets(root: Path) -> list[str]:
     return errs
 
 
+def check_secrets(root: Path) -> list[str]:
+    return secrets_in(root, _candidate_files(root))
+
+
+_WORKFLOW_SKILL = "nu-sdlc-workflow"
+
+
+def check_eval_coverage(root: Path) -> list[str]:
+    """The workflow skill and every agent that invokes other agents is named in `covers` of at
+    least one eval case. A unit test cannot see how a coordinator behaves; an eval can."""
+    names = [p.stem for p in _agent_files(root)
+             if _agent_specifiers(_parse_frontmatter(p.read_text(encoding="utf-8"))[0])]
+    if (root / "skills" / "enterprise-skills" / _WORKFLOW_SKILL / "SKILL.md").is_file():
+        names.append(_WORKFLOW_SKILL)
+    if not names:
+        return []
+    errs: list[str] = []
+    covered: set[str] = set()
+    for path in sorted((root / "evals" / "cases").glob("*.json")):
+        try:
+            covered.update(json.loads(path.read_text(encoding="utf-8")).get("covers") or [])
+        except (json.JSONDecodeError, AttributeError):
+            errs.append(f"{path.relative_to(root)}: not a JSON object")
+    return errs + [f"{name}: no eval case names it in `covers` (evals/cases/*.json)"
+                   for name in names if name not in covered]
+
+
 def run(root: Path) -> list[str]:
     root = Path(root)
     return (check_agent_tool_coverage(root) + check_agent_allowlists(root) + check_agent_models(root)
             + check_agent_conduct_block(root) + check_agent_sections(root) + check_agent_skills(root)
             + check_agent_output_ownership(root) + check_skill_shape(root)
-            + check_hand_written_state_lines(root) + check_secrets(root))
+            + check_hand_written_state_lines(root) + check_secrets(root) + check_eval_coverage(root))

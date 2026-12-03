@@ -7,7 +7,8 @@ import json
 import sys
 from pathlib import Path
 
-from . import adopt, artifacts, decisions, gate, hooks, index, install, loop, memory, scan, status, tier, verify
+from . import (adopt, artifacts, branch, decisions, floor, gate, hooks, index, install, loop, memory, pr,
+               profile, scan, status, tier, verify)
 
 
 def _p(obj) -> None:
@@ -30,6 +31,8 @@ def cmd_init(a) -> int:
             "max_stories_per_run": loop.DEFAULT_MAX_STORIES_PER_RUN,
         }, indent=2) + "\n")
     index.write(root)
+    found = [r["key"] for r in profile.detect(root) if r["source"].startswith("detected")]
+    print(f"profile: {len(found)} key(s) detected ({', '.join(found) or 'none'}); see `nu-sdlc profile show`")
     print(f"initialised {sr}")
     if not a.no_install:
         _p(install.install(root, a.assets, with_hooks=not a.no_hooks))
@@ -37,6 +40,37 @@ def cmd_init(a) -> int:
         path, changed = hooks.install(root)
         print(f"{'installed' if changed else 'hooks already present in'} {path}")
     return 0
+
+
+def _print_profile(rows) -> None:
+    for r in rows:
+        print(f"  {r['key']:<20} {r['value'] or '-':<40} {r['source']}")
+
+
+def cmd_profile(a) -> int:
+    root = Path(a.root)
+    if a.sub == "set":
+        _p(profile.set_key(root, a.key, a.value))
+        return 0
+    _print_profile(profile.detect(root) if a.sub == "detect" else profile.show(root))
+    return 0
+
+
+def cmd_branch(a) -> int:
+    _p(branch.start(Path(a.root), a.id))
+    return 0
+
+
+def cmd_pr(a) -> int:
+    root = Path(a.root)
+    if a.sub == "preview":
+        out = pr.preview(root, a.id)
+    elif a.sub == "open":
+        out = pr.open_pr(root, a.id, ready=a.ready)
+    else:
+        out = pr.sync(root, a.id)
+    _p(out)
+    return 1 if out.get("errors") else 0
 
 
 def cmd_new(a) -> int:
@@ -109,6 +143,20 @@ def cmd_verify(a) -> int:
         index.write(root)
         print(f"{a.id} AC{a.ac} marked by {a.by}")
         return 0
+    if a.sub == "floor":
+        rep = floor.run(root, a.id)
+        for c in rep["checks"]:
+            print(f"  {c['check']}: {c['state']}" + (f"  {c['cmd']}" if c.get("cmd") else ""))
+            for line in c.get("tail", []):
+                print(f"      {line}")
+        for s in rep["secrets"]:
+            print(f"  secret: {s}")
+        for g in rep["guard"]:
+            print(f"  test guard: {g} (tier raised to hard-gate)")
+        if rep["base"] is None:
+            print("  no start commit: run `nu-sdlc branch start` first")
+        print(f"floor: {'PASS' if rep['ok'] else 'FAIL'} ({a.id} at {rep['commit'][:7]})")
+        return 0 if rep["ok"] else 1
     story = artifacts.find(root, a.id)
     rep = verify.run_story(root, story)
     index.write(root)
@@ -158,7 +206,8 @@ def cmd_gate(a) -> int:
 
 
 def cmd_adopt(a) -> int:
-    _p(adopt.adopt(Path(a.root), a.product))
+    out = adopt.adopt(Path(a.root), a.product)
+    _p({**out, "profile": profile.detect(Path(a.root))})
     return 0
 
 
@@ -179,6 +228,8 @@ def cmd_depends(a) -> int:
 
 
 def cmd_log(a) -> int:
+    if a.agent == floor.AGENT:
+        raise SystemExit(f"the agent name {floor.AGENT!r} is kept for events the CLI writes itself")
     event = memory.log_event(Path(a.root), a.stage, a.agent, a.artifact_id, a.outcome, note=a.note or "")
     _p(event)
     return 0
@@ -276,7 +327,27 @@ def build() -> argparse.ArgumentParser:
     v = p.add_subparsers(dest="sub", required=True)
     r = v.add_parser("run"); r.add_argument("id")
     m = v.add_parser("mark"); m.add_argument("id"); m.add_argument("--ac", type=int, required=True); m.add_argument("--by", required=True)
+    fl = v.add_parser("floor", help="tests, lint, format, typecheck, secrets and the test guard on the story's current commit")
+    fl.add_argument("id")
     p.set_defaults(f=cmd_verify)
+
+    p = sp.add_parser("profile", help="the repo profile: detect / show; set is [human]")
+    q = p.add_subparsers(dest="sub", required=True)
+    q.add_parser("detect"); q.add_parser("show")
+    x = q.add_parser("set"); x.add_argument("key", choices=list(profile.KEYS)); x.add_argument("value")
+    p.set_defaults(f=cmd_profile)
+
+    p = sp.add_parser("branch", help="start: put the working tree on the story's branch")
+    q = p.add_subparsers(dest="sub", required=True)
+    x = q.add_parser("start"); x.add_argument("id")
+    p.set_defaults(f=cmd_branch)
+
+    p = sp.add_parser("pr", help="pull request: preview / sync; open is [human]")
+    q = p.add_subparsers(dest="sub", required=True)
+    x = q.add_parser("preview"); x.add_argument("id")
+    x = q.add_parser("open"); x.add_argument("id"); x.add_argument("--ready", action="store_true", help="open it ready for review, not as a draft")
+    x = q.add_parser("sync"); x.add_argument("id")
+    p.set_defaults(f=cmd_pr)
 
     p = sp.add_parser("decision", help="defer / list / resolve human decisions")
     d = p.add_subparsers(dest="sub", required=True)

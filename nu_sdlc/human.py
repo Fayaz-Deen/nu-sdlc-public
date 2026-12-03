@@ -2,7 +2,7 @@
 
 Claude Code sets CLAUDECODE=1 in every subprocess it spawns -- the Bash tool,
 hook commands, subagents' tool calls (docs: env-vars). A human's own terminal
-does not have it. So the five human-only operations refuse under that
+does not have it. So the seven human-only operations refuse under that
 variable, whichever route reaches them: `nu-sdlc signoff`, `python -m
 nu_sdlc.cli signoff`, `python3 -c "from nu_sdlc import loop; loop.signoff(...)"`,
 a script, or an Edit of a file the CLI owns. The PreToolUse hook remains as
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import os
 
-HUMAN_ONLY = ("decision resolve", "verify mark", "signoff", "pause", "resume")
+HUMAN_ONLY = ("decision resolve", "verify mark", "signoff", "pause", "resume", "profile set", "pr open")
 
 
 def inside_agent() -> bool:

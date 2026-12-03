@@ -18,8 +18,8 @@ Everything here is the part of the loop that must not be left to prose:
   signoff  the one human-only write: a review carrying
            `Operator-Signoff: <name> <date>` for a hard-gate story.
 
-`pause`, `resume`, `signoff`, `decision resolve` and `verify mark` are
-human-only: the PreToolUse hook blocks an agent from running them.
+`pause`, `resume`, `signoff`, `decision resolve`, `verify mark`, `profile set`
+and `pr open` are human-only: the PreToolUse hook blocks an agent from running them.
 The human runs them in a terminal. That is the line between the system
 doing the work and the human driving.
 """
@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import artifacts, decisions, human, index, memory, status
+from . import artifacts, decisions, gitio, human, index, memory, profile, status
 from .artifacts import Artifact, load_all, load_config, state_root
 from .memory import Event
 
@@ -134,7 +134,8 @@ def _resume_at(s: Artifact, last: Event | None) -> str:
 
 
 def _last_event(root: Path, story_id: str) -> Event | None:
-    ev = memory.read_events(root, artifact_id=story_id, limit=1)
+    """The last event that moved the story. `info` events record a fact and are skipped."""
+    ev = [e for e in memory.read_events(root, artifact_id=story_id) if e["outcome"] != "info"]
     return ev[-1] if ev else None
 
 
@@ -187,6 +188,19 @@ def next_story(root: Path) -> tuple[int, dict[str, Any]]:
             if problems and all("Operator-Signoff" in p_ for p_ in problems):
                 awaiting.append({"story": s.id, "why": f"hard-gate: needs `nu-sdlc signoff {s.id} --by <name>` from a human"})
                 continue
+        if (s.status == "Verified" and last and last["stage"] == "12-release"
+                and last["outcome"] == "deferred" and last["note"].startswith("pr:")
+                and profile.effective(root)["integration"] == "pr"):
+            branch = s.fields.get("Branch", "")
+            pushed = gitio.out(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}")
+            if s.fields.get("PR") and pushed and pushed != gitio.branch_tip(root, branch):
+                why = f"pull request open, new commits not pushed -- a human runs `nu-sdlc pr open {s.id}` again"
+            elif s.fields.get("PR"):
+                why = f"pull request open -- run `nu-sdlc pr sync {s.id}` after a review or the merge"
+            else:
+                why = f"pull request -- a human runs `nu-sdlc pr open {s.id}`"
+            awaiting.append({"story": s.id, "why": why})
+            continue
         if last and last["stage"] == "11-verification" and last["outcome"] == "deferred":
             pending = [str(ac.n) for ac in s.acs if (not ac.verify or ac.verify == "manual") and not ac.passed]
             if pending:

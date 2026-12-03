@@ -1,0 +1,305 @@
+"""The pull request commands. `gh` is replaced by a stub; the push goes to a local bare
+repository."""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from nu_sdlc import artifacts, branch, cli, floor, index, loop, memory, pr, profile, status  # noqa: E402
+
+PR_URL = "https://github.com/example/app/pull/7"
+
+
+def make_story(repo, tier="autonomous", fields=None):
+    epic = artifacts.new_artifact(repo, "epic", "E")
+    story = artifacts.new_artifact(repo, "story", "Do thing", fields={"Epic": epic.id, "Tier": tier, **(fields or {})},
+                                   acs=[("G W T", "shell true")])
+    index.write(repo)
+    return story
+
+
+def set_config(repo, **changes):
+    path = repo / "nu-sdlc" / "config.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), **changes}))
+
+
+def verified(repo):
+    """A story on its branch, floor passed, reviewed, Verified: what Stage 12 starts from."""
+    s = make_story(repo)
+    set_config(repo, commands={"test": "true"})
+    branch.start(repo, s.id)
+    for target in ("Ready", "In Progress"):
+        assert status.transition(repo, s.id, target) == []
+    assert cli.main(["--root", str(repo), "verify", "run", s.id]) == 0
+    assert floor.run(repo, s.id)["ok"]
+    artifacts.new_artifact(repo, "review", "r", fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"})
+    assert status.transition(repo, s.id, "Verified") == []
+    index.write(repo)
+    return artifacts.find(repo, s.id)
+
+
+@pytest.fixture
+def origin(repo, git, tmp_path_factory):
+    """A bare repository as `origin`, and a profile that asks for pull requests."""
+    bare = tmp_path_factory.mktemp("origin") / "app.git"
+    git(repo, "init", "-q", "--bare", str(bare))
+    git(repo, "remote", "add", "origin", str(bare))
+    set_config(repo, integration="pr")
+    return bare
+
+
+@pytest.fixture
+def gh(monkeypatch):
+    """Replace `gh`: records each call, answers from `gh.answers` (a list of (rc, stdout, stderr))."""
+    class Stub:
+        calls = []
+        answers = []
+
+        def __call__(self, root, *args):
+            self.calls.append(args)
+            return self.answers.pop(0)
+    stub = Stub()
+    monkeypatch.setattr(pr, "_gh", stub)
+    monkeypatch.setattr(pr, "has_gh", lambda: True)
+    return stub
+
+
+# ---------- pr preview ----------
+
+def test_pr_preview_writes_the_file_and_nothing_else(repo, git):
+    s = verified(repo)
+    before = s.path.read_text()
+    out = pr.preview(repo, s.id)
+    text = (repo / "nu-sdlc" / "pr" / f"{s.id}.md").read_text()
+    assert out["preview"].endswith(f"nu-sdlc/pr/{s.id}.md") and out["integration"] == "local"
+    assert text.startswith(f"# {s.id}: Do thing\n")
+    assert "- AC1: G W T (verified, yes" in text and "ok on commit" in text and "reviewer QA, verdict pass" in text
+    assert s.path.read_text() == before and "PR" not in artifacts.find(repo, s.id).fields
+    assert artifacts.find(repo, s.id).status == "Verified"
+    assert git(repo, "rev-parse", "--abbrev-ref", "HEAD") == s.fields["Branch"]
+    events = memory.read_events(repo, stage="12-release", artifact_id=s.id)
+    assert [(e["agent"], e["outcome"], e["note"]) for e in events] == [("nu-sdlc", "info", "pr preview written")]
+
+
+def test_with_pull_requests_the_loop_holds_the_story_after_the_preview(repo, origin):
+    s = verified(repo)
+    assert loop.next_story(repo)[1]["resume_at"] == "12-release"
+    assert pr.preview(repo, s.id)["integration"] == "pr"
+    rc, out = loop.next_story(repo)
+    assert rc == loop.EXIT_AWAITING_HUMAN and f"pr open {s.id}" in out["stories"][0]["why"]
+
+
+def test_a_preview_of_a_story_that_is_not_verified_does_not_hold_it(repo, origin):
+    s = make_story(repo)
+    assert pr.preview(repo, s.id)["integration"] == "pr"
+    assert [e["outcome"] for e in memory.read_events(repo, stage="12-release", artifact_id=s.id)] == ["info"]
+
+
+def test_the_hold_ends_when_the_repo_stops_using_pull_requests(repo, origin):
+    s = verified(repo)
+    pr.preview(repo, s.id)
+    assert loop.next_story(repo)[0] == loop.EXIT_AWAITING_HUMAN
+    set_config(repo, integration="local")
+    rc, out = loop.next_story(repo)
+    assert rc == loop.EXIT_WORK and out["resume_at"] == "12-release"
+
+
+# ---------- pr open ----------
+
+def test_pr_open_is_refused_for_an_agent(repo, origin, gh, monkeypatch):
+    s = verified(repo)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    with pytest.raises(SystemExit, match="human-only"):
+        cli.main(["--root", str(repo), "pr", "open", s.id])
+    assert gh.calls == [] and "PR" not in artifacts.find(repo, s.id).fields
+
+
+def test_pr_open_pushes_and_opens_a_draft_with_a_title_and_an_empty_body(repo, origin, gh, git):
+    s = verified(repo)
+    gh.answers = [(0, f"Creating pull request\n{PR_URL}\n", "")]
+    out = pr.open_pr(repo, s.id)
+    assert out["action"] == "opened" and out["pr"] == PR_URL
+    assert gh.calls == [("pr", "create", "--title", f"{s.id}: Do thing", "--body", "", "--base", "main",
+                         "--head", s.fields["Branch"], "--draft")]
+    assert git(origin, "rev-parse", s.fields["Branch"]) == git(repo, "rev-parse", "HEAD")     # pushed
+    assert artifacts.find(repo, s.id).fields["PR"] == PR_URL
+    assert pr.open_pr(repo, s.id)["action"] == "updated" and len(gh.calls) == 1               # second call only pushes
+
+
+def test_pr_open_ready_drops_the_draft_flag(repo, origin, gh):
+    s = verified(repo)
+    gh.answers = [(0, PR_URL + "\n", "")]
+    assert cli.main(["--root", str(repo), "pr", "open", s.id, "--ready"]) == 0
+    assert "--draft" not in gh.calls[0]
+
+
+def test_without_gh_pr_open_prints_the_steps_and_changes_nothing(repo, origin, git, monkeypatch):
+    s = verified(repo)
+    monkeypatch.setattr(pr, "has_gh", lambda: False)
+    out = pr.open_pr(repo, s.id)
+    assert out["action"] == "manual" and out["steps"][0] == f"git push -u origin {s.fields['Branch']}"
+    assert git(origin, "branch", "--list") == "" and "PR" not in artifacts.find(repo, s.id).fields
+
+
+def test_pr_open_is_only_for_repos_that_use_pull_requests(repo, gh):
+    s = verified(repo)
+    with pytest.raises(SystemExit, match="local"):
+        pr.open_pr(repo, s.id)
+
+
+def test_pr_open_links_a_pull_request_that_already_exists(repo, origin, gh):
+    s = verified(repo)
+    gh.answers = [(1, "", "a pull request for this branch already exists"),
+                  (0, json.dumps({"url": PR_URL, "state": "OPEN"}), "")]
+    out = pr.open_pr(repo, s.id)
+    assert out["action"] == "linked" and artifacts.find(repo, s.id).fields["PR"] == PR_URL
+    assert gh.calls[-1] == ("pr", "view", s.fields["Branch"], "--json", "url,state")
+
+
+def test_pr_open_does_not_link_a_closed_pull_request(repo, origin, gh):
+    s = verified(repo)
+    gh.answers = [(1, "", "could not create"), (0, json.dumps({"url": PR_URL, "state": "CLOSED"}), "")]
+    with pytest.raises(SystemExit, match="gh pr create"):
+        pr.open_pr(repo, s.id)
+    assert "PR" not in artifacts.find(repo, s.id).fields
+
+
+def test_pr_open_needs_a_floor_pass_on_the_commit_it_pushes(repo, origin, gh, git):
+    s = verified(repo)
+    (repo / "app.py").write_text("VALUE = 9\n")
+    git(repo, "commit", "-q", "-am", "after the floor")
+    with pytest.raises(SystemExit, match="verify floor"):
+        pr.open_pr(repo, s.id)
+    assert gh.calls == [] and git(origin, "branch", "--list") == ""
+
+
+def test_a_cleared_pr_field_does_not_swallow_the_field_after_it(repo, origin, gh):
+    s = opened(repo, gh)
+    artifacts.set_field(artifacts.find(repo, s.id), "Depends-On", "US-000000000000")
+    gh.answers = [view("CLOSED")]
+    pr.sync(repo, s.id)
+    fields = artifacts.find(repo, s.id).fields
+    assert fields["PR"] == "" and fields["Depends-On"] == "US-000000000000"
+
+
+def test_pr_open_fails_in_plain_words_when_gh_names_no_pull_request(repo, origin, gh):
+    s = verified(repo)
+    gh.answers = [(0, "", ""), (1, "", "no pull requests found")]
+    with pytest.raises(SystemExit, match="gh pr create"):
+        pr.open_pr(repo, s.id)
+    assert "PR" not in artifacts.find(repo, s.id).fields
+
+
+def test_pr_open_needs_a_base_branch(repo, origin, gh, git, monkeypatch):
+    s = verified(repo)
+    real = profile.effective(repo)
+    monkeypatch.setattr(profile, "effective", lambda root: {**real, "base_branch": None})
+    with pytest.raises(SystemExit, match="no base branch"):
+        pr.open_pr(repo, s.id)
+    assert gh.calls == [] and git(origin, "branch", "--list") == ""
+
+
+# ---------- pr sync ----------
+
+def opened(repo, gh):
+    s = verified(repo)
+    pr.preview(repo, s.id)
+    gh.answers = [(0, PR_URL + "\n", "")]
+    pr.open_pr(repo, s.id)
+    return s
+
+
+def view(state, decision="", reviews=(), comments=()):
+    return (0, json.dumps({"state": state, "url": PR_URL, "reviewDecision": decision,
+                           "reviews": list(reviews), "comments": list(comments)}), "")
+
+
+def test_pr_sync_moves_a_merged_story_to_done(repo, origin, gh):
+    s = opened(repo, gh)
+    assert "pr sync" in loop.next_story(repo)[1]["stories"][0]["why"]
+    gh.answers = [view("MERGED")]
+    assert cli.main(["--root", str(repo), "pr", "sync", s.id]) == 0
+    assert gh.calls[-1] == ("pr", "view", PR_URL, "--json", "state,url,reviewDecision,reviews,comments")
+    assert artifacts.find(repo, s.id).status == "Done"
+    assert memory.read_events(repo, artifact_id=s.id)[-1]["note"] == f"merged {PR_URL}"
+    assert loop.next_story(repo)[0] == loop.EXIT_ALL_DONE
+
+
+def asks_for_changes(when, body="Handle zero."):
+    return {"author": {"login": "ana"}, "state": "CHANGES_REQUESTED", "body": body, "submittedAt": when}
+
+
+def test_pr_sync_sends_requested_changes_back_to_stage_10(repo, origin, gh):
+    s = opened(repo, gh)
+    first = asks_for_changes("2026-12-01T10:00:00Z")
+    gh.answers = [view("OPEN", "CHANGES_REQUESTED", reviews=[first],
+                       comments=[{"author": {"login": "raj"}, "body": "Rename it."}])]
+    out = pr.sync(repo, s.id)
+    assert out["action"] == "changes-requested" and out["route"]["action"] == "retry"
+    assert out["comments"] == ["ana [CHANGES_REQUESTED]: Handle zero.", "raj: Rename it."]
+    assert artifacts.find(repo, s.id).status == "In Progress"
+    rc, nxt = loop.next_story(repo)
+    assert rc == loop.EXIT_WORK and nxt["resume_at"] == "10-implementation"
+
+
+def test_one_review_sends_the_story_back_one_time(repo, origin, gh):
+    s = opened(repo, gh)
+    first = asks_for_changes("2026-12-01T10:00:00Z")
+    gh.answers = [view("OPEN", "CHANGES_REQUESTED", reviews=[first])]
+    assert pr.sync(repo, s.id)["route"]["attempt"] == 1
+    assert status.transition(repo, s.id, "Verified") == []         # reworked and verified; the reviewer has not looked again
+    pr.preview(repo, s.id)
+    gh.answers = [view("OPEN", "CHANGES_REQUESTED", reviews=[first])]
+    out = pr.sync(repo, s.id)
+    assert out["action"] == "none" and "already" in out["note"]
+    assert artifacts.find(repo, s.id).status == "Verified"
+    gh.answers = [view("OPEN", "CHANGES_REQUESTED", reviews=[first, asks_for_changes("2026-12-02T09:00:00Z", "Still wrong.")])]
+    assert pr.sync(repo, s.id)["route"]["attempt"] == 2            # a new review is new work
+
+
+def test_the_hold_asks_for_a_push_when_the_branch_has_new_commits(repo, origin, gh, git):
+    s = opened(repo, gh)
+    (repo / "app.py").write_text("VALUE = 5\n")
+    git(repo, "commit", "-q", "-am", "rework")
+    why = loop.next_story(repo)[1]["stories"][0]["why"]
+    assert f"pr open {s.id}" in why and "not pushed" in why
+
+
+def test_pr_sync_on_a_closed_pull_request_clears_it(repo, origin, gh):
+    s = opened(repo, gh)
+    gh.answers = [view("CLOSED")]
+    out = pr.sync(repo, s.id)
+    assert out["action"] == "closed" and not artifacts.find(repo, s.id).fields.get("PR")
+    assert f"pr open {s.id}" in loop.next_story(repo)[1]["stories"][0]["why"]
+
+
+@pytest.mark.parametrize("value", ["--web", "https://example.com/x", PR_URL + " --web"])
+def test_pr_sync_refuses_a_pr_field_that_is_not_a_pull_request_url(repo, origin, gh, value):
+    s = verified(repo)
+    artifacts.set_field(artifacts.find(repo, s.id), "PR", value)
+    with pytest.raises(SystemExit, match="not a pull request URL"):
+        pr.sync(repo, s.id)
+    assert gh.calls == []
+
+
+def test_pr_sync_on_an_open_pull_request_changes_nothing(repo, origin, gh):
+    s = opened(repo, gh)
+    gh.answers = [view("OPEN", comments=[{"author": {"login": "raj"}, "body": "Looks fine."}])]
+    out = pr.sync(repo, s.id)
+    assert out["state"] == "open" and out["action"] == "none" and out["comments"] == ["raj: Looks fine."]
+    assert artifacts.find(repo, s.id).status == "Verified"
+
+
+def test_without_gh_pr_sync_prints_the_steps_and_changes_nothing(repo, origin, gh, monkeypatch):
+    s = opened(repo, gh)
+    monkeypatch.setattr(pr, "has_gh", lambda: False)
+    out = pr.sync(repo, s.id)
+    assert out["state"] == "manual" and PR_URL in out["steps"][0]
+    assert artifacts.find(repo, s.id).status == "Verified"
+
+
+def test_pr_sync_without_a_pull_request_says_so(repo):
+    s = make_story(repo)
+    assert pr.sync(repo, s.id)["state"] == "none"

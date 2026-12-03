@@ -2,7 +2,27 @@
 
 `nu-sdlc log 11-verification nu-qa-reviewer <US-id> started`.
 
-`nu-qa-reviewer` coordinates: `nu-qa-automation-engineer` always; `nu-appsec-engineer`
+First the floor, before any specialist: **`nu-sdlc verify floor <US-id>`**. On the story's current
+commit it runs the test, lint, format and typecheck commands of the repo profile
+(`nu-sdlc profile show`), scans the files the story changed for secrets, and runs the test guard.
+It refuses a working tree with uncommitted changes, and a checkout that is not on the story's
+branch: run `nu-sdlc branch start <US-id>` and try again.
+
+- **FAIL** (a command failed, a secret was found, or the story has no usable start commit):
+  `nu-sdlc route 11-verification <US-id> --note "floor: <reasons>"`.
+  `retry` → hand back to `nu-developer` (Stage 10) for the failing checks only, then run the floor
+  again; `exhausted` → Blocked, back to `nu-sdlc next`. No specialist runs on a failing floor.
+- **FAIL with the reason `no test command`** is not the story's fault and is not routed. Only a
+  human sets it (`nu-sdlc profile set commands.test <command>`, or `null` to switch the check off).
+  `nu-sdlc decision defer <US-id> "Which test command does this repo use?" --option "set a command" --option "switch the check off"`,
+  then go back to `nu-sdlc next`.
+- **A test guard finding** (a deleted test file, a skip marker added in a test file, a changed
+  file under `.github/workflows/`, a changed `Makefile` or changed `scripts` in `package.json` when a
+  check command runs them) does not fail the floor. The command has already raised the
+  story to hard-gate, so a human signs off before release. Go on.
+- A check printed as `not configured` is not a pass. Name it in `outputs/nu-qa-reviewer-output.json`.
+
+Then `nu-qa-reviewer` coordinates: `nu-qa-automation-engineer` always; `nu-appsec-engineer`
 when the tier is async-review/hard-gate or the story touches auth/payments/PII;
 `nu-performance-engineer` for the budgets; `nu-accessibility-engineer` if Stage 07 ran.
 These do not depend on each other and start in one message. `nu-pentest-engineer` runs only for
@@ -20,5 +40,6 @@ back to `nu-developer` (Stage 10) for the failing ACs only, then re-run `verify 
 
 On PASS: the independent review — a seat other than the author:
 `nu-sdlc new review "<title>" --story <US-id> --author Engineering --reviewer QA --verdict pass`
-(`--verdict fail` routes exactly like a verify FAIL). Then **`nu-sdlc transition <US-id> Verified`**,
+(`--verdict fail` routes exactly like a verify FAIL). If a commit was made after the floor ran, run
+`nu-sdlc verify floor <US-id>` again. Then **`nu-sdlc transition <US-id> Verified`**,
 `nu-sdlc log 11-verification nu-qa-reviewer <US-id> ok`, proceed to Stage 12.

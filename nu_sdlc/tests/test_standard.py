@@ -157,3 +157,67 @@ def test_scan_runs_the_standard_checks(tmp_path):
     (tmp_path / "agents").mkdir()
     (tmp_path / "agents" / "nu-a.md").write_text(GOOD_AGENT.replace("## Steps", "## Other"))
     assert any("## Steps" in e for e in scan.run(tmp_path))
+
+
+# ---------- eval coverage ----------
+
+COORDINATOR = GOOD_AGENT.replace("tools: Read", "tools: Read, Agent(nu-b)")
+
+
+def _case(tmp_path: Path, covers: list) -> None:
+    d = tmp_path / "evals" / "cases"
+    d.mkdir(parents=True)
+    (d / "c.json").write_text(json.dumps({"id": "c", "covers": covers}))
+
+
+def test_a_coordinator_without_an_eval_case_fails(tmp_path):
+    _agent(tmp_path, COORDINATOR)
+    assert scan.check_eval_coverage(tmp_path) == ["nu-a: no eval case names it in `covers` (evals/cases/*.json)"]
+    assert any("no eval case" in e for e in scan.run(tmp_path))
+
+
+def test_a_coordinator_named_in_a_case_passes(tmp_path):
+    _agent(tmp_path, COORDINATOR)
+    _case(tmp_path, ["nu-a"])
+    assert scan.check_eval_coverage(tmp_path) == []
+
+
+def test_an_agent_that_invokes_nobody_needs_no_case(tmp_path):
+    _agent(tmp_path, GOOD_AGENT)
+    assert scan.check_eval_coverage(tmp_path) == []
+
+
+def test_the_workflow_skill_needs_a_case(tmp_path):
+    d = tmp_path / "skills" / "enterprise-skills" / "nu-sdlc-workflow"
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text("---\nname: nu-sdlc\n---\n")
+    assert scan.check_eval_coverage(tmp_path) == ["nu-sdlc-workflow: no eval case names it in `covers` (evals/cases/*.json)"]
+
+
+def test_the_real_tree_has_a_case_for_every_coordinator():
+    assert scan.check_eval_coverage(REPO) == []
+
+
+# ---------- Part A: the delivery prompts name the new commands ----------
+
+_STAGES = "skills/enterprise-skills/nu-sdlc-workflow/stages"
+
+
+@pytest.mark.parametrize("path,must_mention", [
+    pytest.param(f"{_STAGES}/10-implementation.md", ["nu-sdlc branch start"], id="stage10"),
+    pytest.param("agents/nu-developer.md", ["nu_sdlc branch start"], id="developer"),
+    pytest.param("skills/enterprise-skills/nu-skill-git-safety/SKILL.md",
+                 ["nu_sdlc branch start", "failing to passing"], id="git_safety"),
+    pytest.param(f"{_STAGES}/11-verification.md", ["nu-sdlc verify floor", "not configured"], id="stage11"),
+    pytest.param("agents/nu-qa-reviewer.md", ["nu_sdlc verify floor"], id="qa_reviewer"),
+    pytest.param(f"{_STAGES}/12-release.md",
+                 ["nu-sdlc verify floor", "nu-sdlc pr preview", "integration: pr", "integration: local"], id="stage12"),
+    pytest.param("agents/nu-release-agent.md", ["nu_sdlc verify floor", "nu_sdlc pr preview"], id="release_agent"),
+    pytest.param("skills/enterprise-skills/nu-sdlc-workflow/SKILL.md",
+                 ["nu-sdlc branch start", "nu-sdlc verify floor", "nu-sdlc pr sync"], id="workflow_skill"),
+    pytest.param("AGENTS.md", ["nu-sdlc verify floor"], id="agents_md"),
+])
+def test_the_delivery_prompts_name_the_new_commands(path, must_mention):
+    text = (REPO / path).read_text()
+    for needle in must_mention:
+        assert needle in text, f"{path} must mention {needle!r}"
