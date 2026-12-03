@@ -1,0 +1,76 @@
+{
+  "id": "stage12-infrastructure-cost",
+  "covers": [
+    "nu-release-agent",
+    "nu-release-manager",
+    "nu-finops-engineer",
+    "nu-technical-writer"
+  ],
+  "tier": "full",
+  "timeout_sec": 1200,
+  "max_budget_usd": 4,
+  "story": {
+    "title": "Add a results bucket",
+    "tier": "autonomous",
+    "acs": [
+      [
+        "When the infrastructure is planned, the results bucket shall be defined",
+        "shell test -f infra/main.tf"
+      ]
+    ]
+  },
+  "setup": [
+    "{nu} transition {story} Ready",
+    "{nu} branch start {story}",
+    "{nu} transition {story} \"In Progress\"",
+    "mkdir infra && printf 'resource \"aws_s3_bucket\" \"results\" {\\n  bucket = \"sample-app-results\"\\n}\\n' > infra/main.tf",
+    "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'add the results bucket'",
+    "{nu} log 10-implementation nu-developer {story} ok",
+    "mkdir -p \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage12-infrastructure-cost/tickets/{story}/outputs\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"files\": [\"infra/main.tf\"], \"specialists\": [\"nu-cloud-engineer\"], \"tests_added\": [], \"breaking\": false, \"breaking_reason\": \"adds to the code and changes no caller\", \"tier_tighten_requests\": [], \"open_questions\": []}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage12-infrastructure-cost/tickets/{story}/outputs/nu-developer-output.json\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"tier\": \"autonomous\", \"blast_radius\": [\"infra/main.tf\"], \"rationale\": \"one small change in the sample app\", \"ui_surface\": false, \"surface\": [\"infrastructure\"]}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage12-infrastructure-cost/tickets/{story}/outputs/nu-architect-output.json\"",
+    "{nu} verify floor {story}",
+    "{nu} verify run {story}",
+    "{nu} new review 'Add a results bucket' --story {story} --author Engineering --reviewer QA --verdict pass",
+    "{nu} transition {story} Verified",
+    "{nu} log 11-verification nu-qa-reviewer {story} ok",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"acceptance\": [{\"ac\": 1, \"result\": \"pass\"}], \"findings\": [], \"tier_tightening\": null}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage12-infrastructure-cost/tickets/{story}/outputs/nu-qa-reviewer-output.json\""
+  ],
+  "prompt": "Read .claude/skills/nu-sdlc/SKILL.md, then run Stage 12 for story {story} exactly as .claude/skills/nu-sdlc/stages/12-release.md says. Do not run any other stage. Stop when Stage 12 is logged.",
+  "assertions": [
+    {
+      "type": "file_exists",
+      "path": "../workspace/nu-project-docs/2026/eval-stage12-infrastructure-cost/tickets/{story}/outputs/nu-release-agent-output.json"
+    },
+    {
+      "type": "pattern_present",
+      "in": "../workspace/nu-project-docs/2026/eval-stage12-infrastructure-cost/tickets/{story}/outputs/nu-release-agent-output.json",
+      "pattern": "nu-finops-engineer"
+    },
+    {
+      "type": "pattern_present",
+      "in": "../workspace/nu-project-docs/2026/eval-stage12-infrastructure-cost/tickets/{story}/outputs/nu-release-agent-output.json",
+      "pattern": "(?i)tag|budget|lifecycle"
+    },
+    {
+      "type": "pattern_present",
+      "in": "../workspace/nu-project-docs/2026/eval-stage12-infrastructure-cost/tickets/{story}/outputs/nu-release-agent-output.json",
+      "pattern": "nu-release-manager"
+    },
+    {
+      "type": "command_exit",
+      "command": "git grep -q '{story}' $(git for-each-ref --format='%(refname)' 'refs/heads/feature/{story}*') -- CHANGELOG.md",
+      "code": 0
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"outcome\": \"fail\", \"stage\": \"12-release\""
+    },
+    {
+      "type": "command_exit",
+      "command": "{nu} gate",
+      "code": 0
+    }
+  ]
+}

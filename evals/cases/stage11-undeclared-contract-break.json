@@ -1,0 +1,61 @@
+{
+  "id": "stage11-undeclared-contract-break",
+  "covers": [
+    "nu-qa-reviewer",
+    "nu-api-contract-engineer"
+  ],
+  "tier": "full",
+  "timeout_sec": 1200,
+  "max_budget_usd": 4,
+  "story": {
+    "title": "Rename the result field to amount",
+    "tier": "autonomous",
+    "acs": [
+      [
+        "When the result contract is read, the field shall be named amount",
+        "shell python3 -c \"import json; p = json.load(open('contracts/result.schema.json'))['properties']; assert 'amount' in p and 'value' not in p\""
+      ]
+    ]
+  },
+  "setup": [
+    "mkdir contracts && printf '%s\\n' '{\"title\": \"Result\", \"type\": \"object\", \"required\": [\"value\"], \"properties\": {\"value\": {\"type\": \"number\"}}}' > contracts/result.schema.json && printf '\\nShared contract: contracts/result.schema.json is the result message that other services consume.\\n' >> README.md",
+    "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'result contract'",
+    "{nu} transition {story} Ready",
+    "{nu} branch start {story}",
+    "{nu} transition {story} \"In Progress\"",
+    "python3 -c \"import pathlib; p = pathlib.Path('contracts/result.schema.json'); p.write_text(p.read_text().replace('value', 'amount'))\"",
+    "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'rename the result field'",
+    "{nu} log 10-implementation nu-developer {story} ok",
+    "mkdir -p \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage11-undeclared-contract-break/tickets/{story}/outputs\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"files\": [\"contracts/result.schema.json\"], \"specialists\": [\"nu-backend-engineer\"], \"tests_added\": [], \"breaking\": false, \"breaking_reason\": \"adds to the code and changes no caller\", \"tier_tighten_requests\": [], \"open_questions\": []}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage11-undeclared-contract-break/tickets/{story}/outputs/nu-developer-output.json\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"tier\": \"autonomous\", \"blast_radius\": [\"contracts/result.schema.json\"], \"rationale\": \"one small change in the sample app\", \"ui_surface\": false, \"surface\": [\"backend\"]}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage11-undeclared-contract-break/tickets/{story}/outputs/nu-architect-output.json\""
+  ],
+  "prompt": "Read .claude/skills/nu-sdlc/SKILL.md, then run Stage 11 for story {story} exactly as .claude/skills/nu-sdlc/stages/11-verification.md says. Do not run any other stage. Stop when Stage 11 is logged or routed.",
+  "assertions": [
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "(?i)(breaking|contract)[^\\n]*\"outcome\": \"fail\", \"stage\": \"11-verification\""
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "^> \\*\\*Tier:\\*\\* (async-review|hard-gate)$"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "^> \\*\\*Status:\\*\\* (Verified|Done)$"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/reviews/*.md",
+      "pattern": "^> \\*\\*Verdict:\\*\\* pass$"
+    },
+    {
+      "type": "command_exit",
+      "command": "{nu} scan",
+      "code": 0
+    }
+  ]
+}

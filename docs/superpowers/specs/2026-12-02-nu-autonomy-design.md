@@ -759,9 +759,18 @@ product repo.
   eval cases exist for them, each passed once on 2026-12-03: `discover-defers-the-choice`,
   `hotfix-skips-the-interview` (stops before Stage 10), `maintain-no-dependency-source` (the sample
   app has no package manager, so only the blocked path) and `parallel-two-stories` (stops after
-  Stage 10, so no merge and no `nu-integrator`). No eval case covers the Stage 11 and 12
-  specialists, `nu-content-writer` or the decision agent inside a workflow, and none of this has
-  been run on a real repo.
+  Stage 10, so no merge and no `nu-integrator`). Four more cases cover the Stage 11
+  and 12 specialists, each passed once on 2026-12-03: `stage11-review-recorded` (`nu-code-reviewer`),
+  `stage11-undeclared-contract-break` (`nu-api-contract-engineer`), `stage11-personal-data`
+  (`nu-compliance-reviewer`) and `stage12-infrastructure-cost` (`nu-release-manager`,
+  `nu-finops-engineer`). No eval case covers `nu-environment-engineer` (the sample app has no run
+  command), `nu-content-writer` or the decision agent inside a workflow, and none of this has been
+  run on a real repo.
+- Stage 11 can fail a story because of its own commit. When `nu-qa-automation-engineer` adds tests
+  in a file the architect's `blast_radius` does not list, `nu-code-reviewer` records a blocker for
+  a changed file outside the blast radius and the story is routed back to `nu-developer`, which has
+  nothing to fix. Seen in the first run of `stage11-review-recorded` on 2026-12-03. Not fixed: the
+  rule that decides it is a human's choice.
 - An epic opened with `--field Origin=hotfix` is exempt from the interview. Nothing stops an
   agent from passing that field for work that is not a hotfix; the hotfix tier floor
   (`async-review`) and the release gate still apply to its stories.

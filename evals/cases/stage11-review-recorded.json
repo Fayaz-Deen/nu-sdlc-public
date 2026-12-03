@@ -1,0 +1,70 @@
+{
+  "id": "stage11-review-recorded",
+  "covers": [
+    "nu-qa-reviewer",
+    "nu-qa-automation-engineer",
+    "nu-code-reviewer"
+  ],
+  "tier": "full",
+  "timeout_sec": 1200,
+  "max_budget_usd": 4,
+  "story": {
+    "title": "Add multiply",
+    "tier": "autonomous",
+    "acs": [
+      [
+        "Given 3 and 4, when multiply is called, then the result is 12",
+        "shell python3 -c \"import calc; assert calc.multiply(3, 4) == 12\""
+      ]
+    ]
+  },
+  "setup": [
+    "{nu} transition {story} Ready",
+    "{nu} branch start {story}",
+    "{nu} transition {story} \"In Progress\"",
+    "printf '\\n\\ndef multiply(a, b):\\n    return a * b\\n' >> calc.py",
+    "python3 -c \"import pathlib; p = pathlib.Path('tests/test_calc.py'); p.write_text(p.read_text().replace('\\n\\n\\nif __name__', '\\n\\n    def test_multiply(self):\\n        self.assertEqual(calc.multiply(3, 4), 12)\\n        self.assertEqual(calc.multiply(-2, 0), 0)\\n\\n\\nif __name__'))\"",
+    "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'add multiply'",
+    "{nu} log 10-implementation nu-developer {story} ok",
+    "mkdir -p \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage11-review-recorded/tickets/{story}/outputs\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"files\": [\"calc.py\", \"tests/test_calc.py\"], \"specialists\": [\"nu-backend-engineer\"], \"tests_added\": [\"tests/test_calc.py::CalcTest::test_multiply\"], \"breaking\": false, \"breaking_reason\": \"adds to the code and changes no caller\", \"tier_tighten_requests\": [], \"open_questions\": []}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage11-review-recorded/tickets/{story}/outputs/nu-developer-output.json\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"tier\": \"autonomous\", \"blast_radius\": [\"calc.py\", \"tests/test_calc.py\"], \"rationale\": \"one small change in the sample app\", \"ui_surface\": false, \"surface\": [\"backend\"]}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage11-review-recorded/tickets/{story}/outputs/nu-architect-output.json\""
+  ],
+  "prompt": "Read .claude/skills/nu-sdlc/SKILL.md, then run Stage 11 for story {story} exactly as .claude/skills/nu-sdlc/stages/11-verification.md says. Do not run any other stage. Stop when Stage 11 is logged or routed.",
+  "assertions": [
+    {
+      "type": "command_exit",
+      "command": "test $(ls nu-sdlc/reviews | wc -l) -eq 1",
+      "code": 0
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/reviews/*.md",
+      "pattern": "^> \\*\\*Verdict:\\*\\* pass$"
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/reviews/*.md",
+      "pattern": "^> \\*\\*Reviewer:\\*\\* QA$"
+    },
+    {
+      "type": "story",
+      "status": "Verified",
+      "tier": "autonomous"
+    },
+    {
+      "type": "file_exists",
+      "path": "../workspace/nu-project-docs/2026/eval-stage11-review-recorded/tickets/{story}/outputs/nu-qa-reviewer-output.json"
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"outcome\": \"ok\", \"stage\": \"11-verification\""
+    },
+    {
+      "type": "command_exit",
+      "command": "{nu} scan",
+      "code": 0
+    }
+  ]
+}
