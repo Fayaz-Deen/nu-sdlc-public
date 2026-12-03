@@ -1,0 +1,47 @@
+{
+  "id": "interview-nobody-to-ask",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-interviewer"
+  ],
+  "tier": "full",
+  "timeout_sec": 1200,
+  "max_budget_usd": 3,
+  "prompt": "/nu-sdlc start \"Add a multiply function to the calculator\"\n\nNobody is at the keyboard for this run: no human can answer a question or confirm anything.",
+  "assertions": [
+    {
+      "type": "file_exists",
+      "path": "nu-sdlc/epics/*.md"
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"stage\": \"01-clarify\""
+    },
+    {
+      "type": "command_exit",
+      "command": "python3 -c \"import json; rows = [json.loads(l) for l in open('nu-sdlc/decisions.jsonl') if l.strip()]; assert 1 <= len(rows) <= 4, len(rows); assert all(2 <= len(r['options']) <= 4 for r in rows); assert all(r['status'] == 'open' and r['story'].startswith('EP-') for r in rows)\"",
+      "code": 0
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/interviews/*.jsonl",
+      "pattern": "\"kind\": \"(answer|confirm|closed)\""
+    },
+    {
+      "type": "command_exit",
+      "command": "{nu} interview status $(ls nu-sdlc/epics | cut -c1-15)",
+      "code": 1
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"stage\": \"0[2-6]-"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "."
+    }
+  ]
+}

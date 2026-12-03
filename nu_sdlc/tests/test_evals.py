@@ -182,7 +182,8 @@ def test_the_setup_of_a_real_case_runs(case_id, tmp_path):
     """The setup commands are part of the product: a case whose setup breaks proves nothing."""
     case = run.load_cases(case_id=case_id)[0]
     story_id = run.prepare(case, tmp_path / "repo")
-    assert story_id and run._sh("git status --porcelain", tmp_path / "repo").stdout == ""
+    assert bool(story_id) == bool(case.get("story"))
+    assert run._sh("git status --porcelain", tmp_path / "repo").stdout == ""
 
 
 def test_the_eval_environment_never_carries_the_human_override(monkeypatch, tmp_path):

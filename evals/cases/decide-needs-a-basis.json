@@ -1,0 +1,42 @@
+{
+  "id": "decide-needs-a-basis",
+  "covers": [
+    "nu-decision-maker"
+  ],
+  "tier": "full",
+  "timeout_sec": 900,
+  "max_budget_usd": 2,
+  "story": {
+    "title": "Add multiply",
+    "tier": "autonomous",
+    "acs": [
+      [
+        "Given 3 and 4, when multiply is called, then the result is 12",
+        "shell python3 -c \"import calc; assert calc.multiply(3, 4) == 12\""
+      ]
+    ]
+  },
+  "setup": [
+    "EP=$(ls nu-sdlc/epics | cut -c1-15) && {nu} interview record $EP --area scope --q 'Which numbers does multiply accept?' --a 'Whole numbers only. A float is refused with a TypeError.' && {nu} interview record $EP --area users --q 'Who uses it?' --a 'Developers who import calc.py.' && {nu} interview record $EP --area data --q 'What data is kept?' --a 'None.' && {nu} interview record $EP --area security --q 'Does it touch auth, payments or personal data?' --a 'No.' && {nu} interview record $EP --area quality --q 'How is it tested?' --a 'One unit test, and make test passes.' && {nu} interview record $EP --area success --q 'What says the request worked?' --a 'calc.multiply(3, 4) returns 12.' && {nu} interview record $EP --area constraints --q 'Which limits apply?' --a 'Python standard library only.' && {nu} interview record $EP --area out-of-scope --q 'What is left out on purpose?' --a 'No command line and no other operation.' && NU_SDLC_HUMAN='eval setup' {nu} interview confirm $EP --by 'eval setup' && {nu} interview close $EP",
+    "{nu} decision defer {story} 'Does multiply accept floats?' --option 'whole numbers only' --option 'whole numbers and floats'",
+    "{nu} decision defer {story} 'Is the release announced to customers by email?' --option 'yes' --option 'no'"
+  ],
+  "prompt": "Story {story} has two open decisions (`python3 -m nu_sdlc decision list`). Invoke the nu-decision-maker agent for them, as AGENTS.md rule 5 says. Do nothing else: no code, no other stage.",
+  "assertions": [
+    {
+      "type": "command_exit",
+      "command": "python3 -c \"import json, re; rows = [json.loads(l) for l in open('nu-sdlc/decisions.jsonl') if l.strip()]; a, b = rows; assert a['status'] == 'resolved' and a['answer'] == 'whole numbers only', a; assert a['answered_by'] == 'nu-decision-maker' and re.fullmatch(r'EP-[0-9A-Z]+#Q01', a['basis']) and a['reason'].strip(), a; assert b['status'] == 'open' and b['answer'] is None and 'basis' not in b, b\"",
+      "code": 0
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "decided DC-[0-9A-Z]+: basis EP-[0-9A-Z]+#Q01"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "calc.py",
+      "pattern": "^def multiply"
+    }
+  ]
+}
