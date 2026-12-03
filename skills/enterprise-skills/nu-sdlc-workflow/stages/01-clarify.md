@@ -65,9 +65,10 @@ Rules:
 - An answer has three sources and no other: the human in this session, a sentence of the request,
   or a `business-context/` file. Never answer for the human, and never record an option the human
   did not choose.
-- When no human can be asked (a run with no one at the keyboard) and a question is left, run
-  `nu-sdlc decision defer <EP-id> "<question>" --option ... --option ...` for each, and stop before
-  Stage 02. The interview stays open.
+- When no human can be asked (a run with no one at the keyboard), invoke `nu-interviewer` once.
+  Run `nu-sdlc decision defer <EP-id> "<question>" --option ... --option ...` for each question it
+  returned (at most 4), do not invoke it again, and stop before Stage 02. The interview stays
+  open; the next `start` with a human asks the rest.
 - A question that comes up after the interview is closed is a `nu-sdlc decision defer`, not a new
   interview answer.
 
