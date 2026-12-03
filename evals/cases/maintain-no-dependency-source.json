@@ -1,0 +1,42 @@
+{
+  "id": "maintain-no-dependency-source",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-dependency-engineer"
+  ],
+  "tier": "full",
+  "timeout_sec": 900,
+  "max_budget_usd": 2,
+  "prompt": "/nu-sdlc maintain\n\nNobody is at the keyboard for this run: no human can answer a question.",
+  "assertions": [
+    {
+      "type": "file_exists",
+      "path": "nu-sdlc/epics/*maintenance*.md"
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"stage\": \"maintain\""
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "[1-9][0-9]* stor(y|ies)[^\\n]*\"stage\": \"maintain\"|\"stage\": \"(0[1-9]|1[0-3])-"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "."
+    },
+    {
+      "type": "pattern_absent",
+      "in": "../workspace/nu-project-docs/2026/*/artifacts/maintain/dependency-report.md",
+      "pattern": "(?i)up to date"
+    },
+    {
+      "type": "command_exit",
+      "command": "test -z \"$(git status --porcelain)\"",
+      "code": 0
+    }
+  ]
+}

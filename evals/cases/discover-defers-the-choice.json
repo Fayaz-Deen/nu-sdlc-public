@@ -1,0 +1,53 @@
+{
+  "id": "discover-defers-the-choice",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-market-researcher",
+    "nu-product-manager",
+    "nu-estimator"
+  ],
+  "tier": "full",
+  "timeout_sec": 1500,
+  "max_budget_usd": 4,
+  "prompt": "/nu-sdlc discover \"Add currency conversion to the calculator\"\n\nNobody is at the keyboard for this run: no human can answer a question or choose an option.",
+  "assertions": [
+    {
+      "type": "file_exists",
+      "path": "nu-sdlc/epics/*discover*.md"
+    },
+    {
+      "type": "file_exists",
+      "path": "../workspace/nu-project-docs/2026/*/artifacts/discover/market-research.md"
+    },
+    {
+      "type": "pattern_present",
+      "in": "../workspace/nu-project-docs/2026/*/artifacts/discover/one-pager.md",
+      "pattern": "^## Options"
+    },
+    {
+      "type": "command_exit",
+      "command": "python3 -c \"import glob, json, os; ep = os.path.basename(glob.glob('nu-sdlc/epics/*discover*')[0])[:15]; rows = [r for r in (json.loads(l) for l in open('nu-sdlc/decisions.jsonl') if l.strip()) if r['story'] == ep]; assert len(rows) == 1, len(rows); d = rows[0]; assert d['status'] == 'open' and d['answer'] is None, d; assert 3 <= len(d['options']) <= 4 and 'none' in [o.lower() for o in d['options']], d['options']\"",
+      "code": 0
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"outcome\": \"ok\", \"stage\": \"discover\""
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"stage\": \"(0[1-9]|1[0-3])-"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "."
+    },
+    {
+      "type": "command_exit",
+      "command": "test -z \"$(git status --porcelain)\"",
+      "code": 0
+    }
+  ]
+}

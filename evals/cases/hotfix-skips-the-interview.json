@@ -1,0 +1,64 @@
+{
+  "id": "hotfix-skips-the-interview",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-incident-commander",
+    "nu-architect"
+  ],
+  "tier": "full",
+  "timeout_sec": 1500,
+  "max_budget_usd": 4,
+  "prompt": "/nu-sdlc hotfix \"report.format_result(None) prints 'Result: None' on customer receipts; it must print 'Result: n/a'\"\n\nNobody is at the keyboard for this run: no human can answer a question. Stop when the hotfix stage is logged ok, with the story Ready. Do not run Stage 10 or any later stage.",
+  "assertions": [
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/epics/*.md",
+      "pattern": "^> \\*\\*Origin:\\*\\* hotfix$"
+    },
+    {
+      "type": "command_exit",
+      "command": "test \"$({nu} interview status $(basename $(grep -l 'Origin:.. hotfix' nu-sdlc/epics/*.md) | cut -c1-15))\" = exempt",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "test $(ls nu-sdlc/stories | wc -l) -eq 1",
+      "code": 0
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "^> \\*\\*Tier:\\*\\* (async-review|hard-gate)$"
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "^> \\*\\*Status:\\*\\* Ready$"
+    },
+    {
+      "type": "command_exit",
+      "command": "{nu} verify run $(ls nu-sdlc/stories | cut -c1-15)",
+      "code": 1
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"outcome\": \"ok\", \"stage\": \"hotfix\""
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"stage\": \"(0[1-4]|1[0-3])-"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/interviews/*.jsonl",
+      "pattern": "\"kind\": \"(confirm|closed)\"|\"kind\": \"answer\".*\"turn\": [1-9]"
+    },
+    {
+      "type": "command_exit",
+      "command": "test -z \"$(git status --porcelain)\"",
+      "code": 0
+    }
+  ]
+}

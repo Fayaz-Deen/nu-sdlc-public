@@ -755,9 +755,13 @@ product repo.
   means both sides of the mismatch were read, not that the failure was seen in a run.
 - Parallel run writes shared state from several processes. It is last because it is the part
   most likely to need rework.
-- As built on 2026-12-03, Phases 2, 3 and 4 are checked by tests, `scan` and `gate` only. No eval
-  case covers the 12 new specialists, the three workflows or the parallel run, and none of them
-  has been run on a real repo.
+- As built on 2026-12-03, Phases 2, 3 and 4 are checked by tests, `scan` and `gate` only. Four
+  eval cases exist for them, each passed once on 2026-12-03: `discover-defers-the-choice`,
+  `hotfix-skips-the-interview` (stops before Stage 10), `maintain-no-dependency-source` (the sample
+  app has no package manager, so only the blocked path) and `parallel-two-stories` (stops after
+  Stage 10, so no merge and no `nu-integrator`). No eval case covers the Stage 11 and 12
+  specialists, `nu-content-writer` or the decision agent inside a workflow, and none of this has
+  been run on a real repo.
 - An epic opened with `--field Origin=hotfix` is exempt from the interview. Nothing stops an
   agent from passing that field for work that is not a hotfix; the hotfix tier floor
   (`async-review`) and the release gate still apply to its stories.
