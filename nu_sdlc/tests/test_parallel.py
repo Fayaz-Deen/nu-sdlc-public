@@ -1,0 +1,234 @@
+"""Phase 4, parallel run: claims with a lease, locked ledger writes, the merge lock."""
+
+import multiprocessing
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from nu_sdlc import artifacts, claims, index, loop, memory, status  # noqa: E402
+from test_loop import epic, root, story  # noqa: E402,F401  (fixtures and the story helper)
+
+# fork: the children inherit sys.path and the imported modules, whatever the platform default is
+_MP = multiprocessing.get_context("fork")
+
+
+def _ids(out):
+    return [w["story"] for w in out["stories"]]
+
+
+# ---------- next_stories ----------
+
+def test_next_stories_returns_up_to_n_in_id_order_and_claims_them(root, epic):
+    a, b, _c = (story(root, epic, t) for t in "ABC")
+    rc, out = loop.next_stories(root, 2, "w1")
+    assert rc == loop.EXIT_WORK and _ids(out) == [a.id, b.id] and out["claimant"] == "w1"
+    assert out["stories"][0]["resume_at"] == "08-dependencies"
+    held = claims.active(root)
+    assert set(held) == {a.id, b.id} and held[a.id]["claimant"] == "w1"
+
+
+def test_claimed_story_is_not_handed_out_again_until_released(root, epic):
+    a, b = story(root, epic, "A"), story(root, epic, "B")
+    assert _ids(loop.next_stories(root, 1, "w1")[1]) == [a.id]
+    assert _ids(loop.next_stories(root, 5, "w2")[1]) == [b.id]
+    rc, out = loop.next_stories(root, 5, "w3")
+    assert rc == loop.EXIT_CLAIMED and out["reason"] == "claimed" and set(out["claimed"]) == {a.id, b.id}
+    assert claims.release(root, a.id) is True and claims.release(root, a.id) is False
+    assert _ids(loop.next_stories(root, 5, "w3")[1]) == [a.id]
+
+
+def test_dependent_pair_is_never_returned_together(root, epic):
+    a = story(root, epic, "A")
+    b = story(root, epic, "B", fields={"Depends-On": a.id})
+    c = story(root, epic, "C", fields={"Depends-On": b.id})
+    d = story(root, epic, "D")
+    assert _ids(loop.next_stories(root, 4, "w1")[1]) == [a.id, d.id]
+    claims.release(root, a.id)
+    claims.release(root, d.id)
+    for st in ("Ready", "In Progress"):
+        assert status.transition(root, a.id, st) == []
+    # A is unfinished: B and C still wait, whoever asks
+    assert set(_ids(loop.next_stories(root, 4, "w2")[1])) == {a.id, d.id}
+    assert c.id not in claims.active(root) and b.id not in claims.active(root)
+
+
+def test_expired_lease_frees_the_story(root, epic):
+    a = story(root, epic, "A")
+    claims.add(root, [a.id], "w1", now=time.time() - 3 * 3600)      # default lease is 2 hours
+    assert claims.active(root) == {}
+    assert _ids(loop.next_stories(root, 1, "w2")[1]) == [a.id]
+    assert claims.active(root)[a.id]["claimant"] == "w2"
+
+
+def test_lease_length_comes_from_config(root, epic):
+    a = story(root, epic, "A")
+    cfg = artifacts.state_root(root) / "config.json"
+    cfg.write_text(cfg.read_text().rstrip().rstrip("}") + ', "claim_ttl_minutes": 1}')
+    claims.add(root, [a.id], "w1", now=time.time() - 90)
+    assert claims.active(root) == {}
+
+
+def test_next_story_ignores_claims_and_n_must_be_positive(root, epic):
+    a = story(root, epic, "A")
+    loop.next_stories(root, 1, "w1")
+    rc, out = loop.next_story(root)
+    assert rc == loop.EXIT_WORK and out["story"] == a.id
+    with pytest.raises(SystemExit):
+        loop.next_stories(root, 0, "w1")
+
+
+def test_next_stories_stops_like_next_story_when_nothing_is_left(root, epic):
+    assert loop.next_stories(root, 2, "w1")[0] == loop.EXIT_ALL_DONE
+    a = story(root, epic, "A")
+    status.transition(root, a.id, "Blocked")
+    rc, out = loop.next_stories(root, 2, "w1")
+    assert rc == loop.EXIT_AWAITING_HUMAN and out["stories"][0]["story"] == a.id
+
+
+def _take(root, claimant, q):
+    q.put(_ids(loop.next_stories(root, 2, claimant)[1]))
+
+
+def test_concurrent_next_calls_never_return_the_same_story(root, epic):
+    made = {story(root, epic, f"S{i}").id for i in range(8)}
+    q = _MP.Queue()
+    procs = [_MP.Process(target=_take, args=(root, f"w{i}", q)) for i in range(4)]
+    for p in procs:
+        p.start()
+    got = [i for _ in procs for i in q.get(timeout=30)]
+    for p in procs:
+        p.join(30)
+    assert len(got) == 8 and set(got) == made
+
+
+# ---------- locked writes ----------
+
+def _log_many(root, who, n):
+    for i in range(n):
+        memory.log_event(root, "10-implementation", who, "", "info", note=f"{who}-{i}")
+
+
+def test_concurrent_log_event_calls_lose_no_line(root):
+    before = len(memory.read_events(root))
+    procs = [_MP.Process(target=_log_many, args=(root, f"w{i}", 50)) for i in range(6)]
+    for p in procs:
+        p.start()
+    for p in procs:
+        p.join(60)
+    notes = [e["note"] for e in memory.read_events(root)][before:]
+    assert len(notes) == 300 and len(set(notes)) == 300
+
+
+def test_index_write_still_matches_the_census(root, epic):
+    story(root, epic, "A")
+    index.write(root)
+    assert index.check(root) == []
+
+
+# ---------- merge lock ----------
+
+def test_merge_lock_lease_survives_between_calls_and_refuses_a_second_holder(root):
+    assert claims.merge_lock_acquire(root, "w1")["by"] == "w1"
+    with pytest.raises(SystemExit, match="w1"):
+        claims.merge_lock_acquire(root, "w2")
+    assert claims.merge_lock_acquire(root, "w1")["by"] == "w1"      # same holder renews
+    with pytest.raises(SystemExit, match="w1"):
+        claims.merge_lock_release(root, "w2")
+    assert claims.merge_lock_release(root, "w1") is True
+    assert claims.merge_lock_release(root, "w1") is False
+    assert claims.merge_lock_acquire(root, "w2")["by"] == "w2"
+
+
+def test_expired_merge_lock_can_be_taken(root):
+    claims.merge_lock_acquire(root, "w1", now=time.time() - claims.MERGE_LOCK_TTL_MINUTES * 60 - 1)
+    assert claims.merge_lock_acquire(root, "w2")["by"] == "w2"
+
+
+def test_merge_lock_context_manager_waits_then_gives_up(root):
+    with claims.merge_lock(root, "w1"):
+        with pytest.raises(SystemExit, match="w1"):
+            with claims.merge_lock(root, "w2", wait_sec=0.2):
+                pass
+    with claims.merge_lock(root, "w2", wait_sec=0.2):
+        pass
+
+
+# ---------- one state folder, many worktrees ----------
+
+def test_a_worktree_uses_the_state_of_the_main_checkout_and_leaves_its_branch_alone(repo, git, tmp_path_factory, monkeypatch):
+    """A parallel coordinator runs the CLI inside its own worktree. With NU_SDLC_STATE set, the
+    stories, the ledger and the config are those of the main checkout, and git acts on the worktree."""
+    from nu_sdlc import artifacts, branch, index
+    epic = artifacts.new_artifact(repo, "epic", "E")
+    story = artifacts.new_artifact(repo, "story", "Do thing", fields={"Epic": epic.id, "Tier": "autonomous"},
+                                   acs=[("G W T", "shell true")])
+    index.write(repo)
+    with (repo / ".git" / "info" / "exclude").open("a") as fh:
+        fh.write("nu-sdlc/\n.claude/\n")
+    tree = tmp_path_factory.mktemp("wt") / "tree"
+    git(repo, "worktree", "add", "--detach", str(tree))
+    monkeypatch.setenv("NU_SDLC_STATE", str(repo / "nu-sdlc"))
+
+    out = branch.start(tree, story.id)
+
+    assert git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "main"          # the main checkout did not move
+    assert git(tree, "rev-parse", "--abbrev-ref", "HEAD") == out["branch"]
+    assert not (tree / "nu-sdlc").exists()                                    # no second state folder
+    monkeypatch.delenv("NU_SDLC_STATE")
+    assert artifacts.find(repo, story.id).fields["Branch"] == out["branch"]   # written to the one state folder
+
+
+def test_without_the_variable_the_state_folder_is_under_the_root(tmp_path, monkeypatch):
+    from nu_sdlc import artifacts
+    monkeypatch.delenv("NU_SDLC_STATE", raising=False)
+    assert artifacts.state_root(tmp_path) == tmp_path / "nu-sdlc"
+
+
+def test_cli_parallel_claims_then_frees_and_merge_lock_refuses_a_second_holder(tmp_path, capsys):
+    import json as _json
+    from nu_sdlc import cli
+    root = tmp_path
+    assert cli.main(["--root", str(root), "init", "--no-hooks"]) == 0
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        cli.main(["--root", str(root), "next", "--parallel", "2"])          # no claimant
+    rc = cli.main(["--root", str(root), "next", "--parallel", "2", "--claimant", "s1"])
+    assert rc == 4                                                              # nothing to work: all done
+    capsys.readouterr()
+    assert cli.main(["--root", str(root), "release-claim", "US-0001"]) == 0
+    assert _json.loads(capsys.readouterr().out)["released"] is False
+    assert cli.main(["--root", str(root), "merge-lock", "acquire", "--by", "a"]) == 0
+    with pytest.raises(SystemExit, match="held by a"):
+        cli.main(["--root", str(root), "merge-lock", "acquire", "--by", "b"])
+    assert cli.main(["--root", str(root), "merge-lock", "release", "--by", "a"]) == 0
+    assert cli.main(["--root", str(root), "merge-lock", "acquire", "--by", "b"]) == 0
+
+
+def test_routing_answers_for_a_workflow_key():
+    from nu_sdlc import loop
+    from pathlib import Path as _P
+    repo = _P(__file__).resolve().parents[2]
+    r = loop.routing(repo, "hotfix")
+    assert r["agent"] == "nu-incident-commander" and r["on_fail"] == "nu-incident-commander"
+
+
+def test_the_state_variable_must_name_an_existing_absolute_folder(tmp_path, monkeypatch):
+    from nu_sdlc import artifacts
+    for bad in ("relative/nu-sdlc", str(tmp_path / "missing")):
+        monkeypatch.setenv("NU_SDLC_STATE", bad)
+        with pytest.raises(SystemExit, match="NU_SDLC_STATE"):
+            artifacts.state_root(tmp_path)
+
+
+def test_a_claimant_gets_its_own_stories_again_and_a_blank_name_is_refused(root, epic):
+    s = story(root, epic, "A")
+    assert loop.next_stories(root, 2, "a")[1]["stories"][0]["story"] == s.id
+    assert loop.next_stories(root, 2, "b")[0] == loop.EXIT_CLAIMED
+    assert loop.next_stories(root, 2, "a")[1]["stories"][0]["story"] == s.id     # a restart resumes its own claim
+    with pytest.raises(SystemExit):
+        loop.next_stories(root, 2, "  ")
+    with pytest.raises(SystemExit):
+        claims.merge_lock_acquire(root, " ")

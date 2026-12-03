@@ -10,6 +10,9 @@ Everything here is the part of the loop that must not be left to prose:
                whose Stage 11 was deferred on a pending manual criterion)
              4 everything is Done
              5 paused by a human (`nu-sdlc pause`)
+           `next --parallel N --claimant <name>` returns up to N stories and
+           claims each with a lease (claims.py). One more exit code:
+             6 nothing free: every workable story is claimed by another worker
   route    a stage just failed for a story: retry (and with which agent),
            or exhausted -- in which case the story is moved to Blocked and
            a decision is deferred to a human. Bounded by
@@ -31,7 +34,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import artifacts, decisions, gitio, human, index, memory, profile, status
+from . import artifacts, claims, decisions, gitio, human, index, memory, profile, status
 from .artifacts import Artifact, load_all, load_config, state_root
 from .memory import Event
 
@@ -40,7 +43,7 @@ DEFAULT_MAX_RETRIES = 1
 DEFAULT_MAX_STORIES_PER_RUN = 20
 _TERMINAL = "Done"
 
-EXIT_WORK, EXIT_AWAITING_HUMAN, EXIT_ALL_DONE, EXIT_PAUSED = 0, 3, 4, 5
+EXIT_WORK, EXIT_AWAITING_HUMAN, EXIT_ALL_DONE, EXIT_PAUSED, EXIT_CLAIMED = 0, 3, 4, 5, 6
 
 
 # ---------- registry ----------
@@ -74,8 +77,12 @@ def routing(root: Path, stage: str) -> dict[str, Any]:
     """One stage of the registry: who owns it, the specialists it may invoke, and where a failure goes."""
     registry = load_registry(root)
     rows = {row["stage"]: row for row in registry.get("stages") or []}
+    workflows = registry.get("workflows") or {}   # discover, hotfix, maintain: keys that are not numbered stages
+    if stage in workflows:
+        return {"stage": stage, "agent": workflows[stage].get("agent", ""),
+                "specialists": workflows[stage].get("specialists", []), **trigger_for(registry, stage)}
     if stage not in rows:
-        raise SystemExit(f"unknown stage {stage!r}; the stages are: {', '.join(rows) or 'none (no registry)'}")
+        raise SystemExit(f"unknown stage {stage!r}; the stages are: {', '.join([*rows, *workflows]) or 'none (no registry)'}")
     return {"stage": stage, "agent": rows[stage].get("agent", ""),
             "specialists": (registry.get("specialist_routing") or {}).get(stage, []),
             **trigger_for(registry, stage)}
@@ -154,17 +161,53 @@ def _depends_on(s: Artifact) -> list[str]:
     return artifacts.depends_on(s)
 
 
+def _paused_stop(root: Path) -> tuple[int, dict[str, Any]] | None:
+    if (pz := paused(root)) is None:
+        return None
+    return EXIT_PAUSED, {"action": "stop", "reason": "paused", "by": pz.get("by"), "since": pz.get("ts"), "note": pz.get("note", "")}
+
+
 def next_story(root: Path) -> tuple[int, dict[str, Any]]:
     """See module docstring for the contract."""
-    if (pz := paused(root)) is not None:
-        return EXIT_PAUSED, {"action": "stop", "reason": "paused", "by": pz.get("by"), "since": pz.get("ts"), "note": pz.get("note", "")}
+    if (stop := _paused_stop(root)) is not None:
+        return stop
+    work, stop = _scan(root, 1, {})
+    return (EXIT_WORK, work[0]) if work else stop
 
+
+def next_stories(root: Path, n: int, claimant: str) -> tuple[int, dict[str, Any]]:
+    """Up to n workable stories by the rules of `next_story`, each claimed for `claimant`.
+    A story is workable only when every dependency is Done, so no story in the set
+    depends on another in the set. The claims lock is held from the read to the claim:
+    two calls at once never get the same story."""
+    if n < 1:
+        raise SystemExit(f"--parallel {n!r} must be a positive integer")
+    if not claimant.strip():
+        raise SystemExit("next --parallel needs --claimant <name>")
+    if (stop := _paused_stop(root)) is not None:
+        return stop
+    with claims.locked(root):
+        # a claimant gets its own claimed stories again (a restart resumes them) and the lease is renewed
+        others = {k: v for k, v in claims.active(root).items() if v.get("claimant") != claimant}
+        work, stop = _scan(root, n, others)
+        if not work:
+            return stop
+        leases = claims.add(root, [w["story"] for w in work], claimant)
+    return EXIT_WORK, {"action": "work", "claimant": claimant,
+                       "stories": [{**w, "claim_expires": leases[w["story"]]["expires"]} for w in work]}
+
+
+def _scan(root: Path, limit: int, claimed: dict[str, dict[str, str]]) -> tuple[list[dict[str, Any]], tuple[int, dict[str, Any]]]:
+    """The first `limit` workable stories that are not in `claimed`, and the stop result
+    to return when there is none."""
     cfg = load_config(root)
     stories = load_all(root, "story")
     by_id = {s.id: s for s in stories}
     if not stories:
-        return EXIT_ALL_DONE, {"action": "stop", "reason": "no-stories"}
+        return [], (EXIT_ALL_DONE, {"action": "stop", "reason": "no-stories"})
 
+    work: list[dict[str, Any]] = []
+    held: dict[str, dict[str, str]] = {}
     awaiting: list[dict[str, str]] = []
     waiting_on_deps: list[dict[str, str]] = []
     open_decisions = decisions.open_story_ids(root)       # one read, not one per story
@@ -217,7 +260,10 @@ def next_story(root: Path) -> tuple[int, dict[str, Any]]:
             if pending:
                 awaiting.append({"story": s.id, "why": f"manual AC{', AC'.join(pending)} pending -- a human runs `nu-sdlc verify mark {s.id} --ac <n> --by <name>`"})
                 continue
-        return EXIT_WORK, {
+        if s.id in claimed:
+            held[s.id] = claimed[s.id]
+            continue
+        work.append({
             "action": "work",
             "story": s.id,
             "title": s.title,
@@ -227,14 +273,21 @@ def next_story(root: Path) -> tuple[int, dict[str, Any]]:
             "resume_at": _resume_at(s, last),
             "last_event": ({"stage": last["stage"], "outcome": last["outcome"], "ts": last["ts"], "note": last["note"]} if last else None),
             "max_stories_per_run": cfg.get("max_stories_per_run", DEFAULT_MAX_STORIES_PER_RUN),
-        }
+        })
+        if len(work) >= limit:
+            break
+    if work:
+        return work, (EXIT_WORK, work[0])
+    if held:
+        # work is going on elsewhere; stories waiting on it are not a cycle
+        return [], (EXIT_CLAIMED, {"action": "stop", "reason": "claimed", "claimed": held, "stories": awaiting})
     if waiting_on_deps:
         # nothing workable, yet stories are waiting on each other: a cycle, or deps that can
         # never complete. Never report this as all-done.
         awaiting.extend({"story": w["story"], "why": w["why"] + " -- unresolvable (cycle?); fix with `nu-sdlc depends`"} for w in waiting_on_deps)
     if awaiting:
-        return EXIT_AWAITING_HUMAN, {"action": "stop", "reason": "awaiting-human", "stories": awaiting}
-    return EXIT_ALL_DONE, {"action": "stop", "reason": "all-done"}
+        return [], (EXIT_AWAITING_HUMAN, {"action": "stop", "reason": "awaiting-human", "stories": awaiting})
+    return [], (EXIT_ALL_DONE, {"action": "stop", "reason": "all-done"})
 
 
 # ---------- route ----------

@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import (adopt, artifacts, branch, decisions, floor, gate, hooks, index, install, interview, loop, memory, pr,
+from . import (adopt, artifacts, branch, claims, decisions, floor, gate, hooks, index, install, interview, loop, memory, pr,
                profile, scan, status, tier, verify)
 
 
@@ -303,9 +303,29 @@ def cmd_install(a) -> int:
 
 
 def cmd_next(a) -> int:
-    rc, out = loop.next_story(Path(a.root))
+    if a.parallel is None:
+        rc, out = loop.next_story(Path(a.root))
+    else:
+        if not a.claimant:
+            raise SystemExit("next --parallel needs --claimant <name>")
+        rc, out = loop.next_stories(Path(a.root), a.parallel, a.claimant)
     _p(out)
     return rc
+
+
+def cmd_release_claim(a) -> int:
+    _p({"story": a.story, "released": claims.release(Path(a.root), a.story)})
+    return 0
+
+
+def cmd_merge_lock_acquire(a) -> int:
+    _p(claims.merge_lock_acquire(Path(a.root), a.by))
+    return 0
+
+
+def cmd_merge_lock_release(a) -> int:
+    _p({"released": claims.merge_lock_release(Path(a.root), a.by), "by": a.by})
+    return 0
 
 
 def cmd_routing(a) -> int:
@@ -458,8 +478,15 @@ def build() -> argparse.ArgumentParser:
     p.add_argument("--hooks", action="store_true", help="with --user: also install the hooks user-wide (they then guard every repo)")
     p.set_defaults(f=cmd_install)
 
-    p = sp.add_parser("next", help="next story to work, or why to stop (exit 0 work, 3 awaiting human, 4 all done, 5 paused)")
+    p = sp.add_parser("next", help="next story to work, or why to stop (exit 0 work, 3 awaiting human, 4 all done, 5 paused, 6 all claimed)")
+    p.add_argument("--parallel", type=int, default=None, metavar="N", help="return up to N stories and claim each with a lease")
+    p.add_argument("--claimant", default="", help="who claims the stories (required with --parallel)")
     p.set_defaults(f=cmd_next)
+    p = sp.add_parser("release-claim", help="free a story claimed by `next --parallel`"); p.add_argument("story"); p.set_defaults(f=cmd_release_claim)
+    p = sp.add_parser("merge-lock", help="the lease that serialises local merges in a parallel run")
+    ml = p.add_subparsers(dest="merge_lock_cmd", required=True)
+    q = ml.add_parser("acquire", help="take or renew the merge lock"); q.add_argument("--by", required=True); q.set_defaults(f=cmd_merge_lock_acquire)
+    q = ml.add_parser("release", help="free the merge lock"); q.add_argument("--by", required=True); q.set_defaults(f=cmd_merge_lock_release)
     p = sp.add_parser("routing", help="who owns a stage, the specialists it may invoke, where a failure goes (a read)")
     p.add_argument("stage"); p.set_defaults(f=cmd_routing)
     p = sp.add_parser("route", help="a stage failed for a story: retry (with which agent) or Blocked + deferred decision")

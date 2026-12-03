@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 def _act_as_human(monkeypatch):
     monkeypatch.delenv("CLAUDECODE", raising=False)
     monkeypatch.delenv("NU_SDLC_HUMAN", raising=False)
+    monkeypatch.delenv("NU_SDLC_STATE", raising=False)
 
 
 def run_git(path, *args):

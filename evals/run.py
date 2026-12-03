@@ -97,6 +97,7 @@ def _env(workdir: Path) -> dict[str, str]:
     env["PYTHONPATH"] = os.pathsep.join(p for p in (str(REPO), env.get("PYTHONPATH", "")) if p)
     env["NU_SDLC_ASSETS"] = str(REPO)
     env["NU_SDLC_WORKSPACE_ROOT"] = str(workdir.parent / "workspace")
+    env.pop("NU_SDLC_STATE", None)   # nor with a state folder from another checkout
     env.pop("NU_SDLC_HUMAN", None)   # a case must never run with the human override of whoever started it
     return env
 

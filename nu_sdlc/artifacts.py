@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,7 +43,16 @@ def today() -> str:
 
 
 def state_root(root: Path) -> Path:
-    return Path(root) / STATE_DIR
+    """The state folder: `<root>/nu-sdlc`. A parallel coordinator works in its own git worktree and
+    sets NU_SDLC_STATE to the state folder of the main checkout, so every worktree shares one
+    state folder while git commands act on the worktree."""
+    override = os.environ.get("NU_SDLC_STATE")
+    if not override:
+        return Path(root) / STATE_DIR
+    p = Path(override)
+    if not p.is_absolute() or not p.is_dir():   # a typo would make an empty state and report "all done"
+        raise SystemExit(f"NU_SDLC_STATE must be the absolute path of an existing state folder; found {override!r}")
+    return p
 
 
 def load_config(root: Path) -> dict:

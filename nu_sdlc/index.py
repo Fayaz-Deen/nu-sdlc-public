@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from . import locks
 from .artifacts import load_all, state_root
 
 
@@ -42,7 +43,9 @@ def path(root: Path) -> Path:
 def write(root: Path) -> Path:
     p = path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(render(root), encoding="utf-8")
+    # census and write under one lock: an older census must not land after a newer one
+    with locks.locked(root, "index"):
+        p.write_text(render(root), encoding="utf-8")
     return p
 
 

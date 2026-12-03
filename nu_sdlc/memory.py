@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import artifacts
+from . import artifacts, locks
 
 # `info` records a fact (a floor result, a branch, a pull request) without moving the stage:
 # the loop ignores it when it works out where a story resumes, and `route` does not count it.
@@ -61,7 +61,8 @@ def log_event(
     }
     p = _events_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
-    with p.open("a+b") as f:
+    # the fresh-line check and the append are one step: two writers must not interleave
+    with locks.locked(root, "events"), p.open("a+b") as f:
         # A crashed writer can leave a partial last line with no newline; gluing
         # this event onto it would lose both. Start on a fresh line.
         f.seek(0, 2)
