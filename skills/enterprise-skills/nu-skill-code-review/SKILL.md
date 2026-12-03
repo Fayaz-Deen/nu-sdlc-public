@@ -11,7 +11,7 @@ Auto-loads for `nu-qa-reviewer` and `nu-code-reviewer`. Use it whenever you revi
 ## Method
 Check in this order. Record every finding as you go.
 1. Each acceptance criterion against the diff: is there code that meets it, and a test or `Verify:` command that decides it?
-2. The changed files against the architect's `blast_radius`. A file outside it is a finding, and set `tier_tighten_to` with the reach it adds. `nu-qa-reviewer` then runs `python3 -m nu_sdlc tier <story-id> <tier> --stage 11-verification --by nu-qa-reviewer`.
+2. The changed files against the architect's `blast_radius`. A file outside it is a finding, and set `tier_tighten_to` with the reach it adds. `nu-qa-reviewer` then runs `python3 -m nu_sdlc tier <story-id> <tier> --stage 11-verification --by nu-qa-reviewer`. One exception: a test file that Stage 11 itself added or changed, named by `nu-qa-reviewer` as `stage11_test_files`. Review it as code, but do not hold it against `blast_radius`, and do not expect it in the developer output: the developer did not write it and has nothing to fix. A file in that list that is not a test file gets no exception.
 3. Error handling at boundaries: calls to the network, disk, database and other services. An error is handled or passed up, never swallowed.
 4. Input validation where data enters: request bodies, query strings, files, messages.
 5. Secrets: no key, token or password in code, config or tests.
@@ -23,7 +23,7 @@ Give each finding a severity:
 
 | Severity | Meaning |
 |---|---|
-| blocker | A criterion is not met, a secret is exposed, data can be lost or leaked, or a file outside the blast radius changed without a tier raise. |
+| blocker | A criterion is not met, a secret is exposed, data can be lost or leaked, or a file outside the blast radius changed without a tier raise (a Stage 11 test file excepted, see check 2). |
 | major | A real bug or missing test that is not a blocker. |
 | minor | Clarity or maintainability. |
 

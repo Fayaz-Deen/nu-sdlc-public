@@ -42,7 +42,8 @@ back to `nu-developer` (Stage 10) for the failing ACs only, then re-run `verify 
 `exhausted` → Blocked, back to `nu-sdlc next`.
 
 On PASS: the independent review — a seat other than the author. `nu-qa-reviewer` invokes
-`nu-code-reviewer`, which reads the diff and records exactly one review:
+`nu-code-reviewer` and names the test files this stage added or changed (`stage11_test_files`), so
+they are not held against the blast radius. It reads the diff and records exactly one review:
 `nu-sdlc new review "<title>" --story <US-id> --author Engineering --reviewer QA --verdict pass`
 (`--verdict fail` routes exactly like a verify FAIL). If a commit was made after the floor ran, run
 `nu-sdlc verify floor <US-id>` again. Then **`nu-sdlc transition <US-id> Verified`**,

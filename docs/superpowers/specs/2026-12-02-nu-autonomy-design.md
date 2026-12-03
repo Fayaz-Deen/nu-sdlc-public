@@ -769,8 +769,11 @@ product repo.
 - Stage 11 can fail a story because of its own commit. When `nu-qa-automation-engineer` adds tests
   in a file the architect's `blast_radius` does not list, `nu-code-reviewer` records a blocker for
   a changed file outside the blast radius and the story is routed back to `nu-developer`, which has
-  nothing to fix. Seen in the first run of `stage11-review-recorded` on 2026-12-03. Not fixed: the
-  rule that decides it is a human's choice.
+  nothing to fix. Seen in the first run of `stage11-review-recorded` on 2026-12-03. Changed the same
+  day on the owner's word: `nu-qa-reviewer` names the test files Stage 11 added or changed
+  (`stage11_test_files`), and `nu-code-reviewer` reviews them as code without holding them against
+  `blast_radius` or the developer output. A file in that list that is not a test file gets no
+  exception. The case `stage11-qa-adds-tests` checks it and passed once on 2026-12-03.
 - An epic opened with `--field Origin=hotfix` is exempt from the interview. Nothing stops an
   agent from passing that field for work that is not a hotfix; the hotfix tier floor
   (`async-review`) and the release gate still apply to its stories.
