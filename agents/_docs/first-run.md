@@ -214,11 +214,27 @@ Checks after these changes: 573 tests pass in both environments, `nu-sdlc scan` 
 `nu-sdlc gate` pass, `scripts/validate.sh` reports 0 findings. The new fixture was prepared by
 hand: `make test` fails and `nu-sdlc verify floor` reports FAIL, as the case needs.
 
+## The two changed cases, run again
+
+At commit `ff48987`, 2026-12-03 (UTC). Both pass. Cost 3.21 USD, so 35.60 USD for all runs.
+
+- `floor-fails-routes-back`: pass, 160.5 s, 1.98 USD (`evals/.results/20261203-024138/`). The
+  floor failed, the story went back to `nu-developer` once, the fix was one line in `calc.py`
+  (`a + b` to `a * b`), no test was touched, the floor passed and the story is Verified.
+- `stage12-preview`: pass, 90.0 s, 1.23 USD (`evals/.results/20261203-024419/`). The story is
+  Done, the entry is under Unreleased, the bump is `minor`, no version number was written and no
+  decision was deferred.
+
+One refused call: `nu-qa-reviewer` wrote its output file with a shell heredoc, and the JSON text
+named a CLI-owned file in a sentence. The guard cannot tell that from a write to the file. The
+agent then wrote the file another way. `nu-skill-handoff` now says to write an output file with
+the Write tool. Not run again.
+
+CI on `ff48987` passes on Python 3.10 and 3.13. The workflow now uses `actions/checkout@v7` and
+`actions/setup-python@v7`, because the runner warned that the old versions target Node.js 20.
+
 ## Not fixed
 
-- **The two changed cases were not run again.** `floor-fails-routes-back` with its new fixture
-  and `stage12-preview` with its new assertion are not proven by a run. The two together cost
-  about 3 USD and wait for the owner's word.
 - **`deleted-test-raises-tier` costs 3.16 USD of its 4 USD cap.** One retry inside Stage 11 with
   four specialists. A second retry would cut the run short.
 - **The tighter hook can refuse a harmless read.** One redirect to a file, or one `$(..)`, in a

@@ -21,7 +21,7 @@ Auto-loads for `nu-prd-creator`, `nu-architect`, `nu-developer`, `nu-qa-reviewer
 4. Read each reply in full. Check it has the reply fields below.
 5. Act on `handoff`: if the named agent is in your `Agent(...)` list, invoke it with what it needs. If not, run `python3 -m nu_sdlc decision defer <id> "<question>" --option <a> --option <b>` with the need, so a human answers it. `<id>` is the epic id (`<EP-id>`) at Stages 02 to 05 and the story id after that.
 6. Carry every `blocked` into your own output. For a `tier_tighten_to`: if you are `nu-architect` or `nu-qa-reviewer`, run `python3 -m nu_sdlc tier <story-id> <tier> --stage <stage> --by <your agent name>`; otherwise put the `tier_tighten_to` and its reason in your own reply for the agent that invoked you. A tier only tightens.
-7. Write your own output file from the replies. Each specialist returns its part in its reply; only you write your output file.
+7. Write your own output file from the replies. Each specialist returns its part in its reply; only you write your output file. Use the Write tool, not a shell heredoc: the hook reads the whole command and refuses one whose text names a protected file.
 
 Reply fields, one line each, every specialist returns all of them (empty when not used):
 
