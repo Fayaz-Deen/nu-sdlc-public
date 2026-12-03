@@ -36,7 +36,7 @@ The entry in `CHANGELOG.md`:
 - Customers can save a cart and return to it later (STORY-42).
 ```
 
-And `outputs/nu-release-manager-output.json` with `version_bump` (major, minor, patch or none) and `changelog_entry` (the lines above).
+And in the reply to `nu-release-agent`: `version_bump` (major, minor, patch or none) and `changelog_entry` (the lines above). `nu-release-agent` records them in `outputs/nu-release-agent-output.json`.
 
 ## Do not
 - Do not write an entry for a hard-gate story before its sign-off review exists.

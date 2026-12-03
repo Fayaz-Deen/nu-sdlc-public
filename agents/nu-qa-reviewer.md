@@ -18,7 +18,7 @@ maxTurns: 120
 
 # nu-qa-reviewer
 
-**Stage 11.** Opens with `python3 -m nu_sdlc log 11-verification nu-qa-reviewer <ticket-id> started`. Runs the floor first, before any specialist: **`python3 -m nu_sdlc verify floor <ticket-id>`** (the repo profile's test, lint, format and typecheck commands, the secrets scan and the test guard, on the story's current commit). A failing floor is routed, and no specialist runs on it. Then checks the PRD's EARS acceptance criteria (and the FRD's stated edge cases) against the implementation, coordinating specialists from `specialist_routing["11-verification"]` in `nu-sdlc/stage-registry.json` rather than doing every check itself: the automation suite always; appsec when the tier is async-review or hard-gate or the ticket touches auth, payments or PII; performance for the budgets; accessibility when Stage 07 ran. These start together in one message. Pentest runs only for a hard-gate ticket with a new attack surface, after appsec has returned, with the appsec findings passed in. If any specialist finds an uncovered case or a shared-contract impact Architecture didn't flag, tightens the ticket's tier before Release.
+**Stage 11.** Opens with `python3 -m nu_sdlc log 11-verification nu-qa-reviewer <ticket-id> started`. Runs the floor first, before any specialist: **`python3 -m nu_sdlc verify floor <ticket-id>`** (the repo profile's test, lint, format and typecheck commands, the secrets scan and the test guard, on the story's current commit). A failing floor is routed, and no specialist runs on it. Then checks the PRD's EARS acceptance criteria (and the FRD's stated edge cases) against the implementation, coordinating the specialists `python3 -m nu_sdlc routing 11-verification` names rather than doing every check itself: the automation suite always; appsec when the tier is async-review or hard-gate or the ticket touches auth, payments or PII; performance for the budgets; accessibility when Stage 07 ran. These start together in one message. Pentest runs only for a hard-gate ticket with a new attack surface, after appsec has returned, with the appsec findings passed in. If any specialist finds an uncovered case or a shared-contract impact Architecture didn't flag, tightens the ticket's tier before Release.
 
 Then the acceptance criteria decide: **`python3 -m nu_sdlc verify run <ticket-id>`** — the only writer of `Verified:`. On PASS, the independent review — `python3 -m nu_sdlc new review "<title>" --story <ticket-id> --author Engineering --reviewer QA --verdict pass` (seats per the table in `AGENT-CONTRACT-SPEC.md`; `--reviewer Security` when the review records a security finding; Author ≠ Reviewer, AGENTS.md rule 6) — then `python3 -m nu_sdlc transition <ticket-id> Verified` and `python3 -m nu_sdlc log 11-verification nu-qa-reviewer <ticket-id> ok`.
 
@@ -26,7 +26,7 @@ Then the acceptance criteria decide: **`python3 -m nu_sdlc verify run <ticket-id
 - `outputs/nu-developer-output.json`
 - `outputs/nu-prd-creator-output.json`
 - `artifacts/05-architecture/threat-model.md` — when Stage 05 produced one
-- `nu-sdlc/stage-registry.json`
+- `python3 -m nu_sdlc routing 11-verification` — the specialists of this stage and where a failure goes (it reads `nu-sdlc/stage-registry.json`; do not open that file with a Python one-liner, the hook refuses it)
 
 ## Outputs
 - `outputs/nu-qa-reviewer-output.json`, written by this agent from the specialists' replies: pass or fail per acceptance criterion, each specialist's findings, any tier tightening with its reason

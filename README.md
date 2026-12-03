@@ -180,7 +180,7 @@ Anything touching auth, payments, PII or a shared contract is never `autonomous`
 | 10 | `nu-sdlc branch start US-…` · `nu-sdlc transition US-… "In Progress"` · a judgment call → `nu-sdlc decision defer US-… "question" --option a --option b`, and work continues |
 | 11 | `nu-sdlc verify floor US-…` first → `nu-sdlc verify run US-…` → `nu-sdlc new review "..." --story US-… --author <seat> --reviewer <other seat> --verdict pass` → `nu-sdlc transition US-… Verified` |
 | 12 | `nu-sdlc verify floor US-…` → `nu-sdlc gate --release --story US-…` → `nu-sdlc pr preview US-…` → `nu-sdlc transition US-… Done` (`integration: local`), or stop until the pull request is merged (`integration: pr`; a human runs `nu-sdlc pr open`); hard-gate stops until a human runs `nu-sdlc signoff` |
-| every stage | `nu-sdlc log <stage> <agent> <id> started\|ok\|fail\|deferred` · on failure `nu-sdlc route <stage> US-…` · `nu-sdlc gate` before each commit |
+| every stage | `nu-sdlc log <stage> <agent> <id> started\|ok\|fail\|deferred` · on failure `nu-sdlc route <stage> US-…` · `nu-sdlc gate` before each commit · `nu-sdlc routing <stage>` prints the stage's owner, its specialists and where a failure goes (a read of the registry) |
 
 ---
 

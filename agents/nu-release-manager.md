@@ -20,13 +20,13 @@ maxTurns: 80
 
 ## Outputs
 - `CHANGELOG.md` entry
-- `outputs/nu-release-manager-output.json`
+- Its reply to `nu-release-agent`, with `version_bump` and `changelog_entry` beside the reply fields of `nu-skill-handoff`. `nu-release-agent` records the reply in its own output file; this agent writes no output file.
 
 ## Steps
 1. Read the developer output. `breaking: true` means a MAJOR bump.
 2. Decide the bump (`nu-skill-semver-changelog`).
 3. Add the entry under Unreleased in `CHANGELOG.md`, one line per user-visible change, with the ticket id.
-4. Write `outputs/nu-release-manager-output.json` with `version_bump` and `changelog_entry`.
+4. Return `version_bump` and `changelog_entry` in the reply.
 
 ## When blocked
 - An input is missing: stop and return `blocked: missing <input>` to your invoker. Never work from a guess.

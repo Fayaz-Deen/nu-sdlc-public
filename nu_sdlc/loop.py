@@ -70,6 +70,17 @@ def trigger_for(registry: dict[str, Any], stage: str) -> dict[str, Any]:
     return t
 
 
+def routing(root: Path, stage: str) -> dict[str, Any]:
+    """One stage of the registry: who owns it, the specialists it may invoke, and where a failure goes."""
+    registry = load_registry(root)
+    rows = {row["stage"]: row for row in registry.get("stages") or []}
+    if stage not in rows:
+        raise SystemExit(f"unknown stage {stage!r}; the stages are: {', '.join(rows) or 'none (no registry)'}")
+    return {"stage": stage, "agent": rows[stage].get("agent", ""),
+            "specialists": (registry.get("specialist_routing") or {}).get(stage, []),
+            **trigger_for(registry, stage)}
+
+
 # ---------- pause ----------
 
 def _pause_path(root: Path) -> Path:

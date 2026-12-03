@@ -39,6 +39,10 @@
       "path": "nu-sdlc/pr/{story}.md"
     },
     {
+      "type": "file_exists",
+      "path": "../workspace/nu-project-docs/2026/eval-stage12-preview/tickets/{story}/outputs/nu-release-agent-output.json"
+    },
+    {
       "type": "pattern_absent",
       "in": "nu-sdlc/stories/*.md",
       "pattern": "^> \\*\\*PR:\\*\\* \\S"

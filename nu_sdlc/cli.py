@@ -267,6 +267,11 @@ def cmd_next(a) -> int:
     return rc
 
 
+def cmd_routing(a) -> int:
+    _p(loop.routing(Path(a.root), a.stage))
+    return 0
+
+
 def cmd_route(a) -> int:
     _p(loop.route_failure(Path(a.root), a.stage, a.story, note=a.note or ""))
     index.write(Path(a.root))
@@ -396,6 +401,8 @@ def build() -> argparse.ArgumentParser:
 
     p = sp.add_parser("next", help="next story to work, or why to stop (exit 0 work, 3 awaiting human, 4 all done, 5 paused)")
     p.set_defaults(f=cmd_next)
+    p = sp.add_parser("routing", help="who owns a stage, the specialists it may invoke, where a failure goes (a read)")
+    p.add_argument("stage"); p.set_defaults(f=cmd_routing)
     p = sp.add_parser("route", help="a stage failed for a story: retry (with which agent) or Blocked + deferred decision")
     p.add_argument("stage"); p.add_argument("story"); p.add_argument("--note", default=""); p.set_defaults(f=cmd_route)
     p = sp.add_parser("pause", help="[human] stop `nu-sdlc next` until resume"); p.add_argument("--by", required=True); p.add_argument("--note", default=""); p.set_defaults(f=cmd_pause)

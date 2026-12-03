@@ -22,7 +22,7 @@ per `agents/_contracts/WORKSPACE-CONVENTION.md`; delivery state never leaves `nu
 
 **Paths.** In every stage prompt and agent file, `artifacts/`, `outputs/` and `inputs/` are relative to the engagement folder for Stages 00 to 06 and 13, and to `tickets/<US-id>/` under it for Stages 07 to 12. When the story's epic has no engagement folder yet (a story made with `nu-sdlc new`, or `/nu-sdlc ticket` run on its own), the engagement name is the slug of the epic's file name under `nu-sdlc/epics/`, without the id: `EP-<id>-add-refunds.md` gives `add-refunds`. Create the folder and go on; this is the rule, not a guess to report.
 
-**Reading state.** Read `nu-sdlc/stage-registry.json`, `nu-sdlc/config.json` and the files under `.claude/` with the Read tool, `cat` or `jq`. The hook blocks a `python3 -c` one-liner that opens one of them, because it cannot tell that read from a write.
+**Reading state.** `nu-sdlc routing <stage>` prints who owns a stage, the specialists it may invoke and where a failure goes; use it, not the registry file. Read `nu-sdlc/config.json` and the files under `.claude/` with the Read tool or `cat`. The hook blocks a `python3 -c` one-liner that opens `nu-sdlc/stage-registry.json` or one of those, because it cannot tell that read from a write.
 
 **Who runs commands.** You, the main session, run every `nu-sdlc` command a stage prompt gives, unless the prompt says an agent runs it. An agent with no Bash tool returns what it needs in its reply; you run the command for it.
 
@@ -115,7 +115,7 @@ in any process Claude Code spawned (`CLAUDECODE=1`, `nu_sdlc/human.py`) -- so a 
 | 11 Verification | `nu-sdlc verify floor US-...` first (FAIL → `nu-sdlc route`), then `nu-sdlc verify run US-...`, then `nu-sdlc new review "..." --story US-... --author Engineering --reviewer QA --verdict pass\|fail`, then `nu-sdlc transition US-... Verified` |
 | 12 Release | `nu-sdlc verify floor US-...`, `nu-sdlc gate --release --story US-...`, `nu-sdlc pr preview US-...`; then `integration: local` → `nu-sdlc transition US-... Done`, `integration: pr` → stop until the pull request is merged (a human runs `nu-sdlc pr open`; `nu-sdlc pr sync US-...` closes the story); unsigned hard-gate (the gate fails only with "cannot release") → no route, log `deferred`, report that a human must run `nu-sdlc signoff`, return to `nu-sdlc next` |
 | any failure | `nu-sdlc route <stage> US-... --note "..."` |
-| any | `nu-sdlc log`, `nu-sdlc gate` before every commit, `nu-sdlc status`, `nu-sdlc profile show`, `nu-sdlc decision list`, `nu-sdlc history --summary` |
+| any | `nu-sdlc log`, `nu-sdlc gate` before every commit, `nu-sdlc routing <stage>`, `nu-sdlc status`, `nu-sdlc profile show`, `nu-sdlc decision list`, `nu-sdlc history --summary` |
 
 Never write an id, a `Verified:` line, a `Status:` value or an `Operator-Signoff:` line by hand.
 The hook blocks it at write time; the gate catches it after.

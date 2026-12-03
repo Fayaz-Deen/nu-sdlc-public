@@ -200,6 +200,15 @@ def test_prepare_keeps_the_pipeline_state_out_of_git_and_the_floor_result_curren
     assert run._sh(f"{run.NU} gate --release --story {story_id}", repo).returncode == 0
 
 
+def test_a_story_the_runner_makes_has_a_body_and_no_placeholder(tmp_path):
+    case = run.load_cases(case_id="stage10-branch")[0]
+    repo = tmp_path / "repo"
+    story_id = run.prepare(case, repo)
+    text = next((repo / "nu-sdlc" / "stories").glob(f"{story_id}*.md")).read_text(encoding="utf-8")
+    assert "**As a** maintainer of the sample app" in text
+    assert "**As a** ..." not in text and "**I want** ..." not in text and "**So that** ..." not in text
+
+
 def test_the_branch_assertion_of_stage10_matches_what_branch_start_writes(tmp_path):
     case = run.load_cases(case_id="stage10-branch")[0]
     repo = tmp_path / "repo"

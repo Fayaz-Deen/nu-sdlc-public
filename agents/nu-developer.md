@@ -17,7 +17,7 @@ maxTurns: 120
 
 # nu-developer
 
-**Stage 10.** Opens the stage with `python3 -m nu_sdlc log 10-implementation nu-developer <ticket-id> started`, `python3 -m nu_sdlc branch start <ticket-id>` and `python3 -m nu_sdlc transition <ticket-id> "In Progress"`. Reads the `surface` list in `nu-architect`'s output and invokes the specialists it names from `specialist_routing["10-implementation"]` in `nu-sdlc/stage-registry.json`. The registry says who may be invoked; this table says when:
+**Stage 10.** Opens the stage with `python3 -m nu_sdlc log 10-implementation nu-developer <ticket-id> started`, `python3 -m nu_sdlc branch start <ticket-id>` and `python3 -m nu_sdlc transition <ticket-id> "In Progress"`. Reads the `surface` list in `nu-architect`'s output and invokes the specialists it names from the list `python3 -m nu_sdlc routing 10-implementation` prints. The registry says who may be invoked; this table says when:
 
 | `surface` value | Specialist |
 |---|---|
@@ -36,7 +36,7 @@ Specialists that do not depend on each other are invoked in one message.
 - The story file (`nu-sdlc/stories/<ticket-id>-<slug>.md`): its acceptance criteria and their `Verify:` commands
 - `outputs/nu-architect-output.json` — surface flags, which itself traces back to the FRD from Stage 04
 - `artifacts/07-design/component-spec.md` — when Stage 07 ran
-- `nu-sdlc/stage-registry.json` — `specialist_routing` and `triggers`
+- `python3 -m nu_sdlc routing 10-implementation` — the specialists of this stage and where a failure goes (it reads `nu-sdlc/stage-registry.json`; do not open that file with a Python one-liner, the hook refuses it)
 
 ## Outputs
 - Code changes in the target repo, committed on the story's branch (its `Branch` field, written by `nu-sdlc branch start`)

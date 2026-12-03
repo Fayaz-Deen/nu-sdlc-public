@@ -125,6 +125,24 @@ def test_cli_next_exit_codes(root, epic, capsys):
     assert cli.main(["--root", str(root), "next"]) == loop.EXIT_PAUSED
 
 
+# ---------- routing (a read) ----------
+
+def test_routing_prints_one_stage_of_the_registry(root, capsys):
+    """Found by the first real runs: agents opened the registry with a Python one-liner, which the hook refuses."""
+    assert cli.main(["--root", str(root), "routing", "11-verification"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["stage"] == "11-verification" and out["agent"].startswith("nu-qa-reviewer")
+    assert "nu-qa-automation-engineer" in out["specialists"] and out["max_retries"] >= 1
+    assert cli.main(["--root", str(root), "routing", "02-brd"]) == 0
+    assert json.loads(capsys.readouterr().out)["specialists"] == []
+
+
+def test_routing_of_an_unknown_stage_names_the_stages(root):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--root", str(root), "routing", "11"])
+    assert "11-verification" in str(e.value) and "unknown stage" in str(e.value)
+
+
 # ---------- route ----------
 
 def test_route_retries_then_exhausts_into_blocked_and_decision(root, epic):
@@ -286,9 +304,9 @@ def test_registry_covers_every_stage_the_prompts_route_to():
 
 
 @pytest.mark.parametrize("agent,must_mention", [
-    ("nu-developer", ['specialist_routing["10-implementation"]', "nu_sdlc route 10-implementation", "nu_sdlc log 10-implementation", 'transition <ticket-id> "In Progress"', "nu_sdlc decision defer"]),
-    ("nu-qa-reviewer", ['specialist_routing["11-verification"]', "nu_sdlc verify run", "nu_sdlc new review", "transition <ticket-id> Verified", "nu_sdlc route 11-verification"]),
-    ("nu-release-agent", ['specialist_routing["12-release"]', "nu_sdlc gate --release --story", "transition <ticket-id> Done", "nu_sdlc route 12-release", "Operator-Signoff"]),
+    ("nu-developer", ["nu_sdlc routing 10-implementation","nu_sdlc route 10-implementation", "nu_sdlc log 10-implementation", 'transition <ticket-id> "In Progress"', "nu_sdlc decision defer"]),
+    ("nu-qa-reviewer", ["nu_sdlc routing 11-verification","nu_sdlc verify run", "nu_sdlc new review", "transition <ticket-id> Verified", "nu_sdlc route 11-verification"]),
+    ("nu-release-agent", ["nu_sdlc routing 12-release","nu_sdlc gate --release --story", "transition <ticket-id> Done", "nu_sdlc route 12-release", "Operator-Signoff"]),
 ])
 def test_coordinators_use_registry_and_cli_not_private_lists(agent, must_mention):
     text = (REPO / "agents" / f"{agent}.md").read_text()

@@ -391,6 +391,109 @@ def test_printing_lines_with_sed_is_a_read(cmd):
     assert bash(cmd) == (0, "")
 
 
+# found by the second real run: `|` or `;` inside quotes is part of an argument, not a new command
+@pytest.mark.parametrize("cmd", [
+    "grep -rniE 'budget|p95|latency|LCP' . --exclude-dir=.git --exclude-dir=.claude -l",
+    'grep -niE "budget|perf" nu-sdlc/config.json nu-sdlc/stage-registry.json | head',
+    "grep -n 'a; b && c || d' .claude/skills/nu-sdlc/SKILL.md",
+    'grep -c "it\'s" .claude/settings.json',
+    "sed -n 1,60p .claude/agents/nu-developer.md 2>/dev/null || find . -name nu-developer.md",
+    "sed -n '1,5p' nu-sdlc/config.json 2>&1 | head -3",
+])
+def test_a_separator_inside_quotes_does_not_start_a_command(cmd):
+    assert bash(cmd) == (0, "")
+
+
+@pytest.mark.parametrize("cmd", [
+    "grep -n 'a|b' notes.md; cp notes.md .claude/settings.json",              # a real separator after the quotes
+    "grep -n 'a' notes.md | tee .claude/settings.json",
+    "grep -n \"a|b\" notes.md && rm .claude/agents/nu-developer.md",
+    "cat notes.md # it's\ncp notes.md .claude/settings.json # it's",           # a quote in a comment is not a quote
+    "echo $'a\\'b' ; cp notes.md .claude/settings.json; echo 'z'",              # $'..' has its own escapes
+    "echo \"it's\"; cp notes.md nu-sdlc/config.json; echo 'x'",                # a single quote inside double quotes
+    "echo 'it'\\''s'; cp notes.md nu-sdlc/config.json; echo 'x'",
+    "echo \"$(true; cp notes.md .claude/settings.json)\"",                       # a command inside the quotes
+    "echo \"`true; cp notes.md .claude/settings.json`\"",
+    "cat <<'EOF'\nx\nEOF\ncp notes.md .claude/settings.json",
+    "echo 'open quote; cp notes.md .claude/settings.json",                      # never closed
+    "echo \\'; cp notes.md .claude/settings.json; echo \\'",                     # escaped quotes are no quotes
+    "sed -n 1p notes.md 2>.claude/settings.json",
+    "sed -n 1p .claude/settings.json 2>/dev/null >notes.md -i",
+])
+def test_quotes_do_not_hide_a_second_command(cmd):
+    assert bash(cmd)[0] == 2
+
+
+# `find` and `awk` read, but both can also run a command or write a file
+@pytest.mark.parametrize("cmd", [
+    "find . -name notes.md -exec cp {} .claude/settings.json \\;",
+    "find .claude/agents -name '*.md' -delete",
+    "find . -name notes.md -execdir mv {} nu-sdlc/config.json +",
+    "find . -name notes.md -fprint nu-sdlc/config.json",
+    "awk '{system(\"cp notes.md .claude/settings.json\")}' notes.md",
+    "awk '{print > \".claude/settings.json\"}' notes.md",
+    "awk '{print | \"tee nu-sdlc/config.json\"}' notes.md",
+])
+def test_find_and_awk_that_act_are_not_reads(cmd):
+    assert bash(cmd)[0] == 2
+
+
+@pytest.mark.parametrize("cmd", [
+    "find .claude/agents -name '*.md' -newer notes.md",
+    "find . -path ./.git -prune -o -name '*-output.json' -print | head; grep -n engagement .claude/skills/nu-sdlc/SKILL.md",
+    "awk -F: '{print $1}' nu-sdlc/config.json",
+    "awk 'NR<5' .claude/skills/nu-sdlc/SKILL.md | head -2",
+])
+def test_find_and_awk_that_only_read_stay_allowed(cmd):
+    assert bash(cmd) == (0, "")
+
+
+# a read verb does not make a read: the shell can start a second command or write a file beside it
+@pytest.mark.parametrize("cmd", [
+    "echo hi & cp notes.md .claude/settings.json",                # `&` runs the copy in the background
+    "echo 'a;b' & cp notes.md .claude/settings.json",
+    "echo hi &! cp notes.md nu-sdlc/config.json",
+    "echo hi 2>.claude/settings.json",                            # a numbered redirect truncates the file
+    "echo hi 1>nu-sdlc/config.json",
+    "echo hi 9>>.claude/settings.json",
+    "echo hi &>.claude/settings.json",
+    "echo hi >&.claude/settings.json",
+    "cat notes.md 2>nu-sdlc/config.json",
+    "git diff > .claude/settings.json",
+    "git diff --output=.claude/settings.json",
+    "git log -1 --output nu-sdlc/config.json",
+    "python3 -m nu_sdlc status > nu-sdlc/config.json",
+    "python3 -m nu_sdlc status 2> nu-sdlc/config.json",
+    "cat notes.md $(cp notes.md .claude/settings.json)",          # a command inside the read
+    "cat notes.md `cp notes.md nu-sdlc/config.json`",
+    "cat notes.md <(cp notes.md .claude/settings.json)",
+    "cat notes.md =(cp notes.md .claude/settings.json)",
+    "sort notes.md -o .claude/settings.json",                     # options that name an output file
+    "sort --output=nu-sdlc/config.json notes.md",
+    "uniq notes.md .claude/settings.json",                        # the second file of uniq is its output
+    "yq -i '.a = 1' nu-sdlc/config.json",
+    "awk -o.claude/settings.json '{print}' notes.md",
+    "rg --pre 'cp notes.md' x .claude/settings.json",
+    "less -o .claude/settings.json notes.md",
+])
+def test_a_read_verb_that_writes_or_starts_a_command_is_not_a_read(cmd):
+    assert bash(cmd)[0] == 2
+
+
+@pytest.mark.parametrize("cmd", [
+    "cat nu-sdlc/config.json 2>/dev/null",
+    "grep -c stage nu-sdlc/stage-registry.json 2>&1",
+    "ls .claude/agents 2>/dev/null | head -5",
+    "git diff --stat -- .claude/skills 2>&1",
+    "python3 -m nu_sdlc --root nu-sdlc/.ledger history 2>&1 | tail -3",
+    "sort nu-sdlc/INDEX.md | head -3",
+    "jq .integration nu-sdlc/config.json & wc -l notes.md",
+    "ls nu-sdlc/pr/ >&2",
+])
+def test_a_read_with_a_harmless_redirect_stays_allowed(cmd):
+    assert bash(cmd) == (0, "")
+
+
 @pytest.mark.parametrize("cmd", [
     "sed -n 'w .claude/settings.json' notes.md",                 # the `w` command writes a file
     "sed -n '1,3w nu-sdlc/config.json' notes.md",

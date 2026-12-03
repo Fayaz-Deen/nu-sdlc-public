@@ -57,6 +57,9 @@ ASSERTIONS = ("file_exists", "pattern_present", "pattern_absent", "command_exit"
 ALLOWED_TOOLS = "Bash,Read,Write,Edit,Glob,Grep,Agent,Skill"
 NU = f"{shlex.quote(sys.executable)} -m nu_sdlc"
 GIT = "git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false"
+# a story made by the runner reads like one Stage 06 wrote: no `...` left for an agent to puzzle over
+STORY_BODY = ("**As a** maintainer of the sample app\n**I want** the change the title names\n"
+              "**So that** the acceptance criteria below hold")
 
 Case = dict[str, Any]
 Runner = Callable[[Case, str, Path], str]
@@ -129,7 +132,7 @@ def prepare(case: Case, workdir: Path) -> str | None:
         spec = case["story"]
         epic = artifacts.new_artifact(workdir, "epic", f"Eval {case['id']}")
         story = artifacts.new_artifact(workdir, "story", spec["title"], fields={"Epic": epic.id, "Tier": spec["tier"]},
-                                       acs=[(text, verify) for text, verify in spec["acs"]])
+                                       acs=[(text, verify) for text, verify in spec["acs"]], body=STORY_BODY)
         index.write(workdir)
         story_id = story.id
     for command in case.get("setup", []):

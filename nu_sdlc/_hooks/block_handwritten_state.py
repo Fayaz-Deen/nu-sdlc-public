@@ -93,7 +93,7 @@ _SELF_MODIFY_PATH = re.compile(r"\.claude(?:/(?:settings(?:\.local)?\.json|agent
 _CLI_OWNED_PATH = re.compile(r"nu-sdlc/(?:INDEX\.md|config\.json|decisions\.jsonl|stage-registry\.json|baseline\.json|\.ledger\b|pr/|\*)")
 _READ_ONLY_VERBS = {
     "cat", "less", "more", "head", "tail", "grep", "rg", "egrep", "fgrep", "ls", "find", "wc", "diff",
-    "stat", "file", "jq", "yq", "md5sum", "sha256sum", "sort", "uniq", "cut", "awk", "tr", "echo",
+    "stat", "file", "jq", "yq", "md5sum", "sha256sum", "sort", "cut", "awk", "tr", "echo",
     "printf", "test", "[", "true", "cd", "pwd", "which", "type", "python3", "python",
 }
 _READ_ONLY_GIT = {"diff", "log", "status", "show", "blame", "ls-files"}
@@ -104,13 +104,68 @@ _READ_ONLY_GIT = {"diff", "log", "status", "show", "blame", "ls-files"}
 # is a short list of safe characters and never starts with `-`: GNU sed takes an option after the
 # file names, and `&`, `$(` or a backtick would start a second command.
 _SED_PRINT = re.compile(r"sed\s+-n\s+(?:'(?:\d+|\$)(?:,(?:\d+|\$))?p'|\d+(?:,\d+)?p)"
-                        r"(?:\s+(?!-)[\w./*@%+,:~-]+)+")
-_SEGMENT_SPLIT = re.compile(r"\s*(?:&&|\|\||[;|\n])\s*")
+                        r"(?:\s+(?!-)[\w./*@%+,:~-]+)+(?:\s+2>(?:/dev/null|&1))?")
+_SEGMENT_SPLIT = re.compile(r"\s*(?:&&|\|\||[;|\n]|(?<![>&])&(?![>&]))\s*")
 _PY_WRITE = re.compile(r"open\([^)]*['\"](?:w|a|x|r\+|w\+|a\+)['\"]|write_text|write_bytes|shutil\.|os\.(?:remove|unlink|rename|replace|truncate)|Path\([^)]*\)\.(?:unlink|rename|replace)")
 
 
+_SEPARATOR = re.compile(r"&&|\|\||[;|\n]|(?<![>&])&(?![>&])")   # a lone `&` starts a second command too
+# With any of these the shell does not read quotes the plain way: a command inside the quotes
+# (`$(`, a backtick), `$'..'` with its own escapes, a heredoc body, a comment that may hold a quote.
+_NOT_PLAIN_QUOTING = re.compile(r"\$\(|`|\$'|<<|#")
+# What makes a command that starts with a read verb more than a read. In any of them: a redirect
+# to a file (`2>file`, `&>file`; `2>&1` and `/dev/null` are no file) and a command the shell runs
+# inside it (`$(..)`, a backtick, `<(..)`, zsh `=(..)`). The guard cannot tell which file a
+# redirect names, so one redirect in a command that names a protected file is enough.
+_SHELL_ACTS = re.compile(r">{1,2}(?!>)(?!&\d)(?!\s*/dev/null(?:\s|$))|\$\(|`|[<=]\(")
+# Per verb: the options that run a command or name an output file. `uniq` is no read verb at all:
+# its second file is its output.
+_VERB_ACTS = {
+    "find": re.compile(r"\s-(?:exec|execdir|ok|okdir|delete|fprint\w*|fls)\b"),
+    "awk": re.compile(r"system|getline|[|>]|\s-(?:[opd]|-pretty-print|-profile|-dump-variables)"),
+    "sort": re.compile(r"\s(?:-\w*o|--output)"),
+    "yq": re.compile(r"\s(?:-\w*i|--in-?place)"),
+    "rg": re.compile(r"\s--(?:pre|hostname-bin)\b"),
+    "less": re.compile(r"\s(?:-\w*[oO]|--(?i:log-file))"),
+    "git": re.compile(r"\s--output\b"),
+}
+
+
+def _split_outside_quotes(cmd: str) -> list[str] | None:
+    """The command cut at the separators that stand outside quotes, so `grep 'a|b' file` is one
+    command. None when the quoting is not plain or a quote never closes: the caller then cuts at
+    every separator, which can only block more."""
+    if _NOT_PLAIN_QUOTING.search(cmd):
+        return None
+    parts, start, i, quote = [], 0, 0, ""
+    while i < len(cmd):
+        c = cmd[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                i += 1                      # an escaped character inside double quotes
+            elif c == quote:
+                quote = ""
+        elif c == "\\":
+            i += 1                          # an escaped character outside quotes, a quote included
+        elif c in "'\"":
+            quote = c
+        else:
+            m = _SEPARATOR.match(cmd, i)
+            if m:
+                parts.append(cmd[start:i])
+                start = i = m.end()
+                continue
+        i += 1
+    if quote:
+        return None
+    return parts + [cmd[start:]]
+
+
 def _segments(cmd: str) -> list[str]:
-    return [s for s in _SEGMENT_SPLIT.split(cmd) if s.strip()]
+    parts = _split_outside_quotes(cmd)
+    if parts is None:
+        parts = _SEGMENT_SPLIT.split(cmd)
+    return [s for s in parts if s.strip()]
 
 
 def _read_only_segment(seg: str) -> bool:
@@ -121,16 +176,18 @@ def _read_only_segment(seg: str) -> bool:
     if verb in ("sudo", "env", "time", "nice"):
         toks = toks[1:]
         verb = toks[0].rsplit("/", 1)[-1] if toks else ""
-    if verb == "git":
-        return len(toks) > 1 and toks[1] in _READ_ONLY_GIT
     if verb == "sed":
         return _SED_PRINT.fullmatch(seg.strip()) is not None
+    if _WRITE_IDIOM.search(seg) or _SHELL_ACTS.search(seg):   # `echo x > protected` is a write
+        return False
+    if verb in _VERB_ACTS and _VERB_ACTS[verb].search(seg):
+        return False
+    if verb == "git":
+        return len(toks) > 1 and toks[1] in _READ_ONLY_GIT
     if verb in ("python", "python3"):
         # the nu-sdlc CLI is allowed; any other python touching the path is a write until proven otherwise
         return bool(re.match(r"python3?\s+-m\s+nu_sdlc\b", seg.strip()))
-    if verb in ("echo", "printf") or verb in _READ_ONLY_VERBS:
-        return not _WRITE_IDIOM.search(seg)   # `echo x > protected` is a write
-    return False
+    return verb in _READ_ONLY_VERBS
 
 
 def _touches_protected_unsafely(cmd: str, path_re: re.Pattern) -> bool:

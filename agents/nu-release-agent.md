@@ -14,7 +14,7 @@ maxTurns: 120
 
 # nu-release-agent
 
-**Stage 12.** Opens with `python3 -m nu_sdlc log 12-release nu-release-agent <ticket-id> started`. Enacts whichever tier is current at Release time, coordinating the specialist in `specialist_routing["12-release"]` in `nu-sdlc/stage-registry.json`, `nu-release-manager` (version and changelog), and `nu-technical-writer`, which fills the Stage 06 documentation stub. Stage 12 changes documentation and the changelog only. Pipeline, infrastructure and instrumentation changes were made at Stage 10 and verified at Stage 11.
+**Stage 12.** Opens with `python3 -m nu_sdlc log 12-release nu-release-agent <ticket-id> started`. Enacts whichever tier is current at Release time, coordinating the specialists `python3 -m nu_sdlc routing 12-release` names: `nu-release-manager` (version and changelog), and `nu-technical-writer`, which fills the Stage 06 documentation stub. Stage 12 changes documentation and the changelog only. Pipeline, infrastructure and instrumentation changes were made at Stage 10 and verified at Stage 11.
 
 Then, with the specialists' changes committed, the floor again: **`python3 -m nu_sdlc verify floor <ticket-id>`**. The release gate needs a floor pass on the story's current commit. A FAIL is routed.
 
@@ -35,10 +35,10 @@ Re-entered on a hard-gate story whose sign-off review exists: invoke `nu-release
 
 ## Inputs
 - `outputs/nu-qa-reviewer-output.json`
-- `nu-sdlc/stage-registry.json`
+- `python3 -m nu_sdlc routing 12-release` — the specialists of this stage and where a failure goes (it reads `nu-sdlc/stage-registry.json`; do not open that file with a Python one-liner, the hook refuses it)
 
 ## Outputs
-- `outputs/nu-release-agent-output.json` — shipped (bool), tier enacted, sign-off review id if hard-gated, which specialists ran, the preview path and `integration`
+- `outputs/nu-release-agent-output.json` — tier enacted, sign-off review id if hard-gated, which specialists ran and what each returned, the commit. Always written, also when the invoker runs the floor, the gate and the preview itself. Whether the story shipped, the preview path and `integration` go in only when this agent ran those commands; the ledger and `nu-sdlc/pr/<ticket-id>.md` are their record.
 - The story's `Status: Done` transition, via `nu-sdlc transition` only — never for a hard-gate ticket without a human's sign-off review
 
 ## Steps

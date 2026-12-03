@@ -11,6 +11,9 @@ stub from the shipped diff) and, unless the story is hard-gate, `nu-release-mana
 bump and changelog entry), in one message. Stage 12 changes documentation and the changelog only:
 pipeline, infrastructure and instrumentation changes were made at Stage 10 and verified at
 Stage 11. Those changes are committed on the story's branch, `nu-sdlc gate` first.
+`nu-release-agent` writes `outputs/nu-release-agent-output.json` with what it and its specialists
+did, whoever runs the commands below. An output file is not a code change: do not tell an agent to
+skip it when you limit the agent to documentation and the changelog.
 
 Then the floor again, because the release gate needs a pass on the story's current commit:
 **`nu-sdlc verify floor <US-id>`**. A FAIL is routed: `nu-sdlc route 12-release <US-id> --note "floor: <reasons>"`.

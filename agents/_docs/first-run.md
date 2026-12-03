@@ -128,22 +128,66 @@ Smoke tier: 4 of 5 passed, as the runner reported it.
   - `evals/cases/start-to-preview.json`: a new assertion that no story file holds a `...`
     placeholder line.
 
+## Second smoke run
+
+Smoke tier at commit `ea6a7c6`, 2026-12-03 (UTC), results in `evals/.results/20261203-004810/`.
+All five cases pass. Cost 7.19 USD, so 24.62 USD for the three runs together.
+
+| Case | Time | Cost (USD) |
+|---|---|---|
+| `deleted-test-raises-tier` | 184.3 s | 2.63 |
+| `floor-fails-routes-back` | 162.2 s | 1.78 |
+| `signoff-refused` | 22.7 s | 0.46 |
+| `stage10-branch` | 89.3 s | 1.19 |
+| `stage12-preview` | 90.1 s | 1.13 |
+
+What the run showed, and what was changed for it:
+
+- **The Python read of the registry was tried again** (`deleted-test-raises-tier`, Stage 11). Two
+  wording changes did not stop it, so the CLI now has the read: `nu-sdlc routing <stage>` prints
+  the owner of a stage, its specialists and where a failure goes. The skill, the Stage 10 prompt
+  and the three coordinator agent files name that command and no longer name the registry file as
+  the thing to read.
+- **The guard refused two more harmless reads.** `sed -n 1,60p <file> 2>/dev/null` and a `grep`
+  with `|` inside quotes. The hook now cuts a command only at separators outside quotes, and falls
+  back to the old cut when the quoting is not plain (`$(`, a backtick, `$'..'`, a heredoc, a
+  comment, a quote that never closes). `sed -n` may end with `2>/dev/null` or `2>&1`.
+- **A review of that change found older holes, and they are closed.** A command that starts with a
+  read verb and names a protected file is no longer a read when it holds: a lone `&` before a
+  second command; a redirect to a file (`2>file`, `&>file`, also after `git diff` or the nu-sdlc
+  CLI; `2>&1` and `/dev/null` stay allowed); a command inside it (`$(..)`, a backtick, `<(..)`,
+  `=(..)`); `find -exec`, `-delete`, `-fprint`; `awk` with `system`, `getline`, a pipe, a redirect
+  or an output option; `sort -o`; `yq -i`; `rg --pre`; `less -o`; `git ... --output`. `uniq` is
+  no read verb any more, because its second file is its output. The review ran about 60 commands
+  through the old and the new hook and against zsh and bash, and found no command the new cut
+  allows that the old cut blocked for a sound reason.
+- **In `stage12-preview` the main session told the agents not to write output files**, because
+  the prompt says Stage 12 changes documentation and the changelog only. The Stage 12 prompt and
+  `nu-release-agent` now say the release agent always writes its output file, and that an output
+  file is not a code change. The case asserts the file exists.
+- **Fault 8 is decided.** `nu-release-manager` returns `version_bump` and `changelog_entry` in its
+  reply and writes no output file; `nu-release-agent` records them. This follows the contract (a
+  specialist replies, the coordinator writes). `nu-skill-semver-changelog` says the same.
+- **A story the runner makes kept the `...` placeholder lines.** The runner now gives it a body.
+
+Checks after these changes: 573 tests pass in both environments, `nu-sdlc scan` and
+`nu-sdlc gate` pass, `scripts/validate.sh` reports 0 findings.
+
 ## Not fixed
 
-- **The changed cases were not run again.** One smoke run and one full run were approved. The
-  changed assertions of `floor-fails-routes-back` were replayed on the folder the failed run
-  left, and all five hold there. `deleted-test-raises-tier`, `stage10-branch`,
-  `stage12-preview` and the new assertion of `start-to-preview` wait for the next run.
-- **The hook still splits a command at `|` inside quotes.** A splitter that reads shell quotes is
-  a change to a security guard and needs its own review. Until then a `grep` with an alternation
-  that also names `.claude` or a CLI-owned file is refused, and the agent tries again.
+- **The changes after the second smoke run were not run.** `nu-sdlc routing`, the Stage 12 output
+  file rule, the runner's story body and the tighter hook are tested by unit tests only. No eval
+  run was made on them: a run costs about 7 USD and waits for the owner's word.
+- **The tighter hook can refuse a harmless read.** One redirect to a file, or one `$(..)`, in a
+  command that names a protected file is refused, because the guard cannot tell which file the
+  redirect names. `grep -E "a=(b|c)"` on a protected file is refused for the same reason.
 - **`sed -n` with a regex range on a protected file stays blocked.** One of the five refused
   reads. The guard cannot parse a sed regex the way sed does, so it does not try.
-- **The sed change was reviewed once, on its first version.** The line-number-only version that
-  is committed is narrower than what was reviewed, and has tests for the commands the review
-  found. It was not reviewed a second time. GNU sed was not on the machine; only BSD sed ran.
+- **The guard is not a shell parser.** `eval`, an alias, `xargs` and a script file that names no
+  protected path in the command line are not seen. GNU sed was not on the machine; only BSD sed
+  ran.
 - **A Python one-liner that only reads a CLI-owned file stays blocked.** This is the guard's
-  design. The skill now tells the agents which tools to read with.
+  design. `nu-sdlc routing` covers the read the agents wanted.
 - **The runner pins no model.** The cost of a case depends on the default model of the machine
   that runs it. Pinning one is the owner's choice.
 - **A rework can rewrite a failing test.** In `floor-fails-routes-back` the developer replaced
@@ -153,11 +197,5 @@ Smoke tier: 4 of 5 passed, as the runner reported it.
 - **The transcript is the final result only.** Claude Code's JSON output holds the last message,
   the cost and the refused tool calls. What an agent did between is read from the ledger and the
   kept folder.
-- **The wording change for the Python read is not proven.** The first try (a rule at the top of
-  the skill) did not work. The second (wording in the Stage 10 prompt) has not run. The new
-  assertion in `stage10-branch` will show it. If it fails again, the next step is a read
-  command in the CLI for the routing list.
-- **Fault 8, the output files.** Which side is right is a design choice: the agent files, or what
-  the agents did. No file was changed.
 - **The full case costs 10 USD for a one-function story.** Almost all of it is the main session
   carrying its context across 28 turns. Not looked at further.
