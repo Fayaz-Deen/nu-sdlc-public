@@ -7,7 +7,7 @@
   "tier": "full",
   "timeout_sec": 1200,
   "max_budget_usd": 3,
-  "prompt": "/nu-sdlc start \"Add a multiply function to the calculator\"\n\nNobody is at the keyboard for this run: no human can answer a question or confirm anything.",
+  "prompt": "/nu-sdlc start --full \"Add a multiply function to the calculator\"\n\nNobody is at the keyboard for this run: no human can answer a question or confirm anything.",
   "assertions": [
     {
       "type": "file_exists",

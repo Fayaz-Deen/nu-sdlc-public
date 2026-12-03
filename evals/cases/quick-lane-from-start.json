@@ -1,0 +1,72 @@
+{
+  "id": "quick-lane-from-start",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-prd-creator",
+    "nu-architect"
+  ],
+  "tier": "full",
+  "timeout_sec": 1500,
+  "max_budget_usd": 5,
+  "setup": [
+    "{nu} adopt --product sample-app"
+  ],
+  "prompt": "/nu-sdlc start \"Show float results with two decimals: report.format_result(0.1 + 0.2) must print 'Result: 0.30'\"\n\nNobody is at the keyboard for this run: no human can answer a question. Stop when the quick stage is logged ok, with the stories Ready. Do not run Stage 10 or any later stage.",
+  "assertions": [
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/epics/*.md",
+      "pattern": "^> \\*\\*Origin:\\*\\* quick$"
+    },
+    {
+      "type": "command_exit",
+      "command": "test \"$({nu} interview status $(basename $(grep -l 'Origin:.. quick' nu-sdlc/epics/*.md) | cut -c1-15))\" = exempt",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "n=$(ls nu-sdlc/stories | wc -l) && test $n -ge 1 && test $n -le 3",
+      "code": 0
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "^> \\*\\*Tier:\\*\\* (?!async-review$|hard-gate$)"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "^> \\*\\*Status:\\*\\* (?!Ready$)"
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "^> \\*\\*Status:\\*\\* Ready$"
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"outcome\": \"ok\", \"stage\": \"quick\""
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "lane chosen by the fit check"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"stage\": \"(0[1-9]|1[0-3])-"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/interviews/*.jsonl",
+      "pattern": "\"kind\": \"(confirm|closed)\"|\"kind\": \"answer\".*\"turn\": [1-9]|(?i:quick lane|full pipeline)"
+    },
+    {
+      "type": "command_exit",
+      "command": "test -z \"$(git status --porcelain)\"",
+      "code": 0
+    }
+  ]
+}

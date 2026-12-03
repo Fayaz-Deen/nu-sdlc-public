@@ -224,6 +224,8 @@ def test_registry_triggers_are_bounded_and_point_at_real_agents():
     ("01-clarify", ["nu-sdlc new epic", "nu-sdlc log 01-clarify", "nu-sdlc decision defer", "nu-sdlc interview record", "nu-sdlc interview confirm", "nu-sdlc interview close", "one question per message"]),
     ("02-brd", ["nu-sdlc interview status", "nu-sdlc log 02-brd", "engagement_name"]),
     ("hotfix", ["--field Origin=hotfix", "--tier async-review", "nu-sdlc route hotfix"]),
+    ("quick", ["--field Origin=quick", "--tier async-review", "nu-sdlc route quick", "nu-sdlc log quick", "at most 3 stories",
+               "/nu-sdlc start --full", "lane chosen by <the command | the fit check>"]),
     ("run-parallel", ["nu-sdlc next --parallel", "nu-sdlc release-claim", "NU_SDLC_STATE"]),
     ("03-prd", ["nu-sdlc log 03-prd"]),
     ("04-frd", ["nu-sdlc log 04-frd", "outputs/nu-prd-creator-output.json"]),
@@ -247,6 +249,16 @@ def test_skill_defines_run_loop_and_human_boundary():
     for needle in ("/nu-sdlc run", "nu-sdlc next", "nu-sdlc route", "nu-sdlc history --limit 20",
                    "nu-sdlc decision resolve", "nu-sdlc signoff", "nu-sdlc pause", "max_stories_per_run"):
         assert needle in text, needle
+
+
+def test_the_fit_check_takes_the_lane_and_no_human_is_asked():
+    """The owner's rule: from a one-line request the tool decides the lane; `start --full` forces the full pipeline."""
+    workflow = REPO / "skills" / "enterprise-skills" / "nu-sdlc-workflow"
+    skill, quick = (workflow / "SKILL.md").read_text(), (workflow / "stages" / "quick.md").read_text()
+    assert "start [--full]" in skill and "/nu-sdlc start --full" in skill
+    for text in (skill, quick):
+        assert "the quick lane or the full pipeline" not in text and "lane is the human's choice" not in text
+        assert "asks no question about the lane" in text
 
 
 def test_release_gate_scoped_to_one_story(root, epic, git):

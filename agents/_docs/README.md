@@ -8,7 +8,7 @@
 |---|---|---|
 | `nu-interviewer` | 01 (Clarify, always run) | Proposes the next batch of interview questions for a new request; names the areas a business-context file already answers |
 | `nu-business-analyst` | 00 (as-is documents), 04 (FRD edge cases) | Writes the as-is product and requirements documents; lists FRD edge cases |
-| `nu-prd-creator` | 02 (BRD), 03 (PRD), 04 (FRD), 06 (Tickets, co-owner) | Drafts all three requirements documents automatically |
+| `nu-prd-creator` | 02 (BRD), 03 (PRD), 04 (FRD), 06 (Tickets, co-owner), quick (owner) | Drafts all three requirements documents automatically; scopes a small request in the quick workflow |
 | `nu-security-architect` | 05 (conditional), 09 (conditional) | Threat-models work at async-review tier or above |
 | `nu-compliance-reviewer` | 05 (conditional), 11 (conditional specialist) | Privacy review of the design and the built change when the work touches personal data |
 | `nu-architect` | 00, 05, 08, 09 | Assigns autonomy tier; owns per-ticket dependency/planning |
@@ -81,4 +81,4 @@
 
 ---
 
-Stage 01 always runs: `nu-interviewer` proposes the questions and the human answers them, one question per message, until the read-back is confirmed and `nu-sdlc interview close` passes. Stages 02–06 then run automatically, with no manual document authoring in between; `nu-prd-creator` drafts the BRD, PRD, and FRD itself. Stage 07 runs only for UI-surfaced tickets. Stages 08–12 then run per ticket, gated only where the tier `nu-architect` assigned actually requires a human. Stage 13 runs on demand; a finding is deferred to a human, who may open a new engagement at Stage 01.
+In the full pipeline Stage 01 always runs (a hotfix or quick epic is exempt): `nu-interviewer` proposes the questions and the human answers them, one question per message, until the read-back is confirmed and `nu-sdlc interview close` passes. Stages 02–06 then run automatically, with no manual document authoring in between; `nu-prd-creator` drafts the BRD, PRD, and FRD itself. Stage 07 runs only for UI-surfaced tickets. Stages 08–12 then run per ticket, gated only where the tier `nu-architect` assigned actually requires a human. Stage 13 runs on demand; a finding is deferred to a human, who may open a new engagement at Stage 01.

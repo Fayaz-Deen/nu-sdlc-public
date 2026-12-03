@@ -34,5 +34,5 @@ If an agent returns nothing usable (no research source at all, or fewer than two
 
 `nu-sdlc log discover nu-product-manager <EP-id> ok --note "<n> options, choice deferred"`. Report
 the path of the one-pager and the open decision, then stop. When the human has answered, the human
-runs `/nu-sdlc start "<the chosen option>"`; that engagement starts at Stage 01 with its own epic
-and no inherited tier. An answer of `none` ends the discovery.
+runs `/nu-sdlc start "<the chosen option>"`; that engagement is sized like any other request (the
+fit check, then the quick lane or Stage 01), with its own epic and no inherited tier. An answer of `none` ends the discovery.

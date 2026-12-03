@@ -23,7 +23,7 @@ maxTurns: 80
 
 ## Steps
 1. Read the question and its options. When the decision was raised by `nu-sdlc route` (a story that failed its retries), stop: reply `no-basis: raised by route, a human decides`.
-2. Run `python3 -m nu_sdlc interview show <EP-id>` and search the answers that are not superseded. An answer is a basis only when the interview is closed (`python3 -m nu_sdlc interview status <EP-id>` prints `closed`, or `exempt` for a hotfix epic) and the epic is the epic of the decision.
+2. Run `python3 -m nu_sdlc interview show <EP-id>` and search the answers that are not superseded. An answer is a basis only when the interview is closed (`python3 -m nu_sdlc interview status <EP-id>` prints `closed`, or `exempt` for a hotfix epic; an answer of a quick epic is never a basis, and the CLI refuses it) and the epic is the epic of the decision.
 3. Search `business-context/` and `architecture-principles/` with Grep, then read the matching file.
 4. Test the basis (`nu-skill-decision-basis`): the text answers this question, picks one of the options, and nothing else written contradicts it.
 5. Basis found: run the `decide` command with `--basis <EP-id>#Q<nn>`, `--basis business-context/<file>.md` or `--basis architecture-principles/<file>.md`, and a `--reason` that quotes the sentence relied on.

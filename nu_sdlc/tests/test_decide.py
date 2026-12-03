@@ -10,8 +10,8 @@ def epic(repo):
     return artifacts.new_artifact(repo, "epic", "Add refunds").id
 
 
-def _story(repo, epic):
-    return artifacts.new_artifact(repo, "story", "Refund a full order", fields={"Epic": epic, "Tier": "autonomous"},
+def _story(repo, epic, tier="autonomous"):
+    return artifacts.new_artifact(repo, "story", "Refund a full order", fields={"Epic": epic, "Tier": tier},
                                   acs=[("A refund is recorded", "shell true")]).id
 
 
@@ -111,9 +111,19 @@ def test_decide_refuses_an_answer_the_human_has_not_confirmed(repo, epic, open_d
 
 def test_decide_takes_a_triage_answer_of_a_hotfix_epic(repo):
     hotfix = artifacts.new_artifact(repo, "epic", "Checkout is down", fields={"Origin": "hotfix"}).id
-    question = decisions.defer(repo, _story(repo, hotfix), "Roll back or fix forward?", ["roll back", "fix forward"])["id"]
+    question = decisions.defer(repo, _story(repo, hotfix, "async-review"), "Roll back or fix forward?", ["roll back", "fix forward"])["id"]
     interview.record(repo, hotfix, "constraints", "Roll back or fix forward?", "Roll back first")
     assert _decide(repo, question, f"{hotfix}#Q01", answer="roll back")["answer"] == "roll back"
+
+
+def test_decide_refuses_an_answer_of_a_quick_epic(repo):
+    """A quick epic has no read-back and no close, so no human confirmed its answers. A session
+    could record one at any time; it is not a basis."""
+    quick = artifacts.new_artifact(repo, "epic", "Fix the footer year", fields={"Origin": "quick"}).id
+    question = decisions.defer(repo, _story(repo, quick, "async-review"), "Two digits or four?", ["two", "four"])["id"]
+    interview.record(repo, quick, "scope", "Two digits or four?", "Four")
+    with pytest.raises(SystemExit, match="quick epic"):
+        _decide(repo, question, f"{quick}#Q01", answer="four")
 
 
 def test_decide_refuses_a_decision_that_is_not_open(repo, epic, open_decision):

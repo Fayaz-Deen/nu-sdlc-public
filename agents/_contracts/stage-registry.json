@@ -12,7 +12,7 @@
   ],
   "stages": [
     {"stage": "00-adopt", "level": "engagement", "agent": "nu-architect + nu-business-analyst + nu-technical-writer", "gate": "runs once per existing codebase, before any `start`; `nu-sdlc adopt` writes the baseline, the agents write the as-is documents; in-flight stories take precedence in `nu-sdlc next`"},
-    {"stage": "01-clarify", "level": "engagement", "agent": "nu-interviewer", "gate": "always run — the interview; `nu-sdlc interview close` must succeed before Stage 02 (a hotfix epic is exempt)"},
+    {"stage": "01-clarify", "level": "engagement", "agent": "nu-interviewer", "gate": "always run — the interview; `nu-sdlc interview close` must succeed before Stage 02 (a hotfix or quick epic is exempt)"},
     {"stage": "02-brd", "level": "engagement", "agent": "nu-prd-creator", "gate": "none — drafted automatically"},
     {"stage": "03-prd", "level": "engagement", "agent": "nu-prd-creator", "gate": "none — derived automatically from the BRD"},
     {"stage": "04-frd", "level": "engagement", "agent": "nu-prd-creator + nu-business-analyst", "gate": "none — derived automatically from the PRD"},
@@ -48,12 +48,14 @@
     "13-observe": {"on_new_work_item": "nu-prd-creator"},
     "discover": {"on_fail": "nu-product-manager", "max_retries": 1},
     "hotfix": {"on_fail": "nu-incident-commander", "max_retries": 1},
+    "quick": {"on_fail": "nu-prd-creator", "max_retries": 1},
     "maintain": {"on_fail": "nu-dependency-engineer", "max_retries": 1}
   },
   "workflows_doc": "Commands of the workflow skill that are not numbered stages. Each logs under its own key against its epic. The main session invokes these agents; `nu-decision-maker` is invoked after any stage that left an open decision.",
   "workflows": {
     "discover": {"agent": "nu-product-manager", "specialists": ["nu-market-researcher", "nu-estimator"]},
     "hotfix": {"agent": "nu-incident-commander", "specialists": ["nu-architect"]},
+    "quick": {"agent": "nu-prd-creator", "specialists": ["nu-architect"]},
     "maintain": {"agent": "nu-dependency-engineer", "specialists": ["nu-architect"]},
     "run-parallel": {"agent": "nu-integrator", "specialists": []},
     "decide": {"agent": "nu-decision-maker", "specialists": []}

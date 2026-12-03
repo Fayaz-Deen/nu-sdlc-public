@@ -1,6 +1,6 @@
 ---
 name: nu-prd-creator
-description: Drafts the BRD (Stage 02), the PRD (Stage 03) and the FRD (Stage 04) from a one-line request, and opens the tickets at Stage 06. Runs for every epic, including one opened after a Stage 13 finding.
+description: Drafts the BRD (Stage 02), the PRD (Stage 03) and the FRD (Stage 04) from a one-line request, and opens the tickets at Stage 06. Runs for every epic, including one opened after a Stage 13 finding. Scopes a small request in the quick workflow.
 tools:
   - Read
   - Write
@@ -26,6 +26,8 @@ Owns requirements authoring end to end. Given a one-line request, the relevant `
 3. **FRD** (Functional Requirements, Stage 04) — concrete behavior: inputs, outputs, and known edge cases, derived from the PRD and `nu-business-analyst`'s edge-case pass, concrete enough for `nu-architect` to size.
 
 Once Architecture (Stage 05) has assigned a tier, this agent also co-owns Stage 06 (Tickets) with `nu-tech-lead`, producing the traceability mappings and opening the tickets themselves.
+
+**Quick workflow (`quick "<request>"`).** Invoked before any epic exists. It writes no document, opens nothing and invokes no other agent. It reads the request, the `business-context/` files and the code and returns in its reply: the fit check of `stages/quick.md` line by line, at most 3 stories (title, body, the files it changes, EARS criteria and their `Verify:` commands, and whether it touches personal data, public client commerce logic or data leaving the system of record), and at most 4 questions only a human can answer, each with options and its interview area. A line it cannot show to hold from the request and the code fails. When a line fails or a fourth story is needed, it returns `not quick: <the line>` and no stories. The main session opens the epic and the stories. When blocked in this workflow it returns `blocked` with the reason; the main session runs `nu-sdlc route quick`.
 
 ## Inputs
 - The one-line request, `engagement_name`, the target `business-context/` file(s) and, when `nu-sdlc/baseline.json` exists, `artifacts/00-adopt/as-is-*.md`, all passed in the invocation

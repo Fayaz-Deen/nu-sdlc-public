@@ -21,16 +21,17 @@ import re
 from pathlib import Path
 
 from . import human, install, memory
-from .artifacts import find, state_root, today
+from .artifacts import SHORT_PATH_ORIGINS, find, state_root, today
 from .decisions import _locked
 
 AREAS = ("users", "scope", "data", "security", "quality", "success", "constraints", "out-of-scope")
 CAP = 40
 STAGE = "01-clarify"
 AGENT = "nu-interviewer"
-EXEMPT_ORIGIN = "hotfix"
+EXEMPT_ORIGINS = SHORT_PATH_ORIGINS   # a few recorded questions in place of the interview
 NEXT_STAGE = "02-brd"
-SKIPPED_BY_HOTFIX = ("02-brd", "03-prd", "04-frd")   # the stages no hotfix epic enters
+# the stages no hotfix or quick epic enters
+SKIPPED_BY_EXEMPT = ("02-brd", "03-prd", "04-frd", "05-architecture", "06-tickets")
 # the fields a row of each kind must carry; a row that lacks one stops the command
 _FIELDS = {"answer": ("id", "area", "question", "answer"), "cover": ("area", "by"), "confirm": ("by",), "closed": ()}
 _CONTEXT_FILE = re.compile(r"(business-context|architecture-principles)/[a-z0-9]+(?:-[a-z0-9]+)*\.md")
@@ -141,9 +142,10 @@ def state(root: Path, epic_id: str) -> dict:
 
 def status(root: Path, epic_id: str) -> str:
     """What Stage 02 asks before it starts: `closed`, `open`, or `exempt`. A hotfix epic
-    (`Origin: hotfix`) has triage questions in place of the interview and is exempt."""
+    (`Origin: hotfix`) and a quick epic (`Origin: quick`) have a few recorded questions in place
+    of the interview and are exempt."""
     _require_epic(root, epic_id)
-    if find(root, epic_id).fields.get("Origin") == EXEMPT_ORIGIN:
+    if find(root, epic_id).fields.get("Origin") in EXEMPT_ORIGINS:
         return "exempt"
     return "closed" if state(root, epic_id)["closed"] else "open"
 
@@ -153,11 +155,12 @@ def log_problem(root: Path, stage: str, artifact_id: str, outcome: str) -> str |
     from the ledger: its `ok` is written by `close` only, and Stage 02 waits for it."""
     if stage == STAGE and outcome == "ok":
         return f"`{STAGE} ok` is written by `nu-sdlc interview close`, never by hand"
-    if stage not in SKIPPED_BY_HOTFIX or outcome != "started" or find(root, artifact_id).kind != "epic":
+    if stage not in SKIPPED_BY_EXEMPT or outcome != "started" or find(root, artifact_id).kind != "epic":
         return None
     word = status(root, artifact_id)
     if word == "exempt":
-        return (f"{artifact_id} is a hotfix epic; a hotfix epic skips Stages 02 to 04. A request that needs a "
+        origin = find(root, artifact_id).fields["Origin"]
+        return (f"{artifact_id} is a {origin} epic; a {origin} epic skips Stages 02 to 06. A request that needs a "
                 "BRD is a new epic with an interview")
     if word == "open" and stage == NEXT_STAGE:
         return (f"the interview of {artifact_id} is open; Stage 02 starts after `nu-sdlc interview close` "

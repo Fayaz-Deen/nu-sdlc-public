@@ -1,6 +1,6 @@
 # Hotfix — a production problem, fixed on the short path
 
-`/nu-sdlc hotfix "<problem>"` skips Stages 02 to 04. It does not skip the tier, the review, the
+`/nu-sdlc hotfix "<problem>"` skips Stages 02 to 06. It does not skip the tier, the review, the
 verify floor, the release gate or the sign-off.
 
 `nu-sdlc new epic "<problem>" --field Origin=hotfix` and use the id it prints as `<EP-id>`. The

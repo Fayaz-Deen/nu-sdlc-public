@@ -180,13 +180,49 @@ def test_stage_02_cannot_start_on_an_open_interview(repo, epic):
     assert _log(repo, "02-brd", "nu-prd-creator", epic, "started") == 0
 
 
-@pytest.mark.parametrize("stage", ["02-brd", "03-prd", "04-frd"])
+@pytest.mark.parametrize("stage", ["02-brd", "03-prd", "04-frd", "05-architecture", "06-tickets"])
 def test_a_hotfix_epic_does_not_enter_the_requirement_stages(repo, stage):
     """Else `Origin: hotfix` would be a way to write a BRD with no interview."""
     hotfix = artifacts.new_artifact(repo, "epic", "Checkout is down", fields={"Origin": "hotfix"}).id
-    with pytest.raises(SystemExit, match="hotfix epic skips Stages 02 to 04"):
+    with pytest.raises(SystemExit, match="hotfix epic skips Stages 02 to 06"):
         _log(repo, stage, "nu-prd-creator", hotfix, "started")
     assert _log(repo, "hotfix", "nu-incident-commander", hotfix, "started") == 0
+
+
+def test_status_of_a_quick_epic_is_exempt(repo):
+    quick = artifacts.new_artifact(repo, "epic", "Fix the footer year", fields={"Origin": "quick"}).id
+    assert interview.status(repo, quick) == "exempt"
+
+
+@pytest.mark.parametrize("stage", ["02-brd", "03-prd", "04-frd", "05-architecture", "06-tickets"])
+def test_a_quick_epic_does_not_enter_the_requirement_stages(repo, stage):
+    """Else `Origin: quick` would be a way to plan a large request with no interview."""
+    quick = artifacts.new_artifact(repo, "epic", "Fix the footer year", fields={"Origin": "quick"}).id
+    with pytest.raises(SystemExit, match="quick epic skips Stages 02 to 06"):
+        _log(repo, stage, "nu-prd-creator", quick, "started")
+    assert _log(repo, "quick", "nu-prd-creator", quick, "started") == 0
+
+
+def _short_path_story(repo, epic, tier):
+    return artifacts.new_artifact(repo, "story", "Fix it", fields={"Epic": epic, "Tier": tier},
+                                  acs=[("It is fixed", "shell true")]).id
+
+
+@pytest.mark.parametrize("origin", ["hotfix", "quick"])
+def test_a_story_of_a_short_path_epic_is_never_autonomous(repo, origin):
+    """No threat model stands behind it, so a review on record is the floor."""
+    epic = artifacts.new_artifact(repo, "epic", "Fix the footer year", fields={"Origin": origin}).id
+    with pytest.raises(SystemExit, match="never autonomous"):
+        _short_path_story(repo, epic, "autonomous")
+    assert _short_path_story(repo, epic, "async-review")
+
+
+def test_a_quick_epic_holds_at_most_three_stories(repo):
+    quick = artifacts.new_artifact(repo, "epic", "Fix the footer year", fields={"Origin": "quick"}).id
+    for _ in range(3):
+        _short_path_story(repo, quick, "async-review")
+    with pytest.raises(SystemExit, match=r"at most 3 stories.*`/nu-sdlc start --full`"):
+        _short_path_story(repo, quick, "hard-gate")
 
 
 def test_the_interview_ok_is_not_logged_by_hand(repo, epic):

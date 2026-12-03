@@ -568,6 +568,7 @@ def test_an_agent_does_not_count_a_reply_for_the_human(cmd):
 @pytest.mark.parametrize("cmd", [
     "grep -rn human_turn nu_sdlc/", "nu-sdlc interview status EP-1",
     "nu-sdlc new epic 'Checkout is down' --field Origin=hotfix",
+    "nu-sdlc new epic 'Fix the footer year' --field Origin=quick",
     "python3 -m pytest nu_sdlc/tests -k human_turn",
     "python3 -m nu_sdlc status && grep -rn human_turn nu_sdlc",
     "python3 -m pytest -q && cat nu_sdlc/_hooks/human_turn.py",

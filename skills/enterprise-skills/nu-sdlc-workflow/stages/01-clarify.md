@@ -4,7 +4,8 @@ Every request is interviewed once, here, before anything is drafted. After this 
 does not stop to ask. `nu-interviewer` proposes the questions; you ask the human and record the
 answers. A subagent cannot ask a user, so the asking is yours.
 
-If no Draft epic matches the request (`nu-sdlc status`), run
+An epic with an `Origin` field (a hotfix or quick epic) never matches a request here. If no other
+Draft epic matches the request (`nu-sdlc status`), run
 `nu-sdlc new epic "<one-line request>"` and use the id it prints as `<EP-id>`.
 **Resume first.** When the epic already exists, run `nu-sdlc interview status <EP-id>`. If it
 prints `closed` or `exempt`, skip this stage and go to Stage 02. If it prints `open`, read

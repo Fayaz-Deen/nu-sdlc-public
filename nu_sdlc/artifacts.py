@@ -25,6 +25,8 @@ STATE_DIR = "nu-sdlc"
 KIND_DIRS = {"epic": "epics", "story": "stories", "review": "reviews"}
 TIERS = ("autonomous", "async-review", "hard-gate")
 STATUSES = ("Draft", "Ready", "In Progress", "Verified", "Done", "Blocked")
+SHORT_PATH_ORIGINS = ("hotfix", "quick")   # epics that skip the interview and the planning stages
+QUICK_STORY_CAP = 3
 
 _H1 = re.compile(r"^#\s+(?P<id>[A-Z]{2}-[0-9A-Z]{12}):\s*(?P<title>.+?)\s*$", re.M)
 # [ \t], not \s: an empty value must not read the next line as its value
@@ -246,7 +248,13 @@ def new_artifact(root: Path, kind: str, title: str, *, fields: dict[str, str] | 
             raise SystemExit(f"Tier {fields['Tier']!r} not in {TIERS}")
         if "Epic" not in fields:
             raise SystemExit("a story needs --epic <EP-id>")
-        find(root, fields["Epic"])  # must exist
+        origin = find(root, fields["Epic"]).fields.get("Origin")  # the epic must exist
+        if origin in SHORT_PATH_ORIGINS and fields["Tier"] == "autonomous":
+            raise SystemExit(f"a story of a {origin} epic is never autonomous: no threat model stands behind it. "
+                             "Use --tier async-review or --tier hard-gate")
+        if origin == "quick" and sum(s.fields.get("Epic") == fields["Epic"] for s in load_all(root, "story")) >= QUICK_STORY_CAP:
+            raise SystemExit(f"a quick epic holds at most {QUICK_STORY_CAP} stories; a request that needs more "
+                             "goes through `/nu-sdlc start --full`")
         if not acs:
             raise SystemExit("a story needs at least one acceptance criterion (--ac)")
     elif kind == "epic":

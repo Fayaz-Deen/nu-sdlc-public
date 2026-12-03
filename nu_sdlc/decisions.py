@@ -150,13 +150,17 @@ def _epic_of(root: Path, artifact_id: str) -> str | None:
 def _basis_problem(root: Path, basis: str, artifact_id: str) -> str | None:
     """None when the basis holds for a decision on `artifact_id`: a context file that exists, or
     an answer of the interview of the same epic, not replaced, in an interview the human
-    confirmed and closed (a hotfix epic has triage answers and no close)."""
+    confirmed and closed. A hotfix epic has triage answers and no close. A quick epic has no
+    read-back either and is open to any small request, so its answers are not a basis."""
     from . import interview   # interview imports this module for the file lock
     m = _INTERVIEW_BASIS.fullmatch(basis or "")
     if m:
         epic_id, answer_id = m.groups()
         if epic_id != _epic_of(root, artifact_id):
             return f"{epic_id} is not the epic of {artifact_id}; an answer is a basis only inside its own epic"
+        if find(root, epic_id).fields.get("Origin") == "quick":
+            return (f"{epic_id} is a quick epic: no human confirmed a read-back of its answers, so an answer is "
+                    "not a basis. Give a context file, or leave the decision to a human")
         if not interview.answer(root, epic_id, answer_id):
             return f"no answer {answer_id} in the interview of {epic_id}"
         if interview.status(root, epic_id) == "open":

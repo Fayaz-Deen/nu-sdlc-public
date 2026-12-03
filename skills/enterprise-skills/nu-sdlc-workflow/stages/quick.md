@@ -1,0 +1,138 @@
+# Quick — a small request, on the short path
+
+`/nu-sdlc quick "<request>"` skips Stages 02 to 09: no BRD, PRD, FRD, architecture document,
+ticket mapping or design spec is written. It does not skip the tier, the security review, the
+code review, the verify floor, the release gate or the sign-off. The ledger records a quick story
+like any other.
+
+When the repo has source code and no `nu-sdlc/baseline.json`, run Stage 00 first
+(`stages/00-adopt.md`), as `start` does.
+
+## The fit check
+
+A request is quick only when every line holds. A line that you cannot show to hold from the
+request and the code fails.
+
+1. It fits in at most 3 stories. Each story changes one page, one screen, one endpoint, one
+   function or module, or text, style or configuration that is not security, access, CI or
+   infrastructure. A change that is none of these fails.
+2. It adds no data store and changes no schema.
+3. It adds or changes no shared contract: an API, an event or a schema that code outside this
+   repo calls. It adds no public endpoint.
+4. It adds or changes no sign-in flow and no payment flow, and it adds no infrastructure.
+
+A request that fails a line is not quick: it goes through the full pipeline from Stage 01. Size
+decides the lane; risk decides the tier. A quick request may touch personal data, public client
+commerce logic or data that leaves the system of record; the story that does is opened at
+`hard-gate` (below).
+
+## How the lane is chosen
+
+The fit check decides the lane. The tool asks no question about the lane.
+
+- `/nu-sdlc quick "<request>"`: a human asked for the quick lane. The fit check still has to hold.
+- `/nu-sdlc start "<request>"`, when no epic matches the request yet, the request is not a Stage 13
+  finding and `--full` was not given: run the scope step below. When every line holds, say in one
+  line that the quick lane is taken and what made each line hold, and go on here. The same holds
+  when nobody is at the keyboard.
+- `/nu-sdlc start --full "<request>"`: a human chose the full pipeline. No scope step; go to
+  Stage 01.
+
+## Scope, before anything is opened
+
+Invoke `nu-prd-creator` with the request, the relevant `business-context/` files and, when
+present, `artifacts/00-adopt/as-is-*.md`, and say that this is the quick workflow. It writes no
+document and opens nothing. It reads the code and returns in its reply: the fit check line by
+line, the stories to open (at most 3 stories; for each a title, a body, the files it changes, the
+EARS criteria and their `Verify:` commands, and whether it touches personal data, public client
+commerce logic or data leaving the system of record), and **at most 4 questions** that only a
+human can answer, each with options and the interview area it belongs to.
+
+When a line fails, or cannot be shown to hold, or a fourth story is needed, open nothing:
+
+- From `/nu-sdlc start`: log nothing under `quick`. Say in one line which line failed, and go to
+  Stage 01 (`stages/01-clarify.md`).
+- From `/nu-sdlc quick`: `nu-sdlc log quick nu-prd-creator "" deferred --note "not quick: <the line>"`,
+  tell the human to run `/nu-sdlc start --full "<request>"`, and stop.
+
+## Open the epic and the stories
+
+`nu-sdlc new epic "<request>" --field Origin=quick` and use the id it prints as `<EP-id>`. The
+command writes the epic's `Origin: quick` field; never write it by hand, and never use this field
+for a request that failed the fit check.
+
+```
+nu-sdlc log quick nu-prd-creator <EP-id> started
+nu-sdlc log quick nu-prd-creator <EP-id> info --note "fit: 1 ok; 2 ok; 3 ok; 4 ok; lane chosen by <the command | the fit check>"
+```
+
+Ask the human the questions, one question per message, and record each answer:
+
+`nu-sdlc interview record <EP-id> --area <area> --q "<question>" --a "<answer>"`
+
+This replaces the Stage 01 interview, and `nu-sdlc interview close` is not required for an epic
+with `Origin: quick`. The answers are a record, not a basis: no read-back confirms them, so
+`nu-sdlc decision decide` refuses an answer of a quick epic. A decision of a quick epic is
+answered from a context file or by a human.
+
+Open each story from the reply:
+
+```
+nu-sdlc new story "<title>" --epic <EP-id> --tier async-review \
+    --body "<what changes, and where>" \
+    --ac "When <trigger>, the <system> shall <response>" --verify "shell <command that fails today>" \
+    [--field Depends-On=US-...]
+```
+
+- One story per part that can be released on its own.
+- A part that touches personal data, public client commerce logic or data leaving the system of
+  record is its own story, opened with `--tier hard-gate`, so that its tier does not hold the rest.
+- The CLI refuses `--tier autonomous` under a quick epic, and a fourth story.
+- `manual` as a `--verify` only when no command can decide the criterion.
+- A question the human did not answer is deferred on each story it touches, on all of them when
+  unsure: `nu-sdlc decision defer <US-id> "<question>" --option ... --option ...`. Never defer it
+  on the epic: only a decision on a story holds that story.
+
+## Tier and security
+
+Invoke `nu-architect` with the story ids and the answers, and say that this is the quick workflow.
+For each story it writes the ticket's `outputs/nu-architect-output.json` (tier, `blast_radius`,
+rationale, `ui_surface`, `surface`), as at Stage 08, and tightens the tier from the table in
+`nu-skill-architecture` when the reach asks for it:
+`nu-sdlc tier <US-id> hard-gate --stage quick --by nu-architect`. It invokes
+`nu-security-architect` for every quick story, as at Stage 09: each one is async-review or above
+and no threat model covers it (AGENTS.md rule 3).
+
+For a story that touches personal data, invoke `nu-compliance-reviewer` with the story, as at
+Stage 05, and apply a `tier_tighten_to` it returns with `nu-sdlc tier`.
+
+When the architect finds that a line of the fit check fails, do not make the stories Ready. Defer
+on each story: `nu-sdlc decision defer <US-id> "Not quick: <the line>. Go on here, or move to the
+full pipeline?" --option "go on" --option "full pipeline"`, log
+`nu-sdlc log quick nu-prd-creator <EP-id> deferred --note "not quick: <the line>"`, and stop. A
+human answers.
+
+Otherwise `nu-sdlc transition <US-id> Ready` for each story.
+
+If a command above is refused, or an agent cannot do its part:
+`nu-sdlc route quick <EP-id> --note "<the agent or command, and what failed>"` and do what it
+says.
+
+`nu-sdlc log quick nu-prd-creator <EP-id> ok --note "<n> stories"`.
+
+## Build, verify, release
+
+Continue into the `run` loop: `nu-sdlc next` returns each Ready story at Stage 10. Read
+`stages/10-implementation.md`, `stages/11-verification.md` and `stages/12-release.md` and follow
+each exactly, with these three notes for what the skipped stages did not write:
+
+- The story's criteria stand in for `outputs/nu-prd-creator-output.json` and for the FRD. Say so
+  when you invoke an agent that names one of them as an input.
+- No documentation stub exists from Stage 06. At Stage 12 `nu-technical-writer` writes the page
+  from the story and the shipped diff.
+- Stage 07 did not run. When the ticket's `ui_surface` is true, invoke `nu-accessibility-engineer`
+  at Stage 11 on the built UI all the same.
+
+Nothing else is relaxed for a quick story: the specialists of Stage 11 run when their triggers
+fire, a hard-gate story waits for a human to run `nu-sdlc signoff`, and with `integration: pr` a
+human runs `nu-sdlc pr open` and merges.

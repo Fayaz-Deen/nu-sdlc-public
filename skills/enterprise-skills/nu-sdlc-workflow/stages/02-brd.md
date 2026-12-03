@@ -6,7 +6,8 @@ the engagement's timeline and its resume point.
 
 **Stage 02 does not start until the interview is done.** Run `nu-sdlc interview status <EP-id>`.
 It must print `closed`. On `open`: go back to Stage 01; never draft the BRD on an open interview.
-On `exempt` the epic is a hotfix: it skips Stages 02 to 04 and the CLI refuses to start them.
+On `exempt` the epic is a hotfix or quick epic: stop. It never enters Stages 02 to 06 and the CLI
+refuses to start them.
 
 `nu-sdlc log 02-brd nu-prd-creator <EP-id> started`.
 
