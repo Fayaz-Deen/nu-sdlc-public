@@ -13,7 +13,7 @@ enforces the rest. Referenced from `CLAUDE.md`.
 | `tools` | yes | An allowlist. Omitted would inherit every tool, including `Agent`; `nu-sdlc scan` fails on a missing `tools`. Any agent whose `## Outputs` names a file path must include `Write`, `Edit` or `Bash`. |
 | `tools: Agent(...)` | coordinators only | The five coordinators (`nu-prd-creator`, `nu-architect`, `nu-developer`, `nu-qa-reviewer`, `nu-release-agent`) carry `Agent(<names>)`; the list for 10/11/12 equals `specialist_routing` in `stage-registry.json` (tested). Leaf agents never carry `Agent`. Claude Code does not enforce the list for an agent that runs as a subagent, so the list is a rule the coordinator follows: it invokes only the agents named there. |
 | `skills` | yes | At least one `nu-skill-*`; `nu-sdlc scan` fails on none. Every listed skill names this agent in its "Auto-loads for" sentence, and every skill that names this agent is listed here (tested, both directions). Each listed skill is loaded in full when the agent starts, so list only what the agent uses. |
-| `model` | yes | `inherit`, `opus`, `sonnet` or `haiku`; `nu-sdlc scan` fails on anything else. `inherit` (the session's model) for the seats whose judgment carries risk: the five coordinators, `nu-architect`, `nu-security-architect`, `nu-tech-lead`, `nu-appsec-engineer`, `nu-pentest-engineer`. `sonnet` for implementation and specialist work. `haiku` for mechanical writing (`nu-release-manager`, `nu-engineering-manager`). Move an agent up a tier with evidence from `nu-sdlc history` (rework rate), not by guess. |
+| `model` | yes | `inherit`, `opus`, `sonnet` or `haiku`; `nu-sdlc scan` fails on anything else. `inherit` (the session's model) for the seats whose judgment carries risk: the five coordinators, `nu-architect`, `nu-security-architect`, `nu-tech-lead`, `nu-appsec-engineer`, `nu-pentest-engineer`, `nu-interviewer`, `nu-decision-maker`, `nu-code-reviewer`, `nu-compliance-reviewer`, `nu-incident-commander`. `sonnet` for implementation and specialist work. `haiku` for mechanical writing (`nu-release-manager`, `nu-engineering-manager`). Move an agent up a tier with evidence from `nu-sdlc history` (rework rate), not by guess. |
 | `maxTurns` | yes | A bound on a runaway agent's spend. Defaults: 120 for coordinators, 80 for leaf agents. When hit, the agent stops and the coordinator routes the failure through `nu-sdlc route` — bounded retry, then Blocked and a human decision. Tune per agent with evidence from `nu-sdlc history`, not by guess. |
 
 ## Body
@@ -71,16 +71,16 @@ A specialist's reply to its invoker uses these fields, defined in `nu-skill-hand
 
 | Seat | Agents |
 |---|---|
-| Engineering | `nu-developer`, `nu-frontend-engineer`, `nu-backend-engineer`, `nu-fullstack-engineer`, `nu-database-engineer`, `nu-mobile-engineer`, `nu-devops-engineer`, `nu-cloud-engineer`, `nu-data-engineer`, `nu-sre-engineer`, `nu-release-agent`, `nu-release-manager`, `nu-technical-writer`, `nu-engineering-manager` |
-| QA | `nu-qa-reviewer`, `nu-qa-automation-engineer`, `nu-performance-engineer`, `nu-accessibility-engineer` |
-| Product | `nu-prd-creator`, `nu-business-analyst`, `nu-ux-researcher`, `nu-ui-designer` |
-| Architect | `nu-architect`, `nu-tech-lead` |
-| Security | `nu-security-architect`, `nu-appsec-engineer`, `nu-pentest-engineer`, `nu-secops-analyst` |
+| Engineering | `nu-developer`, `nu-frontend-engineer`, `nu-backend-engineer`, `nu-fullstack-engineer`, `nu-database-engineer`, `nu-mobile-engineer`, `nu-devops-engineer`, `nu-cloud-engineer`, `nu-data-engineer`, `nu-sre-engineer`, `nu-release-agent`, `nu-release-manager`, `nu-technical-writer`, `nu-engineering-manager`, `nu-dependency-engineer`, `nu-integrator`, `nu-finops-engineer`, `nu-incident-commander`, `nu-content-writer` |
+| QA | `nu-qa-reviewer`, `nu-qa-automation-engineer`, `nu-performance-engineer`, `nu-accessibility-engineer`, `nu-code-reviewer`, `nu-api-contract-engineer`, `nu-environment-engineer` |
+| Product | `nu-prd-creator`, `nu-business-analyst`, `nu-ux-researcher`, `nu-ui-designer`, `nu-interviewer`, `nu-market-researcher`, `nu-product-manager`, `nu-estimator` |
+| Architect | `nu-architect`, `nu-tech-lead`, `nu-decision-maker` |
+| Security | `nu-security-architect`, `nu-appsec-engineer`, `nu-pentest-engineer`, `nu-secops-analyst`, `nu-compliance-reviewer` |
 
 ## Conduct block
 
 The last three bullets of every `## Rules` section are exactly the following, verbatim. They are
-maintained here once; `nu-sdlc scan` fails on any file whose block differs (REQ-8: one source, not 28
+maintained here once; `nu-sdlc scan` fails on any file whose block differs (REQ-8: one source, not 42
 copies to drift).
 
 ```

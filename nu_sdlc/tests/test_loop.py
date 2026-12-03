@@ -206,8 +206,10 @@ def test_registry_triggers_are_bounded_and_point_at_real_agents():
     reg = json.loads((REPO / "agents" / "_contracts" / "stage-registry.json").read_text())
     agents = {p.stem for p in (REPO / "agents").glob("nu-*.md")}
     stages = {s["stage"] for s in reg["stages"]}
+    for name, w in reg["workflows"].items():
+        assert w["agent"] in agents and set(w["specialists"]) <= agents, name
     for stage, t in reg["triggers"].items():
-        assert stage in stages, stage
+        assert stage in stages | set(reg["workflows"]), stage
         assert isinstance(t.get("max_retries", 1), int) and t.get("max_retries", 1) >= 1
         for key in ("on_fail", "on_new_work_item"):
             if key in t:
@@ -219,8 +221,10 @@ def test_registry_triggers_are_bounded_and_point_at_real_agents():
 
 
 @pytest.mark.parametrize("stage,must_mention", [
-    ("01-clarify", ["nu-sdlc log 01-clarify", "nu-sdlc decision defer"]),
-    ("02-brd", ["nu-sdlc new epic", "nu-sdlc log 02-brd", "engagement_name"]),
+    ("01-clarify", ["nu-sdlc new epic", "nu-sdlc log 01-clarify", "nu-sdlc decision defer", "nu-sdlc interview record", "nu-sdlc interview confirm", "nu-sdlc interview close", "one question per message"]),
+    ("02-brd", ["nu-sdlc interview status", "nu-sdlc log 02-brd", "engagement_name"]),
+    ("hotfix", ["--field Origin=hotfix", "--tier async-review", "nu-sdlc route hotfix"]),
+    ("run-parallel", ["nu-sdlc next --parallel", "nu-sdlc release-claim", "NU_SDLC_STATE"]),
     ("03-prd", ["nu-sdlc log 03-prd"]),
     ("04-frd", ["nu-sdlc log 04-frd", "outputs/nu-prd-creator-output.json"]),
     ("05-architecture", ["nu-sdlc log 05-architecture", "nu-sdlc route 05-architecture", "--tier"]),
@@ -345,8 +349,9 @@ def test_coordinators_agent_specifier_equals_registry_routing():
     assert _specifier("nu-developer") == routed("10-implementation")
     assert _specifier("nu-qa-reviewer") == routed("11-verification")
     assert _specifier("nu-release-agent") == routed("12-release") + ["nu-technical-writer"]
-    assert set(_specifier("nu-architect")) == {"nu-security-architect", "nu-tech-lead"}
-    assert set(_specifier("nu-prd-creator")) == {"nu-business-analyst", "nu-tech-lead", "nu-technical-writer"}
+    assert _specifier("nu-release-agent")[-1] == "nu-technical-writer"
+    assert set(_specifier("nu-architect")) == {"nu-security-architect", "nu-tech-lead", "nu-compliance-reviewer"}
+    assert set(_specifier("nu-prd-creator")) == {"nu-business-analyst", "nu-tech-lead", "nu-technical-writer", "nu-product-manager", "nu-estimator"}
 
 
 def test_leaf_agents_cannot_delegate():

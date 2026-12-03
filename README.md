@@ -8,9 +8,10 @@
   </p>
 </div>
 
-One line in — `/nu-sdlc start "User authentication via OAuth"` — and 28 specialised Claude Code
-subagents take it through BRD, PRD, FRD, architecture tier, tickets, implementation, verification
-and release across 14 stages. A human signs only the gates that need a human. Every id and every
+One line in — `/nu-sdlc start "User authentication via OAuth"` — and 42 specialised Claude Code
+subagents take it through an interview of the human, BRD, PRD, FRD, architecture tier, tickets,
+implementation, verification and release across 14 stages. A human answers the interview once and
+signs only the gates that need a human. Every id and every
 state line is written by code, not by an agent, and a hook blocks the agent that tries.
 
 ---
@@ -40,7 +41,7 @@ Three responsibilities, kept strictly apart and enforced in code:
 |---|---|---|
 | **Scripts** (`nu_sdlc/`) | Allocate ids. Own every `Status:`, `Verified:` and `Operator-Signoff:` line. Keep the index. Execute acceptance criteria. Run the gate. Keep the event ledger. | Write prose or product code. |
 | **Agents** (`agents/nu-*.md`) | Write the BRD/PRD/FRD, assign the tier, break down tickets, write and review code, run the CLI to move state. | Hand-write an id or a state line. A `PreToolUse` hook blocks the attempt. |
-| **Humans** | Answer deferred decisions in batch. Sign hard-gate releases with an `Operator-Signoff:` line. | Author the BRD/PRD/FRD by hand or hand off between stages — the default path never waits. |
+| **Humans** | Answer the Stage 01 interview. Answer deferred decisions in batch. Sign hard-gate releases with an `Operator-Signoff:` line. | Author the BRD/PRD/FRD by hand or hand off between stages. After the interview, the default path never waits. |
 
 There is **no daemon**. Autonomy comes from four things that outlive any single session: a
 persistent event ledger, native Claude Code hooks installed into every product repo, deterministic
@@ -50,7 +51,10 @@ are made by the CLI, not by the model.
 **Humans drive.** An agent cannot resolve a decision, mark a manual acceptance criterion, sign a
 release, pause or resume the loop, loosen a tier, edit its own hooks or definitions, force-push, or
 delete the workspace. Those are blocked at the tool call, before they happen — see
-[Humans drive](#humans-drive).
+[Humans drive](#humans-drive). One narrow exception: `nu-decision-maker` may answer a deferred
+decision with `nu-sdlc decision decide`, only when a written basis exists (an interview answer
+`<EP-id>#Q<nn>`, or a file under `business-context/` or `architecture-principles/`). With no
+basis, the decision waits for a human.
 
 ---
 
@@ -58,8 +62,8 @@ delete the workspace. Those are blocked at the tool call, before they happen —
 
 ```mermaid
 graph TD
-    A["One-line request<br/>/nu-sdlc start &quot;...&quot;"] --> S["skills/nu-sdlc-workflow<br/>13 stage prompts"]
-    S -->|"stage-registry.json<br/>owner · specialist_routing · triggers.on_fail"| AG["agents/nu-*.md<br/>28 Claude Code subagents"]
+    A["One-line request<br/>/nu-sdlc start &quot;...&quot;"] --> S["skills/nu-sdlc-workflow<br/>18 stage prompts"]
+    S -->|"stage-registry.json<br/>owner · specialist_routing · triggers.on_fail"| AG["agents/nu-*.md<br/>42 Claude Code subagents"]
     AG -->|"python3 -m nu_sdlc<br/>new · transition · verify · decision · log"| CORE[("nu_sdlc core, nu-sdlc/ state<br/>epics · stories · reviews<br/>.ledger/events.jsonl")]
     CORE -->|"nu-sdlc status"| H1["SessionStart hook"]
     H1 -.->|"injected as context"| AG
@@ -77,13 +81,15 @@ graph TD
 | Layer | Where | Guarantees |
 |---|---|---|
 | **Orchestration** | `skills/enterprise-skills/nu-sdlc-workflow/` + `agents/_contracts/stage-registry.json` | Which agent owns each stage; which specialists it may route to (`specialist_routing`); who is re-invoked when a stage's `nu-sdlc` command fails (`triggers.on_fail`). The JSON is the single source of truth — agent files point at it instead of keeping copies. |
-| **Agents** | `agents/nu-*.md` | 28 flat Claude Code subagents. Each declares its tools, inputs, outputs, and the specific `AGENTS.md` rule and `nu-sdlc` command it is responsible for. |
+| **Agents** | `agents/nu-*.md` | 42 flat Claude Code subagents. Each declares its tools, inputs, outputs, and the specific `AGENTS.md` rule and `nu-sdlc` command it is responsible for. |
 | **State core** | `nu_sdlc/` | Ids, status transitions with invariants, `Verify:` execution, tier monotonicity, deferred decisions, the index, the gate. Python 3.10+, zero runtime dependencies. |
 | **Memory** | `nu_sdlc/memory.py` → `nu-sdlc log`, `nu-sdlc history` | Append-only JSONL event ledger under `nu-sdlc/.ledger/`. Backs real cycle-time and rework-rate numbers. Survives sessions. |
 | **Hooks** | `nu_sdlc/hooks.py` → `.claude/settings.json`, installed by `nu-sdlc init` | `SessionStart` injects `nu-sdlc status`; `SessionEnd` closes the session event; `PreToolUse` blocks hand-written state and edits to CLI-owned files. |
 | **Scan** | `nu_sdlc/scan.py` → `nu-sdlc scan`, also inside `nu-sdlc gate` | Agent tool grants cover their declared outputs; no state line outside a state root; no secret pattern in tracked files. Deterministic, git-scoped, tested. |
 | **Loop** | `nu_sdlc/loop.py` → `nu-sdlc next`, `nu-sdlc route`, `nu-sdlc pause`/`resume`, `nu-sdlc signoff` | Which story next (dependencies, blocks, open decisions, unsigned hard-gates all respected); bounded retry then Blocked + a deferred decision; the human's kill switch and sign-off. |
-| **Install** | `nu_sdlc/install.py` → `nu-sdlc init` / `nu-sdlc install` | Copies the 28 agents, the workflow skill, the knowledge skills, the stage registry and the hooks into a product repo — where Claude Code actually looks for them. |
+| **Interview** | `nu_sdlc/interview.py` → `nu-sdlc interview` | The Stage 01 answers of the human, the eight areas, the read-back and the close. Stage 02 does not start while an interview is open. |
+| **Parallel** | `nu_sdlc/claims.py`, `nu_sdlc/locks.py` → `nu-sdlc next --parallel`, `nu-sdlc release-claim`, `nu-sdlc merge-lock` | Several stories in work at once: a claim per story, one merge at a time. |
+| **Install** | `nu_sdlc/install.py` → `nu-sdlc init` / `nu-sdlc install` | Copies the 42 agents, the workflow skill, the knowledge skills, the stage registry and the hooks into a product repo — where Claude Code actually looks for them. |
 | **Context** | `business-context/`, `architecture-principles/`, `seats/`, `AGENTS.md` | What agents ground PRDs in, cite in designs, and the nine operating rules. |
 
 ---
@@ -98,9 +104,11 @@ nu-sdlc/                        ← this repo: HOW agents think (Layer 1). No ap
 │   ├── ids.py · index.py          #   id allocation; INDEX.md regenerated from the files
 │   ├── status.py · tier.py        #   transition invariants; tier monotonicity + ledger
 │   ├── verify.py · gate.py        #   run Verify: lines; every invariant, one exit code
-│   ├── decisions.py               #   defer / list / resolve human decisions
+│   ├── decisions.py               #   defer / list / decide (with a basis) / resolve decisions
+│   ├── interview.py               #   the Stage 01 interview: record / cover / show / status / confirm / close
 │   ├── memory.py                  #   event ledger: log, history, cycle time, rework rate
 │   ├── loop.py                    #   next / route / pause / resume / signoff -- the deterministic loop
+│   ├── claims.py · locks.py       #   parallel run: story claims; the merge lock
 │   ├── install.py                 #   agents + skills + registry + hooks into a product repo
 │   ├── scan.py                    #   deterministic agent-contract / state-line / secret checks
 │   ├── hooks.py                   #   canonical Claude Code hooks + idempotent installer
@@ -111,14 +119,14 @@ nu-sdlc/                        ← this repo: HOW agents think (Layer 1). No ap
 │   ├── _hooks/block_handwritten_state.py   # the PreToolUse hook itself
 │   └── tests/                     #   pytest -- state core, ledger, loop, install, scan, hooks, prompt lints
 ├── agents/
-│   ├── nu-*.md                 # 28 subagents (Claude Code native format)
+│   ├── nu-*.md                 # 42 subagents (Claude Code native format)
 │   ├── _contracts/stage-registry.json      # stage → owner, specialist_routing, triggers
 │   ├── _contracts/WORKSPACE-CONVENTION.md
 │   ├── _templates/                # brd / prd / frd / one-pager templates
 │   └── _docs/                     # audit + requirements, decision records
 ├── skills/enterprise-skills/
-│   ├── nu-sdlc-workflow/       # the orchestration skill: SKILL.md + stages/00..13
-│   └── nu-skill-*/             # 28 knowledge modules (EARS, INVEST, TDD, STRIDE, …)
+│   ├── nu-sdlc-workflow/       # the orchestration skill: SKILL.md + stages/00..13, discover, hotfix, maintain, run-parallel
+│   └── nu-skill-*/             # 39 knowledge modules (EARS, INVEST, TDD, STRIDE, …)
 ├── evals/                         # eval cases, the sample app they run on, the runner (run by hand)
 ├── .github/workflows/ci.yml       # tests, scan, gate and validate.sh on every push and pull request
 ├── business-context/              # per-product / per-engagement rules agents ground in
@@ -135,7 +143,7 @@ your-product/                      ← any product repo (Layer 2). Delivery stat
 │   ├── .ledger/events.jsonl · tier-ledger.json · paused.json
 │   ├── decisions.jsonl · config.json · INDEX.md · stage-registry.json
 ├── .claude/settings.json          # hooks, installed by `nu-sdlc init`
-├── .claude/agents/nu-*.md      # the 28 agents, copied by `nu-sdlc init`
+├── .claude/agents/nu-*.md      # the 42 agents, copied by `nu-sdlc init`
 └── .claude/skills/                # nu-sdlc/ (the workflow) and nu-skill-*/, copied by `nu-sdlc init`
 ```
 
@@ -143,19 +151,39 @@ your-product/                      ← any product repo (Layer 2). Delivery stat
 
 ## The pipeline
 
-Seven phases, fourteen stages. Stages 01–06 run back to back from the one-liner with no manual
-document authoring; 07–12 run per ticket, gated only where the tier `nu-architect` assigned
-requires a human; 13 runs on demand and a finding is deferred to a human.
+Seven phases, fourteen stages. Stage 01 always runs: it is an interview of the human. Stages 02–06
+then run back to back with no manual document authoring; 07–12 run per ticket, gated only where
+the tier `nu-architect` assigned requires a human; 13 runs on demand and a finding is deferred to
+a human.
 
 | Phase | Stages | Owner |
 |---|---|---|
 | 0 Adoption (existing code only) | 00 Adopt — `nu-sdlc adopt` + as-is documents; in-flight work first | `nu-architect`, `nu-business-analyst`, `nu-technical-writer` |
-| 1 Planning & Requirements | 01 Clarify (optional) → 02 BRD → 03 PRD → 04 FRD → 05 Architecture → 06 Tickets | `nu-business-analyst`, `nu-prd-creator`, `nu-architect` (+ `nu-security-architect`, `nu-tech-lead`) |
+| 1 Planning & Requirements | 01 Clarify (the interview, always run) → 02 BRD → 03 PRD → 04 FRD → 05 Architecture → 06 Tickets | `nu-interviewer`, `nu-prd-creator` (+ `nu-business-analyst`), `nu-architect` (+ `nu-security-architect`, `nu-compliance-reviewer`, `nu-tech-lead`, `nu-product-manager`, `nu-estimator`) |
 | 2 Design | 07 Design (UI tickets only) | `nu-ux-researcher`, `nu-ui-designer`, `nu-accessibility-engineer` |
-| 3 Development | 08 Dependencies → 09 Planning → 10 Implementation | `nu-architect`, `nu-tech-lead`, `nu-developer` → one specialist engineer (including devops, cloud and data) |
-| 4 Testing & Security | 11 Verification | `nu-qa-reviewer` → qa-automation / appsec / pentest / performance / accessibility |
-| 5 Release | 12 Release | `nu-release-agent` → release-manager / technical-writer |
-| 6 Operations | 13 Observe (on demand) | `nu-sre-engineer`, `nu-secops-analyst`, `nu-data-engineer` |
+| 3 Development | 08 Dependencies → 09 Planning → 10 Implementation | `nu-architect`, `nu-tech-lead`, `nu-developer` → one specialist engineer (including devops, cloud, data, dependency upgrades and content) |
+| 4 Testing & Security | 11 Verification | `nu-qa-reviewer` → code-reviewer (always) / qa-automation / appsec / pentest / performance / accessibility / api-contract / environment / compliance |
+| 5 Release | 12 Release | `nu-release-agent` → release-manager / technical-writer / finops; `nu-integrator` merges when `integration: local` |
+| 6 Operations | 13 Observe (on demand) | `nu-sre-engineer`, `nu-secops-analyst`, `nu-data-engineer`, `nu-performance-engineer`, `nu-finops-engineer`, `nu-incident-commander` |
+
+### Stage 01 — the interview
+
+`nu-interviewer` proposes the questions; the main session asks the human one question per message
+and records each answer with `nu-sdlc interview record`. The interview covers eight areas (users,
+scope, data, security, quality, success, constraints, out-of-scope) and stops at 40 answers at
+most. An area a `business-context/` file already answers is marked with `nu-sdlc interview cover`.
+The human reads the answers back and confirms them, then `nu-sdlc interview close` runs. Stage 02
+starts only when `nu-sdlc interview status <EP-id>` prints `closed`. A hotfix epic prints `exempt`
+and never enters Stages 02 to 04.
+
+### Other workflows
+
+| Command | Owner | What it does |
+|---|---|---|
+| `/nu-sdlc discover "<idea>"` | `nu-product-manager`, with `nu-market-researcher` and `nu-estimator` | From an idea to two or three sized options in a one-pager. Ends in one deferred decision that a human resolves. Writes no BRD and opens no story. |
+| `/nu-sdlc hotfix "<problem>"` | `nu-incident-commander` | A production problem on the short path: an epic with `Origin: hotfix`, exempt from the interview, at most 4 triage questions, one story. Skips Stages 02 to 04. The tier is never below `async-review`. |
+| `/nu-sdlc maintain` | `nu-dependency-engineer` | Lists outdated and vulnerable dependencies and opens one upgrade story per dependency group. The `run` loop does the upgrades. |
+| `/nu-sdlc run --parallel N` | the main session | The `run` loop with up to N stories in work at once. See [Parallel run](#parallel-run). |
 
 ### Autonomy tiers
 
@@ -174,6 +202,7 @@ Anything touching auth, payments, PII or a shared contract is never `autonomous`
 
 | Stage | Command |
 |---|---|
+| 01 | `nu-sdlc interview record EP-… --area <area> --q "..." --a "..."` · `nu-sdlc interview cover` · `nu-sdlc interview confirm EP-… --by <human>` · `nu-sdlc interview close EP-…` |
 | 06 | `nu-sdlc new epic "..."` · `nu-sdlc new story "..." --epic EP-… --tier <tier> --ac "..." --verify "shell <cmd>"` |
 | 08 | `nu-sdlc depends US-… --on US-…` · `nu-sdlc tier US-… <tier>` if tightening |
 | 09 | `nu-sdlc transition US-… Ready` — fails unless every AC has a `Verify:` line |
@@ -208,6 +237,21 @@ either says `retry` with the agent from `triggers[stage].on_fail` (while attempt
 2 for implementation and verification, 1 elsewhere), or says `exhausted`, moves the story to
 `Blocked`, and defers a decision to a human with three options. The count and the bound live in
 the ledger and the registry — an agent never retries on its own count.
+
+### Parallel run
+
+`/nu-sdlc run --parallel N` works up to N stories at the same time, each through the same stages
+and checks.
+
+- `nu-sdlc next --parallel N --claimant <name>` returns up to N stories that do not depend on each
+  other and claims each for `<name>`. Exit 6 means every workable story is already claimed.
+- One git worktree per story, outside the main checkout. Each coordinator runs its `nu-sdlc` calls
+  with the variable `NU_SDLC_STATE=<main>/nu-sdlc`, so there is one state folder.
+- With `integration: local`, `nu-integrator` merges one story at a time into the base branch in
+  the local repo, under `nu-sdlc merge-lock acquire|release --by <name>`. It never resolves a
+  conflict itself.
+- `nu-sdlc release-claim <US-id>` frees a story when its coordinator has returned.
+- Nobody pushes. Pushing and opening a pull request stay a human's acts.
 
 ### Memory — the event ledger
 
@@ -263,8 +307,7 @@ The `PreToolUse` hook enforces the boundary at the tool call, for Bash, Edit, Wr
 
 | Only a human, in a terminal | Why |
 |---|---|
-| `nu-sdlc decision resolve` | AGENTS.md rule 5: agents defer judgment calls; a human answers in batch. |
-| `nu-sdlc verify mark` | A manual AC is a human confirmation; an agent marking it is self-certification. |
+| `nu-sdlc decision resolve` | AGENTS.md rule 5: agents defer judgment calls; a human answers in batch. `nu-sdlc decision decide` is the agent's command: `nu-decision-maker` only, and only with a written basis. || `nu-sdlc verify mark` | A manual AC is a human confirmation; an agent marking it is self-certification. |
 | `nu-sdlc signoff`, or any `Operator-Signoff:` text — including smuggled through `nu-sdlc new review --body` | AGENTS.md rule 7: a hard-gate story ships only on a human's line. |
 | `nu-sdlc pause`, `nu-sdlc resume` | The kill switch belongs to the human. An agent can only ask. |
 | `nu-sdlc profile set` | An agent that could change `commands.test` could switch a check off. The value `null` turns one check off, and only a human sets it. |
@@ -328,16 +371,19 @@ Evals cost money and need a Claude Code login, so they never run in CI. Results 
 
 ```json
 "specialist_routing": {
-  "10-implementation": ["nu-frontend-engineer", "nu-backend-engineer", "nu-fullstack-engineer", "nu-database-engineer", "nu-mobile-engineer", "nu-devops-engineer (conditional)", "nu-cloud-engineer (conditional)", "nu-data-engineer (conditional)"],
-  "11-verification":   ["nu-qa-automation-engineer", "nu-appsec-engineer (conditional)", "nu-pentest-engineer (hard-gate only)", "nu-performance-engineer", "nu-accessibility-engineer (conditional)"],
-  "12-release":        ["nu-release-manager"]
+  "10-implementation": ["nu-frontend-engineer", "nu-backend-engineer", "nu-fullstack-engineer", "nu-database-engineer", "nu-mobile-engineer", "nu-devops-engineer (conditional)", "nu-cloud-engineer (conditional)", "nu-data-engineer (conditional)", "nu-dependency-engineer (upgrade stories)", "nu-content-writer (surface content)"],
+  "11-verification":   ["nu-qa-automation-engineer", "nu-appsec-engineer (conditional)", "nu-pentest-engineer (hard-gate only)", "nu-performance-engineer", "nu-accessibility-engineer (conditional)", "nu-code-reviewer", "nu-api-contract-engineer (conditional)", "nu-environment-engineer (conditional)", "nu-compliance-reviewer (conditional)"],
+  "12-release":        ["nu-release-manager", "nu-finops-engineer (conditional)"]
 },
 "triggers": {
-  "05-architecture":   {"on_fail": "nu-tech-lead"},
+  "05-architecture":   {"on_fail": "nu-architect"},
   "10-implementation": {"on_fail": "nu-developer"},
   "11-verification":   {"on_fail": "nu-developer"},
   "12-release":        {"on_fail": "nu-release-agent"},
-  "13-observe":        {"on_new_work_item": "nu-prd-creator"}
+  "13-observe":        {"on_new_work_item": "nu-prd-creator"},
+  "discover":          {"on_fail": "nu-product-manager"},
+  "hotfix":            {"on_fail": "nu-incident-commander"},
+  "maintain":          {"on_fail": "nu-dependency-engineer"}
 }
 ```
 
@@ -368,8 +414,8 @@ Manual alternative: `pip install -e ~/nu-sdlc` (`agents/_docs/decision-0001-pack
 
 ### 2. Make it visible in Claude Code
 
-The installer already ran `nu-sdlc install --user`, which copies the `/nu-sdlc` skill, the 21
-knowledge skills and the 28 `nu-*` subagents into `~/.claude/` — Claude Code's *personal*
+The installer already ran `nu-sdlc install --user`, which copies the `/nu-sdlc` skill, the 39
+knowledge skills and the 42 `nu-*` subagents into `~/.claude/` — Claude Code's *personal*
 skills and agents, visible in every repo. Type `/` in Claude Code and `nu-sdlc` is in the list;
 `@nu-architect` and the others are addressable. It is not a plugin. Hooks are deliberately not
 installed user-wide (they would guard every repo on the machine); `nu-sdlc init` installs them into
@@ -381,11 +427,15 @@ each product repo. `nu-sdlc install --user --hooks` if you want them everywhere.
 cd your-product
 nu-sdlc init --product your-product
 # initialised nu-sdlc
-# {"agents": 28, "skills": 35, "registry": true, "hooks": {"changed": true, ...}}
+# {"agents": 42, "skills": 58, "registry": true, "hooks": {"changed": true, ...}}
 ```
 
-That one command puts everything where Claude Code looks: the 28 agents in `.claude/agents/`, the
-`/nu-sdlc` skill and the knowledge modules in `.claude/skills/`, the stage registry beside the
+Both numbers count the files copied, not the folders: 42 agent files, and 58 skill files (the
+workflow skill with its 18 stage prompts, plus one file for each of the 39 knowledge modules). A
+re-run that changes nothing prints 0.
+
+That one command puts everything where Claude Code looks: the 42 agents in `.claude/agents/`, the
+`/nu-sdlc` skill and the 39 knowledge modules in `.claude/skills/`, the stage registry beside the
 state, and the hooks in `.claude/settings.json` (merged, idempotent). Re-run `nu-sdlc install` after
 pulling a newer `nu-sdlc`.
 
@@ -423,18 +473,22 @@ Open Claude Code in `your-product` (the skill and agents are read from this repo
 /nu-sdlc start "User authentication via OAuth"
 ```
 
-What happens next, with no hand-offs: `nu-prd-creator` drafts BRD → PRD → FRD;
+What happens next: Stage 01 interviews you, one question per message, until the eight areas are
+answered and you confirm the read-back. After that there are no hand-offs: `nu-prd-creator` drafts
+BRD → PRD → FRD;
 `nu-architect` assigns the tier (pulling in `nu-security-architect` if auth/payments/PII/a
-shared contract is touched); tickets are opened with `nu-sdlc new story`; then `/nu-sdlc run`
+shared contract is touched, and `nu-compliance-reviewer` if personal data is); tickets are opened with `nu-sdlc new story`; then `/nu-sdlc run`
 loops `nu-sdlc next` → Stages 07–12 → `nu-sdlc next` until nothing is left that an agent can do. Per
 story, `nu-developer` routes to one specialist, `nu-qa-reviewer` runs `nu-sdlc verify run`, and
 `nu-release-agent` runs `nu-sdlc gate --release --story`. A failure goes through `nu-sdlc route`; a
-judgment call through `nu-sdlc decision defer`. Every step logs to the ledger. Interrupted? Open Claude
+judgment call through `nu-sdlc decision defer`; `nu-decision-maker` answers it when a written basis
+exists, and it waits for you when none does. Every step logs to the ledger. Interrupted? Open Claude
 Code again and run `/nu-sdlc run` — it reads the ledger and continues.
 
 ### 7. What you do
 
 ```bash
+nu-sdlc interview status <EP-id>     # closed, open or exempt; Stage 02 waits while it is open
 nu-sdlc next                         # what the loop would do next, and why it is waiting on you
 nu-sdlc decision list                # what agents deferred to you
 nu-sdlc decision resolve <id> "your answer" --by nu
@@ -465,10 +519,14 @@ nu-sdlc gate --release               # repo-wide: tag a product release (every h
 | `verify floor <id>` | Stages 11 and 12. On the story's current commit: run the profile's test, lint, format and typecheck commands, scan the files the story changed for secrets, run the test guard (a finding raises the tier to hard-gate). Logs the result with the commit id. Runs only on the story's branch. Exit 1 on a failed command, a secret, a profile with no test command, or a story with no start commit (`branch start` writes it). |
 | `branch start <id>` | Stage 10. Create the story branch from `base_branch` (from `origin/<base>` when that is ahead), or switch to it, and write the story's `Branch` and `Base-SHA`. Refuses a working tree with uncommitted changes, and a switch that would change a tracked `nu-sdlc/` folder. |
 | `pr preview <id>` · `pr open <id> [--ready]` · `pr sync <id>` | `preview` writes `nu-sdlc/pr/<id>.md`. `open` is **Human.** It pushes the branch and opens a draft pull request with `gh`: a title, an empty body. `sync` reads the pull request: merged → `Done`; changes requested → back to Stage 10, one time for each review; closed without a merge → the `PR` field is cleared. |
-| `decision defer <story> "q" --option a --option b` · `list [--all]` · `resolve <id> "answer" --by <who>` | Deferred human decisions. |
+| `interview record <EP-id> --area A --q "..." --a "..."` · `cover <EP-id> --area A --by <file>` · `show` · `status` · `confirm <EP-id> --by <who>` · `close <EP-id>` | The Stage 01 interview. `status` prints `closed`, `open` or `exempt` (exit 1 when open). `confirm` records the human's yes to the read-back; the main session runs it only after the human has said yes. `close` fails unless every area is answered or covered and the read-back is confirmed. |
+| `decision defer <story> "q" --option a --option b` · `list [--all]` · `resolve <id> "answer" --by <who>` | Deferred human decisions. `resolve` is **Human.** |
+| `decision decide <id> "answer" --basis B --reason R --by <who>` | `nu-decision-maker`'s answer to a deferred decision. The basis must be `<EP-id>#Q<nn>`, `business-context/<file>.md` or `architecture-principles/<file>.md`. With no basis, the decision waits for a human. |
 | `log <stage> <agent> [<id>] <started\|ok\|fail\|deferred\|info> [--note …]` | Append to the event ledger. `info` records a fact and does not move the story. |
 | `history [--stage S] [--agent A] [--artifact-id ID] [--limit N]` · `history --summary` | Query the ledger; or cycle-time and rework-rate per stage. |
 | `next` | The loop's next story, or why to stop. Exit 0 work · 3 awaiting a human · 4 all done · 5 paused. |
+| `next --parallel N --claimant <name>` · `release-claim <US-id>` | Parallel run: up to N stories that do not depend on each other, each claimed for `<name>`. Exit 6 = all claimed. `release-claim` frees a story. |
+| `merge-lock acquire\|release --by <name>` | Parallel run: one merge into the base branch at a time (`nu-integrator`). |
 | `route <stage> <id> [--note …]` | A stage failed: `retry` (with which agent) or `exhausted` → Blocked + deferred decision. Bounded by the registry. |
 | `pause --by <who> [--note …]` · `resume --by <who>` | **Human.** Stop / restart `nu-sdlc next`. |
 | `signoff <id> --by <who>` | **Human.** Record `Operator-Signoff` for a hard-gate story (as an independent review). |
@@ -482,7 +540,7 @@ nu-sdlc gate --release               # repo-wide: tag a product release (every h
 
 ## Agents
 
-28 flat Markdown files in `agents/`, in Claude Code's native subagent format. The contract every
+42 flat Markdown files in `agents/`, in Claude Code's native subagent format. The contract every
 file follows is `agents/_contracts/AGENT-CONTRACT-SPEC.md`; `nu-sdlc scan` enforces it.
 
 ```markdown
@@ -513,12 +571,14 @@ maxTurns: 120
 
 | Phase | Agents |
 |---|---|
-| Planning | `nu-business-analyst` · `nu-prd-creator` · `nu-architect` · `nu-security-architect` · `nu-tech-lead` |
+| Planning | `nu-interviewer` · `nu-business-analyst` · `nu-prd-creator` · `nu-architect` · `nu-security-architect` · `nu-compliance-reviewer` · `nu-tech-lead` · `nu-product-manager` · `nu-estimator` |
 | Design | `nu-ux-researcher` · `nu-ui-designer` · `nu-accessibility-engineer` |
-| Development | `nu-developer` → `nu-frontend-engineer` · `nu-backend-engineer` · `nu-fullstack-engineer` · `nu-database-engineer` · `nu-mobile-engineer` · `nu-devops-engineer` · `nu-cloud-engineer` · `nu-data-engineer` |
-| Testing & Security | `nu-qa-reviewer` → `nu-qa-automation-engineer` · `nu-appsec-engineer` · `nu-pentest-engineer` · `nu-performance-engineer` |
-| Release | `nu-release-agent` → `nu-release-manager` · `nu-technical-writer` |
-| Operations | `nu-sre-engineer` · `nu-secops-analyst` |
+| Development | `nu-developer` → `nu-frontend-engineer` · `nu-backend-engineer` · `nu-fullstack-engineer` · `nu-database-engineer` · `nu-mobile-engineer` · `nu-devops-engineer` · `nu-cloud-engineer` · `nu-data-engineer` · `nu-dependency-engineer` · `nu-content-writer` |
+| Testing & Security | `nu-qa-reviewer` → `nu-code-reviewer` · `nu-qa-automation-engineer` · `nu-appsec-engineer` · `nu-pentest-engineer` · `nu-performance-engineer` · `nu-api-contract-engineer` · `nu-environment-engineer` · `nu-compliance-reviewer` |
+| Release | `nu-release-agent` → `nu-release-manager` · `nu-technical-writer` · `nu-finops-engineer`; `nu-integrator` |
+| Operations | `nu-sre-engineer` · `nu-secops-analyst` · `nu-finops-engineer` · `nu-incident-commander` |
+| Discover / hotfix / maintain | `nu-product-manager` · `nu-market-researcher` · `nu-estimator` / `nu-incident-commander` / `nu-dependency-engineer` |
+| Any stage | `nu-decision-maker` (answers a deferred decision that has a written basis) |
 | Advisory (no stage) | `nu-engineering-manager` · `nu-technical-writer` |
 
 What the frontmatter enforces, mechanically: `tools` is an allowlist (Claude Code inherits *every*

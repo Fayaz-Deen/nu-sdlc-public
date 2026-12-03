@@ -6,7 +6,7 @@ description: The order of checks, severity scale and verdict rule for reviewing 
 # nu-skill-code-review
 
 ## Applies to
-Auto-loads for `nu-qa-reviewer`. Use it whenever you review a diff against a story.
+Auto-loads for `nu-qa-reviewer` and `nu-code-reviewer`. Use it whenever you review a diff against a story.
 
 ## Method
 Check in this order. Record every finding as you go.

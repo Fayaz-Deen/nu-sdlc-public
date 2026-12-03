@@ -24,7 +24,10 @@ branch: run `nu-sdlc branch start <US-id>` and try again.
 
 Then `nu-qa-reviewer` coordinates: `nu-qa-automation-engineer` always; `nu-appsec-engineer`
 when the tier is async-review/hard-gate or the story touches auth/payments/PII;
-`nu-performance-engineer` for the budgets; `nu-accessibility-engineer` if Stage 07 ran.
+`nu-performance-engineer` for the budgets; `nu-accessibility-engineer` if Stage 07 ran;
+`nu-api-contract-engineer` when the story touches a shared contract; `nu-compliance-reviewer` when
+it involves personal data. A specialist that tests a running build gets its address from
+`nu-environment-engineer`, which runs first.
 These do not depend on each other and start in one message. `nu-pentest-engineer` runs only for
 a hard-gate story with a new attack surface, after `nu-appsec-engineer` has returned, with its
 findings. Each specialist returns its findings in its reply; `nu-qa-reviewer` writes them to
@@ -38,7 +41,8 @@ On FAIL: `nu-sdlc route 11-verification <US-id> --note "AC<n>: <tail of output>"
 back to `nu-developer` (Stage 10) for the failing ACs only, then re-run `verify run`;
 `exhausted` → Blocked, back to `nu-sdlc next`.
 
-On PASS: the independent review — a seat other than the author:
+On PASS: the independent review — a seat other than the author. `nu-qa-reviewer` invokes
+`nu-code-reviewer`, which reads the diff and records exactly one review:
 `nu-sdlc new review "<title>" --story <US-id> --author Engineering --reviewer QA --verdict pass`
 (`--verdict fail` routes exactly like a verify FAIL). If a commit was made after the floor ran, run
 `nu-sdlc verify floor <US-id>` again. Then **`nu-sdlc transition <US-id> Verified`**,

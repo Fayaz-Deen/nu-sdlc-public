@@ -3,7 +3,7 @@
 `nu-sdlc log 06-tickets nu-prd-creator <EP-id> started`.
 
 Invoke `nu-prd-creator` to produce the ticket breakdown and the requirement-to-story traceability
-mapping (`artifacts/06-tickets/requirement-to-story-mapping.v1.json`). After the breakdown it invokes `nu-tech-lead` (order and size check) and `nu-technical-writer` (a documentation stub per story, filled in at Stage 12) in one message.
+mapping (`artifacts/06-tickets/requirement-to-story-mapping.v1.json`). After the breakdown it invokes `nu-tech-lead` (order and size check), `nu-technical-writer` (a documentation stub per story, filled in at Stage 12), `nu-product-manager` (the build order) and `nu-estimator` (story points) in one message. Open the stories in the product manager's order, with the estimator's size as `--field Points=<n>`; a story the estimator returns as over 13 points is split first.
 
 Then open the work under the engagement's epic (created at Stage 01 or 02) — ids come only from the CLI:
 

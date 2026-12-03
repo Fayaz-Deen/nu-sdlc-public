@@ -4,9 +4,12 @@
 of its Stage 02 carries `engagement_name=<name>` in its note (`nu-sdlc history --stage 02-brd`).
 `nu-sdlc log 13-observe nu-sre-engineer <EP-id> started`.
 
-Invoke the four watchers in one message so they run at the same time: `nu-sre-engineer` (SLOs
+Invoke the watchers in one message so they run at the same time: `nu-sre-engineer` (SLOs
 and runbooks), `nu-secops-analyst` (security incidents), `nu-data-engineer` (pipeline
-freshness and data quality), `nu-performance-engineer` (performance against the budgets). Give
+freshness and data quality), `nu-performance-engineer` (performance against the budgets), `nu-finops-engineer` (real spend
+against the Stage 12 estimate). When a watcher reports an incident in progress, invoke
+`nu-incident-commander` with that report; it confirms the incident and defers the first safe
+action to a human. Give
 each the engagement folder, the release outputs under it, and the telemetry source.
 
 The telemetry source is what the engagement provides: an MCP server configured from `mcp/`, or the

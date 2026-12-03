@@ -44,15 +44,15 @@ nu-sdlc/
 ├── architecture-principles/ # Normative technical constraints, engagement-agnostic
 ├── mcp/                     # MCP server configurations for agent dependencies
 ├── agents/                  # Agent definitions and orchestration
-│   ├── nu-*.md           # Flat subagent files (Claude Code native format) — 28 agents across 7 phases
+│   ├── nu-*.md           # Flat subagent files (Claude Code native format) — 42 agents across 7 phases
 │   ├── _contracts/          # Stage registry, I/O specs, workflow mapping
 │   ├── _templates/          # Templates for creating new agents
 │   └── _docs/               # Agent directory documentation
 └── skills/                  # Skill definitions
     └── enterprise-skills/
         ├── nu-sdlc-workflow/     # Orchestration skill (e.g., /nu-sdlc start "...")
-        │   └── stages/               # Per-stage invocation prompts (Read at runtime)
-        └── nu-skill-*/           # Reusable knowledge modules (INVEST, EARS, STRIDE, testing pyramid, etc.), auto-loaded by phase
+        │   └── stages/               # Per-stage invocation prompts (Read at runtime), plus discover, hotfix, maintain, run-parallel
+        └── nu-skill-*/           # 39 reusable knowledge modules (INVEST, EARS, STRIDE, testing pyramid, etc.), auto-loaded by phase
 ```
 
 ## Content Rules
@@ -80,18 +80,22 @@ nu-sdlc/
 
 > See `agents/_contracts/stage-registry.json` for the complete stage-to-agent mapping.
 
-The pipeline spans 7 phases (Phase 0 is adoption of an existing codebase) and 14 stages (00 to 13), run by 28 flat agent files under `agents/`. A single one-line request drives Stages 01–06 (Phase 1: Planning & Requirements) automatically, with no human authoring the BRD, PRD, or FRD by hand and no manual handoff between them:
+The pipeline spans 7 phases (Phase 0 is adoption of an existing codebase) and 14 stages (00 to 13), run by 42 flat agent files under `agents/`. A single one-line request starts Phase 1 (Planning & Requirements): Stage 01 interviews the human, then Stages 02–06 run automatically, with no human authoring the BRD, PRD, or FRD by hand and no manual handoff between them:
 
 | Phase | Stages | Level | Owning agent(s) |
 |---|---|---|---|
-| 1 — Planning & Requirements | 01 Clarify (optional, tier-gated) → 02 BRD → 03 PRD → 04 FRD → 05 Architecture → 06 Tickets | Engagement | `nu-business-analyst`, `nu-prd-creator`, `nu-architect` (+ `nu-security-architect`, `nu-tech-lead`) |
+| 1 — Planning & Requirements | 01 Clarify (the interview, always run) → 02 BRD → 03 PRD → 04 FRD → 05 Architecture → 06 Tickets | Engagement | `nu-interviewer`, `nu-prd-creator` (+ `nu-business-analyst`), `nu-architect` (+ `nu-security-architect`, `nu-compliance-reviewer`, `nu-tech-lead`, `nu-product-manager`, `nu-estimator`) |
 | 2 — Design & Prototyping | 07 Design (conditional on UI surface) | Per-ticket | `nu-ux-researcher`, `nu-ui-designer`, `nu-accessibility-engineer` |
-| 3 — Development | 08 Dependencies → 09 Planning → 10 Implementation | Per-ticket | `nu-architect`, `nu-tech-lead`, `nu-developer` (routes to specialist engineers, including devops, cloud and data) |
-| 4 — Testing & Security | 11 Verification | Per-ticket | `nu-qa-reviewer` (coordinates automation/appsec/pentest/performance/accessibility specialists) |
-| 5 — Infrastructure & Deployment | 12 Release | Per-ticket | `nu-release-agent` (coordinates the release manager and the technical writer) |
-| 6 — Operations & Monitoring | 13 Observe | On demand | `nu-sre-engineer`, `nu-secops-analyst`, `nu-data-engineer`, `nu-performance-engineer` |
+| 3 — Development | 08 Dependencies → 09 Planning → 10 Implementation | Per-ticket | `nu-architect`, `nu-tech-lead`, `nu-developer` (routes to specialist engineers, including devops, cloud, data, `nu-dependency-engineer` for upgrade stories and `nu-content-writer` for surface `content`) |
+| 4 — Testing & Security | 11 Verification | Per-ticket | `nu-qa-reviewer` (coordinates `nu-code-reviewer` on every story, and the automation/appsec/pentest/performance/accessibility/api-contract/environment/compliance specialists) |
+| 5 — Infrastructure & Deployment | 12 Release | Per-ticket | `nu-release-agent` (coordinates the release manager, the technical writer and `nu-finops-engineer` for new infrastructure); `nu-integrator` merges when `integration: local` |
+| 6 — Operations & Monitoring | 13 Observe | On demand | `nu-sre-engineer`, `nu-secops-analyst`, `nu-data-engineer`, `nu-performance-engineer`, `nu-finops-engineer`, `nu-incident-commander` |
 
-Stage 01 is the only optional stage: it triggers only when the one-liner is ambiguous or the provisional tier is async-review/hard-gate — a clear, autonomous-tier request skips straight from the one-liner to the BRD. Stage 07 is the only conditional per-ticket stage: it runs only for tickets `nu-architect` flags with a UI surface. Stage 13 runs on demand — an incident, drift, or performance regression discovered there is deferred to a human, who may open a brand-new engagement at Stage 01, with no inherited tier assumption. Only the tier `nu-architect` assigned — not a blanket rule — decides whether a human touches any per-ticket stage. `nu-engineering-manager` and `nu-technical-writer` are advisory/cross-cutting and do not own a stage outright.
+Stage 01 always runs. `nu-interviewer` proposes the questions and the human is asked one question per message, across 8 areas, 40 answers at most. The human confirms a read-back, then `nu-sdlc interview close` runs. Stage 02 starts only when `nu-sdlc interview status <EP-id>` prints `closed`; a hotfix epic prints `exempt` and never enters Stages 02 to 04. `nu-business-analyst` no longer owns Stage 01. `nu-decision-maker` may answer a deferred decision with `nu-sdlc decision decide`, only with a written basis (an interview answer `<EP-id>#Q<nn>`, or a file under `business-context/` or `architecture-principles/`); otherwise the decision waits for a human.
+
+Three more workflows sit beside `start`: `/nu-sdlc discover "<idea>"` (`nu-product-manager`, with `nu-market-researcher` and `nu-estimator`; ends in a decision a human resolves), `/nu-sdlc hotfix "<problem>"` (`nu-incident-commander`; an epic with `Origin: hotfix`, exempt from the interview, at most 4 triage questions, tier never below async-review) and `/nu-sdlc maintain` (`nu-dependency-engineer`; one upgrade story per dependency group). `/nu-sdlc run --parallel N` works up to N stories at once: one git worktree per story, coordinators set `NU_SDLC_STATE=<main>/nu-sdlc`, `nu-integrator` merges locally one at a time, and nobody pushes.
+
+Stage 07 is the only conditional per-ticket stage: it runs only for tickets `nu-architect` flags with a UI surface. Stage 13 runs on demand — an incident, drift, or performance regression discovered there is deferred to a human, who may open a brand-new engagement at Stage 01, with no inherited tier assumption. Only the tier `nu-architect` assigned — not a blanket rule — decides whether a human touches any per-ticket stage. `nu-engineering-manager` and `nu-technical-writer` are advisory/cross-cutting and do not own a stage outright.
 
 ### Workspace Convention
 
@@ -110,7 +114,7 @@ All work happens under `$NU_SDLC_WORKSPACE_ROOT` (defaults to `~/workspace`, ove
 
 Same underlying split as a single-tenant version of this pattern, but the "initiative" is here called an **engagement** because it may be a Nu product cycle, a client statement of work, or a single fixed-scope build. The 7 phases fall into three levels:
 
-**Engagement-Level — Phase 1 (Stages 01-06, `nu-prd-creator` → `nu-tech-lead`):**
+**Engagement-Level — Phase 1 (Stages 01-06, `nu-interviewer` → `nu-tech-lead`):**
 - Working directory: `$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/{engagement_name}/`
 - Runs ONCE per engagement before any tickets exist
 

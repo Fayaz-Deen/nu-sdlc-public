@@ -8,8 +8,9 @@
    seat (`seats/security.md`) reviews before the plan is accepted.
 4. Ground the PRD in `business-context/<product>.md`; cite `architecture-principles/*.md` in plan
    rationale. Never invent a retention period, a tenancy default or a business rule.
-5. A judgment call is deferred with `nu-sdlc decision defer`, not guessed. Work continues on everything
-   else. A human answers in batch with `nu-sdlc decision list` / `resolve`.
+5. A judgment call is deferred with `nu-sdlc decision defer`, never guessed. Work continues on everything
+   else. `nu-decision-maker` may then answer it with `nu-sdlc decision decide`, only with a basis the CLI
+   accepts. Everything else waits for a human, who answers in batch with `nu-sdlc decision list` / `resolve`.
 6. A seat never reviews its own work. Reviews are `nu-sdlc new review` with Author != Reviewer.
 7. Release is `nu-sdlc gate --release`. A hard-gate story ships only with a human-written
    `Operator-Signoff: <name> <date>` line in a review. Agents never write that line.

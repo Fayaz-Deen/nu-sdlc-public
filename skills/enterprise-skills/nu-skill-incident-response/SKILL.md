@@ -6,7 +6,7 @@ description: How to confirm, size and hand a production incident to a human, wit
 # nu-skill-incident-response
 
 ## Applies to
-Auto-loads for `nu-secops-analyst` and `nu-sre-engineer`. Use it whenever monitoring, logs or an alert suggest something is wrong in production.
+Auto-loads for `nu-secops-analyst`, `nu-sre-engineer` and `nu-incident-commander`. Use it whenever monitoring, logs or an alert suggest something is wrong in production.
 
 ## Method
 1. Confirm with data. Read the alert, the metric, the logs or the access records that show the problem. Name each source.

@@ -89,7 +89,7 @@ def test_baseline_is_cli_owned_for_the_hook():
 def test_install_user_puts_skill_and_agents_in_claude_home(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     r = install.install_user()
-    assert r["agents"] == 28 and (tmp_path / "claude" / "skills" / "nu-sdlc" / "SKILL.md").is_file()
+    assert r["agents"] == 42 and (tmp_path / "claude" / "skills" / "nu-sdlc" / "SKILL.md").is_file()
     assert not (tmp_path / "claude" / "settings.json").exists()          # hooks stay per-project by default
     r2 = install.install_user(with_hooks=True)
     assert r2["agents"] == 0 and r2["hooks"]["changed"] and (tmp_path / "claude" / "settings.json").is_file()

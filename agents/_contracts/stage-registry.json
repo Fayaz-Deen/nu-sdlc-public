@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "Stage-to-agent mapping for nu-sdlc, organized into 7 phases: Adoption, Planning & Requirements, Design & Prototyping, Development, Testing & Security, Infrastructure & Deployment, Operations & Monitoring. Stage 01 is optional and tier-gated. Stages 02-06 run automatically back to back from a single one-line request, with no manual document authoring in between. Stages 07-12 run per ticket (07 conditional on UI surface), gated only where the tier nu-architect assigned actually requires it. Stage 13 runs on demand after a release; a finding is deferred to a human, who may open a new epic that starts again at Stage 01. `specialist_routing` and `triggers` below are the single source of truth for routing and failure hand-off -- agent files reference them rather than keeping their own copies (see AGENT-CONTRACT-SPEC.md).",
+  "description": "Stage-to-agent mapping for nu-sdlc, organized into 7 phases: Adoption, Planning & Requirements, Design & Prototyping, Development, Testing & Security, Infrastructure & Deployment, Operations & Monitoring. Stage 01 is the interview and always runs. Stages 02-06 run automatically back to back from a single one-line request, with no manual document authoring in between. Stages 07-12 run per ticket (07 conditional on UI surface), gated only where the tier nu-architect assigned actually requires it. Stage 13 runs on demand after a release; a finding is deferred to a human, who may open a new epic that starts again at Stage 01. `specialist_routing` and `triggers` below are the single source of truth for routing and failure hand-off -- agent files reference them rather than keeping their own copies (see AGENT-CONTRACT-SPEC.md).",
   "phases": [
     {"phase": 0, "name": "Adoption (existing codebases only)", "level": "engagement", "stages": ["00-adopt"]},
     {"phase": 1, "name": "Planning & Requirements", "level": "engagement", "stages": ["01-clarify", "02-brd", "03-prd", "04-frd", "05-architecture", "06-tickets"]},
@@ -12,24 +12,24 @@
   ],
   "stages": [
     {"stage": "00-adopt", "level": "engagement", "agent": "nu-architect + nu-business-analyst + nu-technical-writer", "gate": "runs once per existing codebase, before any `start`; `nu-sdlc adopt` writes the baseline, the agents write the as-is documents; in-flight stories take precedence in `nu-sdlc next`"},
-    {"stage": "01-clarify", "level": "engagement", "agent": "nu-business-analyst", "gate": "none by default — triggered only when the one-liner is ambiguous or provisional tier is async-review/hard-gate; skipped otherwise, straight to 02"},
+    {"stage": "01-clarify", "level": "engagement", "agent": "nu-interviewer", "gate": "always run — the interview; `nu-sdlc interview close` must succeed before Stage 02 (a hotfix epic is exempt)"},
     {"stage": "02-brd", "level": "engagement", "agent": "nu-prd-creator", "gate": "none — drafted automatically"},
     {"stage": "03-prd", "level": "engagement", "agent": "nu-prd-creator", "gate": "none — derived automatically from the BRD"},
     {"stage": "04-frd", "level": "engagement", "agent": "nu-prd-creator + nu-business-analyst", "gate": "none — derived automatically from the PRD"},
-    {"stage": "05-architecture", "level": "engagement", "agent": "nu-architect + nu-security-architect (conditional)", "gate": "tier assigned"},
-    {"stage": "06-tickets", "level": "engagement", "agent": "nu-prd-creator + nu-tech-lead", "gate": "tickets generated, traceability mapped"},
+    {"stage": "05-architecture", "level": "engagement", "agent": "nu-architect + nu-security-architect (conditional) + nu-compliance-reviewer (conditional)", "gate": "tier assigned"},
+    {"stage": "06-tickets", "level": "engagement", "agent": "nu-prd-creator + nu-tech-lead + nu-product-manager + nu-estimator", "gate": "tickets generated, traceability mapped"},
     {"stage": "07-design", "level": "per-ticket", "agent": "nu-ux-researcher + nu-ui-designer + nu-accessibility-engineer", "gate": "conditional — runs only for tickets nu-architect flags with a UI surface"},
     {"stage": "08-dependencies", "level": "per-ticket", "agent": "nu-architect", "gate": "ticket-id exists"},
     {"stage": "09-planning", "level": "per-ticket", "agent": "nu-architect + nu-tech-lead (conditional)", "gate": null},
     {"stage": "10-implementation", "level": "per-ticket", "agent": "nu-developer (routes to a specialist engineer)", "gate": null},
     {"stage": "11-verification", "level": "per-ticket", "agent": "nu-qa-reviewer (coordinates specialists)", "gate": "acceptance criteria pass"},
     {"stage": "12-release", "level": "per-ticket", "agent": "nu-release-agent (coordinates specialists)", "gate": "tier-dependent"},
-    {"stage": "13-observe", "level": "on-demand", "agent": "nu-sre-engineer + nu-secops-analyst + nu-data-engineer + nu-performance-engineer", "gate": "none — on demand; a finding is deferred to a human, who may open a new engagement at Stage 01"}
+    {"stage": "13-observe", "level": "on-demand", "agent": "nu-sre-engineer + nu-secops-analyst + nu-data-engineer + nu-performance-engineer + nu-finops-engineer + nu-incident-commander", "gate": "none — on demand; a finding is deferred to a human, who may open a new engagement at Stage 01"}
   ],
   "specialist_routing": {
-    "10-implementation": ["nu-frontend-engineer", "nu-backend-engineer", "nu-fullstack-engineer", "nu-database-engineer", "nu-mobile-engineer", "nu-devops-engineer (conditional)", "nu-cloud-engineer (conditional)", "nu-data-engineer (conditional)"],
-    "11-verification": ["nu-qa-automation-engineer", "nu-appsec-engineer (conditional)", "nu-pentest-engineer (hard-gate only)", "nu-performance-engineer", "nu-accessibility-engineer (conditional)"],
-    "12-release": ["nu-release-manager"]
+    "10-implementation": ["nu-frontend-engineer", "nu-backend-engineer", "nu-fullstack-engineer", "nu-database-engineer", "nu-mobile-engineer", "nu-devops-engineer (conditional)", "nu-cloud-engineer (conditional)", "nu-data-engineer (conditional)", "nu-dependency-engineer (upgrade stories)", "nu-content-writer (surface content)"],
+    "11-verification": ["nu-qa-automation-engineer", "nu-appsec-engineer (conditional)", "nu-pentest-engineer (hard-gate only)", "nu-performance-engineer", "nu-accessibility-engineer (conditional)", "nu-code-reviewer", "nu-api-contract-engineer (conditional)", "nu-environment-engineer (conditional)", "nu-compliance-reviewer (conditional)"],
+    "12-release": ["nu-release-manager", "nu-finops-engineer (conditional)"]
   },
   "triggers_doc": "Read by `nu-sdlc route <stage> <story>` after a stage's command fails: it logs the failure, re-invokes `on_fail` while attempts <= `max_retries`, and otherwise moves the story to Blocked and defers a decision to a human. `on_new_work_item` is where Stage 13 output re-enters the pipeline: a human opens the new epic from a deferred Stage 13 finding, and it then enters at this agent (no agent runs `nu-sdlc new epic` from Stage 13). Every firing is in the ledger, so `nu-sdlc history --summary` reflects it.",
   "triggers": {
@@ -45,7 +45,18 @@
     "10-implementation": {"on_fail": "nu-developer", "max_retries": 2},
     "11-verification": {"on_fail": "nu-developer", "max_retries": 2},
     "12-release": {"on_fail": "nu-release-agent", "max_retries": 1},
-    "13-observe": {"on_new_work_item": "nu-prd-creator"}
+    "13-observe": {"on_new_work_item": "nu-prd-creator"},
+    "discover": {"on_fail": "nu-product-manager", "max_retries": 1},
+    "hotfix": {"on_fail": "nu-incident-commander", "max_retries": 1},
+    "maintain": {"on_fail": "nu-dependency-engineer", "max_retries": 1}
+  },
+  "workflows_doc": "Commands of the workflow skill that are not numbered stages. Each logs under its own key against its epic. The main session invokes these agents; `nu-decision-maker` is invoked after any stage that left an open decision.",
+  "workflows": {
+    "discover": {"agent": "nu-product-manager", "specialists": ["nu-market-researcher", "nu-estimator"]},
+    "hotfix": {"agent": "nu-incident-commander", "specialists": ["nu-architect"]},
+    "maintain": {"agent": "nu-dependency-engineer", "specialists": ["nu-architect"]},
+    "run-parallel": {"agent": "nu-integrator", "specialists": []},
+    "decide": {"agent": "nu-decision-maker", "specialists": []}
   },
   "advisory": ["nu-engineering-manager", "nu-technical-writer"]
 }

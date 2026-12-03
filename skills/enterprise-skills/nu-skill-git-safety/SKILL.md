@@ -6,7 +6,7 @@ description: The git rules every agent that changes files in a target repo follo
 # nu-skill-git-safety
 
 ## Applies to
-Auto-loads for `nu-frontend-engineer`, `nu-backend-engineer`, `nu-fullstack-engineer`, `nu-database-engineer`, `nu-mobile-engineer`, `nu-devops-engineer`, `nu-cloud-engineer`, `nu-data-engineer`, `nu-qa-automation-engineer`, `nu-technical-writer` and `nu-release-manager`. Use it before any git command in a target repo.
+Auto-loads for `nu-frontend-engineer`, `nu-backend-engineer`, `nu-fullstack-engineer`, `nu-database-engineer`, `nu-mobile-engineer`, `nu-devops-engineer`, `nu-cloud-engineer`, `nu-data-engineer`, `nu-qa-automation-engineer`, `nu-technical-writer`, `nu-release-manager` and `nu-integrator`. Use it before any git command in a target repo.
 
 ## Method
 1. Work only in the target repo named by the invocation, under `$NU_SDLC_WORKSPACE_ROOT/<repo-name>/`.

@@ -8,7 +8,7 @@ tools:
   - Bash
   - Grep
   - Glob
-  - Agent(nu-frontend-engineer, nu-backend-engineer, nu-fullstack-engineer, nu-database-engineer, nu-mobile-engineer, nu-devops-engineer, nu-cloud-engineer, nu-data-engineer)
+  - Agent(nu-frontend-engineer, nu-backend-engineer, nu-fullstack-engineer, nu-database-engineer, nu-mobile-engineer, nu-devops-engineer, nu-cloud-engineer, nu-data-engineer, nu-dependency-engineer, nu-content-writer)
 skills:
   - nu-skill-handoff
 model: inherit
@@ -29,6 +29,8 @@ maxTurns: 120
 | `pipeline` | `nu-devops-engineer` |
 | `infrastructure` | `nu-cloud-engineer` |
 | `instrumentation` | `nu-data-engineer` |
+| `dependencies` | `nu-dependency-engineer`, for an upgrade story |
+| `content` | `nu-content-writer`; its output is a draft for a human to review |
 
 Specialists that do not depend on each other are invoked in one message.
 

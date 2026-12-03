@@ -5,7 +5,7 @@ tools:
   - Read
   - Write
   - Bash
-  - Agent(nu-release-manager, nu-technical-writer)
+  - Agent(nu-release-manager, nu-finops-engineer, nu-technical-writer)
 skills:
   - nu-skill-handoff
 model: inherit
@@ -44,7 +44,7 @@ Re-entered on a hard-gate story whose sign-off review exists: invoke `nu-release
 ## Steps
 1. Log `started`. Read the story, the qa-reviewer output and the reviews of the story.
 2. If the story is hard-gate and a sign-off review exists, invoke `nu-release-manager` alone, then go to step 4.
-3. Invoke `nu-technical-writer`. Invoke `nu-release-manager` too, unless the story is hard-gate. One message.
+3. Invoke `nu-technical-writer`. Invoke `nu-release-manager` too, unless the story is hard-gate. Invoke `nu-finops-engineer` too when the story adds infrastructure (the `surface` list of the architect output has `infrastructure`); apply its `tier_tighten_to` with `python3 -m nu_sdlc tier <ticket-id> <tier> --stage 12-release --by nu-release-agent`. One message.
 4. Run `python3 -m nu_sdlc gate`, commit the documentation and changelog changes on the story's branch. Then run `python3 -m nu_sdlc verify floor <ticket-id>`; on FAIL, route.
 5. Run `python3 -m nu_sdlc gate --release --story <ticket-id>`. On a hard-gate story whose only violation is the missing sign-off review, log `deferred` as listed above, write the output file and return; do not route. On any other FAIL, route.
 6. On PASS run `python3 -m nu_sdlc pr preview <ticket-id>` and act on `integration` as listed above. Write the output file.

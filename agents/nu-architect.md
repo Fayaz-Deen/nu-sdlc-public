@@ -8,7 +8,7 @@ tools:
   - Write
   - Edit
   - Bash
-  - Agent(nu-security-architect, nu-tech-lead)
+  - Agent(nu-security-architect, nu-tech-lead, nu-compliance-reviewer)
 skills:
   - nu-skill-architecture
   - nu-skill-adr
@@ -32,7 +32,7 @@ maxTurns: 120
 - The story file — Stage 08/09
 
 ## Outputs
-- `outputs/nu-architect-output.json` — tier, blast_radius, rationale, `ui_surface`, `surface` (a list from: frontend, backend, fullstack-small, schema, mobile, pipeline, infrastructure, instrumentation), any ADR raised (written with the Write tool)
+- `outputs/nu-architect-output.json` — tier, blast_radius, rationale, `ui_surface`, `surface` (a list from: frontend, backend, fullstack-small, schema, mobile, pipeline, infrastructure, instrumentation, dependencies, content), any ADR raised (written with the Write tool)
 - The story's `> **Tier:**` field — passed as `--tier <tier>` when `nu-prd-creator` runs `nu-sdlc new story` at Stage 06, and tightened later (never loosened) with `python3 -m nu_sdlc tier <ticket-id> <tier> --stage 09-planning --by nu-architect`. Tier is the Architect seat's call (AGENTS.md rule 2); the CLI refuses to loosen and `nu-sdlc tier-gate` re-checks at the gate
 - The story's `Depends-On` list, set at Stage 08 with `python3 -m nu_sdlc depends <ticket-id> --on <US-id>,<US-id>` so `nu-sdlc next` orders the work (it will not offer a story until those are Done)
 - The ticket's `Status: Ready` transition at Stage 09, via `python3 -m nu_sdlc transition <ticket-id> Ready` (Bash) once every AC has a `Verify:` line — this agent owns it because it is present at Stage 09 on every ticket, while `nu-tech-lead` is only pulled in conditionally
@@ -42,7 +42,7 @@ maxTurns: 120
 1. Stage 00: read the code and `baseline.json`; run the test command it guesses; write the two files, every claim citing a path; tier each in-flight story.
 2. Stage 05: read the FRD, the principles and, if present, `as-is-architecture.md`. List what the change can reach.
 3. Stage 05: pick the tier from the table in `nu-skill-architecture`; write a rationale that cites one principle.
-4. Stage 05: if the tier is async-review or above, or the reach includes auth, payments, PII or a shared contract, invoke `nu-security-architect`. Apply its `tier_tighten_to`.
+4. Stage 05: if the tier is async-review or above, or the reach includes auth, payments, PII or a shared contract, invoke `nu-security-architect`. If the work involves personal data, invoke `nu-compliance-reviewer` in the same message. Apply each `tier_tighten_to`.
 5. Stage 05: write `outputs/nu-architect-output.json`.
 6. Stage 08: read the story; record dependencies with `python3 -m nu_sdlc depends`; set `ui_surface` and `surface`; write the ticket's output file.
 7. Stage 09: invoke `nu-tech-lead` and `nu-security-architect` when their conditions hold; tighten with `python3 -m nu_sdlc tier` if needed.

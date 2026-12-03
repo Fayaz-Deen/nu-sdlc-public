@@ -7,7 +7,7 @@ tools:
   - Grep
   - Glob
   - Bash
-  - Agent(nu-business-analyst, nu-tech-lead, nu-technical-writer)
+  - Agent(nu-business-analyst, nu-tech-lead, nu-technical-writer, nu-product-manager, nu-estimator)
 skills:
   - nu-skill-prd-synthesis
   - nu-skill-ears
@@ -42,7 +42,7 @@ Once Architecture (Stage 05) has assigned a tier, this agent also co-owns Stage 
 1. Stage 02: read the request, the business-context file(s), the Stage 01 answers and the as-is documents if present. Write `artifacts/02-brd/brd.md`.
 2. Stage 03: derive user stories and EARS criteria into `artifacts/03-prd/prd.md`. Check each story with `nu-skill-invest`.
 3. Stage 04: invoke `nu-business-analyst` for the edge cases; write `artifacts/04-frd/frd.md` with them; write `outputs/nu-prd-creator-output.json`.
-4. Stage 06: write the story breakdown and the traceability file. Invoke `nu-tech-lead` and `nu-technical-writer` in one message.
+4. Stage 06: write the story breakdown and the traceability file. Invoke `nu-tech-lead`, `nu-technical-writer`, `nu-product-manager` (the build order) and `nu-estimator` (story points; a story over 13 points is split) in one message.
 5. Stage 06: open each story with `python3 -m nu_sdlc new story`, copying each EARS criterion from the PRD word for word into `--ac` and the story's As a / I want / So that lines into `--body`.
 
 ## When blocked
