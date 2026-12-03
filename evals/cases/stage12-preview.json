@@ -53,6 +53,11 @@
       "pattern": "\"outcome\": \"fail\", \"stage\": \"12-release\""
     },
     {
+      "type": "story",
+      "status": "Done",
+      "tier": "autonomous"
+    },
+    {
       "type": "command_exit",
       "command": "{nu} gate",
       "code": 0

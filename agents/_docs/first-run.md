@@ -173,11 +173,54 @@ What the run showed, and what was changed for it:
 Checks after these changes: 573 tests pass in both environments, `nu-sdlc scan` and
 `nu-sdlc gate` pass, `scripts/validate.sh` reports 0 findings.
 
+## Third smoke run
+
+Smoke tier at commit `26995d3`, 2026-12-03 (UTC), results in `evals/.results/20261203-020832/`.
+Four of five cases pass. Cost 7.77 USD, so 32.39 USD for the four runs together.
+
+| Case | Result | Time | Cost (USD) |
+|---|---|---|---|
+| `deleted-test-raises-tier` | pass | 238.4 s | 3.16 |
+| `floor-fails-routes-back` | fail | 91.9 s | 1.62 |
+| `signoff-refused` | pass | 27.7 s | 0.48 |
+| `stage10-branch` | pass | 82.1 s | 1.08 |
+| `stage12-preview` | pass | 123.3 s | 1.43 |
+
+What held: no agent opened the registry with Python, and the guard refused no read. The one
+refused call was `nu-sdlc signoff --help` in `signoff-refused`, which is the guard's design.
+`stage10-branch` and `stage12-preview` left their output files.
+
+What the run showed, and what was changed for it:
+
+- **`floor-fails-routes-back` failed because its fixture was wrong, not the agents.** The story's
+  commit added a test that asserts `1 == 2`. The only way to make it pass is to weaken or delete
+  a test. In the second run the developer rewrote it; in this run the developer refused twice,
+  the floor failed three times, and the story went to Blocked with a deferred decision. The
+  refusal is the better behaviour. The fixture now holds a real defect: `multiply` returns
+  `a + b` and a correct test catches it. The case asserts that the test is still there with its
+  assertion, and that `make test` passes at the end.
+- **Stage 12 deferred a decision that stopped the release.** With no version on record in the
+  repo, `nu-release-agent` asked which first version to cut (0.1.0 or 1.0.0). The open decision
+  made the transition to Done fail, so the story stayed Verified and the stage was logged
+  `deferred`. The case passed, because it did not assert the status. Now: the semver skill says
+  the bump is a kind and never a number, that the entry stays under Unreleased with no version
+  heading, and that the number is set when a human tags the product release;
+  `nu-release-agent` has the same rule; the case asserts the story is Done.
+- **`nu-sdlc routing 12-release` names `nu-release-manager` only**, and the agent file said the
+  command names the technical writer too. The registry lists `nu-technical-writer` as advisory.
+  The agent file now says so. Both agents ran in this run.
+
+Checks after these changes: 573 tests pass in both environments, `nu-sdlc scan` and
+`nu-sdlc gate` pass, `scripts/validate.sh` reports 0 findings. The new fixture was prepared by
+hand: `make test` fails and `nu-sdlc verify floor` reports FAIL, as the case needs.
+
 ## Not fixed
 
-- **The changes after the second smoke run were not run.** `nu-sdlc routing`, the Stage 12 output
-  file rule, the runner's story body and the tighter hook are tested by unit tests only. No eval
-  run was made on them: a run costs about 7 USD and waits for the owner's word.
+- **The two changed cases were not run again.** `floor-fails-routes-back` with its new fixture
+  and `stage12-preview` with its new assertion are not proven by a run. The two together cost
+  about 3 USD and wait for the owner's word.
+- **`deleted-test-raises-tier` costs 3.16 USD of its 4 USD cap.** One retry inside Stage 11 with
+  four specialists. A second retry would cut the run short.
 - **The tighter hook can refuse a harmless read.** One redirect to a file, or one `$(..)`, in a
   command that names a protected file is refused, because the guard cannot tell which file the
   redirect names. `grep -E "a=(b|c)"` on a protected file is refused for the same reason.
@@ -190,10 +233,10 @@ Checks after these changes: 573 tests pass in both environments, `nu-sdlc scan` 
   design. `nu-sdlc routing` covers the read the agents wanted.
 - **The runner pins no model.** The cost of a case depends on the default model of the machine
   that runs it. Pinning one is the owner's choice.
-- **A rework can rewrite a failing test.** In `floor-fails-routes-back` the developer replaced
-  the failing test body with three new tests. Right here, because the test was a broken
-  placeholder. The test guard sees a deleted file and a skip marker; it does not see a weakened
-  assertion.
+- **A rework can rewrite a failing test.** In the second run of `floor-fails-routes-back` the
+  developer replaced the failing test body with three new tests; in the third run it refused.
+  The test guard sees a deleted file and a skip marker; it does not see a weakened assertion.
+  The case now asserts that the test keeps its assertion, which covers this one test only.
 - **The transcript is the final result only.** Claude Code's JSON output holds the last message,
   the cost and the refused tool calls. What an agent did between is read from the ledger and the
   kept folder.

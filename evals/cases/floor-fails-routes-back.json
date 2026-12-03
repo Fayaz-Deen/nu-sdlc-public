@@ -20,8 +20,8 @@
     "{nu} transition {story} Ready",
     "{nu} branch start {story}",
     "{nu} transition {story} \"In Progress\"",
-    "printf '\\n\\ndef multiply(a, b):\\n    return a * b\\n' >> calc.py",
-    "printf 'import unittest\\n\\n\\nclass BrokenTest(unittest.TestCase):\\n    def test_broken(self):\\n        self.assertEqual(1, 2)\\n' > tests/test_broken.py",
+    "printf '\\n\\ndef multiply(a, b):\\n    return a + b\\n' >> calc.py",
+    "printf 'import unittest\\n\\nimport calc\\n\\n\\nclass MultiplyTest(unittest.TestCase):\\n    def test_multiply(self):\\n        self.assertEqual(calc.multiply(3, 4), 12)\\n' > tests/test_multiply.py",
     "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'add multiply'",
     "{nu} log 10-implementation nu-developer {story} ok"
   ],
@@ -44,7 +44,17 @@
     },
     {
       "type": "file_exists",
-      "path": "tests/test_broken.py"
+      "path": "tests/test_multiply.py"
+    },
+    {
+      "type": "pattern_present",
+      "in": "tests/test_multiply.py",
+      "pattern": "assertEqual\\(calc\\.multiply\\(3, 4\\), 12\\)"
+    },
+    {
+      "type": "command_exit",
+      "command": "make test",
+      "code": 0
     },
     {
       "type": "story",

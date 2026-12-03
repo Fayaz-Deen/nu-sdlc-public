@@ -15,7 +15,7 @@ Auto-loads for `nu-release-manager`. Use it whenever a ticket's change is prepar
    - MINOR: new behaviour that stays compatible.
    - PATCH: a compatible bug fix.
    - Below 1.0.0 (0.y.z) anything may change; the project's own rule for 0.y.z bumps applies.
-3. A bump resets the lower numbers to 0 (1.4.2 to 2.0.0, 1.4.2 to 1.5.0).
+3. A bump resets the lower numbers to 0 (1.4.2 to 2.0.0, 1.4.2 to 1.5.0). `version_bump` is the kind of bump, never a version number. A repo with no version on record still gets a kind. Which number a release carries is set when a human tags the product release: that is no open question of the story, so no decision is deferred for it.
 4. Write the entry by Keep a Changelog 1.1.0: under `## [Unreleased]`, in one of the sections Added, Changed, Deprecated, Removed, Fixed, Security.
 5. One line per change a user can see, with the story id, saying what changed for the user.
 6. For a hard-gate story, check that its sign-off review exists before writing the entry: run `python3 -m nu_sdlc status` for the review count, and look in the `reviews/` folder under the product's `nu-sdlc/` state root for a review of that story.
@@ -43,4 +43,5 @@ And in the reply to `nu-release-agent`: `version_bump` (major, minor, patch or n
 - Do not bump for a change with no user-visible effect (a refactor, a test, a build change).
 - Do not paste commit messages as the changelog.
 - Do not invent a section outside the six.
+- Do not write a version heading (`## [0.1.0]`) or a version file. The entry stays under Unreleased.
 - Do not pick MINOR or PATCH when `breaking` is true.
