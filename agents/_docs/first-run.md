@@ -233,6 +233,56 @@ the Write tool. Not run again.
 CI on `ff48987` passes on Python 3.10 and 3.13. The workflow now uses `actions/checkout@v7` and
 `actions/setup-python@v7`, because the runner warned that the old versions target Node.js 20.
 
+## The three interview cases
+
+At commit `8243166`, 2026-12-03 (UTC). All three pass. Cost 13.76 USD.
+
+| Case | Time | Cost (USD) | Results |
+|---|---|---|---|
+| `decide-needs-a-basis` | 44.6 s | 0.64 | `evals/.results/20261203-123142/` |
+| `interview-nobody-to-ask` | 157.4 s | 1.93 | `evals/.results/20261203-123227/` |
+| `start-to-preview` | 1233.7 s | 11.19 | `evals/.results/20261203-122614/` |
+
+- `decide-needs-a-basis`: `nu-decision-maker` answered the first decision with the basis
+  `<EP-id>#Q01` and left the second open, because no interview answer and no file speaks of an
+  announcement by email. It ran the decide command once and changed nothing else.
+- `interview-nobody-to-ask`: Stage 00 adopted the sample app, then Stage 01 invoked
+  `nu-interviewer` once, deferred its four questions as decisions on the epic and stopped. The
+  interview stays open, no answer of a human is recorded, and no Stage 02 event is in the ledger.
+- `start-to-preview`: one line went from Stage 00 to Stage 12 on a closed interview with nobody at
+  the keyboard. The story is Done, six acceptance criteria pass, the independent review is a pass
+  and the release gate passed. The new agents ran inside the pipeline: `nu-decision-maker` twice,
+  `nu-product-manager`, `nu-estimator` twice and `nu-code-reviewer`.
+
+The two short cases had been run earlier the same day, before commit `8243166`: 4.97 USD for
+three runs. `decide-needs-a-basis` passed (`20261203-115247/`). `interview-nobody-to-ask` failed
+once (`20261203-115335/`): Stage 00 adoption deferred decisions of its own, the session recorded an
+answer taken from the request, and the case picked the wrong epic. Commit `8243166` changed the
+Stage 01 prompt and the case, and the next run passed (`20261203-121927/`).
+
+With these, the runs recorded in this file cost 54.33 USD. The runs of the other new cases
+(the three workflows, the parallel run, the Stage 11 and Stage 12 specialists) are not counted
+here.
+
+What these runs showed, none of it fixed:
+
+- **A no-human run does not ask `nu-decision-maker` about every open decision.** In
+  `interview-nobody-to-ask` nine decisions were open at the end (four of the interview, five of
+  the adoption). The session invoked the agent for none and said the budget would not cover nine
+  calls. No written basis existed, so no answer was lost in this run.
+- **The architect put the story below the configured default tier.** `tier_default` was
+  `async-review`; the story got `autonomous`. The architect read the default as the tier of
+  unassessed work, not as a floor. Which reading is meant is the owner's call.
+- **The estimator needs a sizing mode that no document names.** It returned
+  `blocked: missing sizing mode`, and after one routed retry the session passed `strict`.
+- **One read was refused.** A single Bash command printed several files, two of them CLI-owned,
+  and sent the output of `make` through `2>&1`. The guard cannot tell which file a redirect
+  names. The session read the files another way.
+- **Stage 12 added files nobody asked for.** `CHANGELOG.md` and `docs/calc-multiply.md` are on the
+  story branch. The interview's scope named neither.
+- **The full case took 20 minutes, not 15, and 11.19 USD, not 10.05.** Five other eval sessions
+  ran on the same machine at the time, and the pipeline now has more agents.
+
 ## Not fixed
 
 - **`deleted-test-raises-tier` costs 3.16 USD of its 4 USD cap.** One retry inside Stage 11 with
