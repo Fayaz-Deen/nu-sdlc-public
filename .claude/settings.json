@@ -33,6 +33,29 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "python3 -m nu_sdlc._hooks.human_turn >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "python3 -m nu_sdlc._hooks.human_turn >/dev/null 2>&1 || true"
+          }
+        ]
+      }
     ]
   }
 }

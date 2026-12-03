@@ -7,3 +7,5 @@ __pycache__/
 build/
 dist/
 evals/.results/
+nu-sdlc/.ledger/*.lock
+nu-sdlc/.ledger/human-turns
