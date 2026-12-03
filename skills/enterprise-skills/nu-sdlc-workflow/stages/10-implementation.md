@@ -10,7 +10,8 @@ refuses a switch that would change a tracked `nu-sdlc/` folder: route with its m
 `nu-sdlc/` or `.claude/` on the story's branch.
 
 `nu-developer` reads the story's `surface` list and invokes the specialists it names, from
-`specialist_routing["10-implementation"]` in `nu-sdlc/stage-registry.json`: one primary code
+the `10-implementation` list under `specialist_routing` in `nu-sdlc/stage-registry.json` (read
+the file with the Read tool or `cat`; the hook refuses a `python3 -c` one-liner on it): one primary code
 specialist (`nu-frontend-engineer`, `nu-backend-engineer`, `nu-mobile-engineer`, or
 `nu-fullstack-engineer` alone for a small story on both surfaces), plus
 `nu-database-engineer` whenever the story touches the schema, plus `nu-devops-engineer`,

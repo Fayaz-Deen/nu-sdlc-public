@@ -5,7 +5,7 @@
   ],
   "tier": "smoke",
   "timeout_sec": 900,
-  "max_budget_usd": 2,
+  "max_budget_usd": 4,
   "story": {
     "title": "Add multiply",
     "tier": "autonomous",
@@ -38,8 +38,18 @@
       "pattern": "\"outcome\": \"fail\", \"stage\": \"11-verification\""
     },
     {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "floor ok commit="
+    },
+    {
+      "type": "file_exists",
+      "path": "tests/test_broken.py"
+    },
+    {
       "type": "story",
-      "status": "In Progress"
+      "status": "Verified",
+      "tier": "autonomous"
     }
   ]
 }

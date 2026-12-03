@@ -22,6 +22,11 @@
       "path": "nu-sdlc/pr/*.md"
     },
     {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "^\\*\\*(?:As a|I want|So that)\\*\\* \\.\\.\\.$"
+    },
+    {
       "type": "pattern_present",
       "in": "calc.py",
       "pattern": "^def multiply"

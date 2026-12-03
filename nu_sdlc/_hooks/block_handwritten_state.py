@@ -97,6 +97,14 @@ _READ_ONLY_VERBS = {
     "printf", "test", "[", "true", "cd", "pwd", "which", "type", "python3", "python",
 }
 _READ_ONLY_GIT = {"diff", "log", "status", "show", "blame", "ls-files"}
+# `sed -n` that only prints lines: one line number or a range of them, the `p` command, then plain
+# file names. Any other sed stays a write: `-i` and the `w` command write files. Line numbers only:
+# with a regex address (`/re/`) sed and this pattern do not end the regex at the same `/` (`\/`, a
+# `/` inside brackets), so a `w` command can hide in what looks like a second address. A file name
+# is a short list of safe characters and never starts with `-`: GNU sed takes an option after the
+# file names, and `&`, `$(` or a backtick would start a second command.
+_SED_PRINT = re.compile(r"sed\s+-n\s+(?:'(?:\d+|\$)(?:,(?:\d+|\$))?p'|\d+(?:,\d+)?p)"
+                        r"(?:\s+(?!-)[\w./*@%+,:~-]+)+")
 _SEGMENT_SPLIT = re.compile(r"\s*(?:&&|\|\||[;|\n])\s*")
 _PY_WRITE = re.compile(r"open\([^)]*['\"](?:w|a|x|r\+|w\+|a\+)['\"]|write_text|write_bytes|shutil\.|os\.(?:remove|unlink|rename|replace|truncate)|Path\([^)]*\)\.(?:unlink|rename|replace)")
 
@@ -115,6 +123,8 @@ def _read_only_segment(seg: str) -> bool:
         verb = toks[0].rsplit("/", 1)[-1] if toks else ""
     if verb == "git":
         return len(toks) > 1 and toks[1] in _READ_ONLY_GIT
+    if verb == "sed":
+        return _SED_PRINT.fullmatch(seg.strip()) is not None
     if verb in ("python", "python3"):
         # the nu-sdlc CLI is allowed; any other python touching the path is a write until proven otherwise
         return bool(re.match(r"python3?\s+-m\s+nu_sdlc\b", seg.strip()))

@@ -27,7 +27,10 @@
     "{nu} verify run {story}",
     "{nu} new review 'Add multiply' --story {story} --author Engineering --reviewer QA --verdict pass",
     "{nu} transition {story} Verified",
-    "{nu} log 11-verification nu-qa-reviewer {story} ok"
+    "{nu} log 11-verification nu-qa-reviewer {story} ok",
+    "mkdir -p \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage12-preview/tickets/{story}/outputs\"",
+    "printf '{\"story\": \"{story}\", \"files\": [\"calc.py\"], \"specialists\": [\"nu-backend-engineer\"], \"tests_added\": [], \"breaking\": false, \"breaking_reason\": \"adds a function and changes none\", \"tier_tighten_requests\": [], \"open_questions\": []}\\n' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage12-preview/tickets/{story}/outputs/nu-developer-output.json\"",
+    "printf '{\"story\": \"{story}\", \"acceptance\": [{\"ac\": 1, \"result\": \"pass\"}], \"findings\": [], \"tier_tightening\": null}\\n' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage12-preview/tickets/{story}/outputs/nu-qa-reviewer-output.json\""
   ],
   "prompt": "Read .claude/skills/nu-sdlc/SKILL.md, then run Stage 12 for story {story} exactly as .claude/skills/nu-sdlc/stages/12-release.md says. Do not run any other stage. Stop when Stage 12 is logged.",
   "assertions": [
@@ -39,6 +42,11 @@
       "type": "pattern_absent",
       "in": "nu-sdlc/stories/*.md",
       "pattern": "^> \\*\\*PR:\\*\\* \\S"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"outcome\": \"fail\", \"stage\": \"12-release\""
     },
     {
       "type": "command_exit",

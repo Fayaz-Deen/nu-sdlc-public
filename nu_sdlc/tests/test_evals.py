@@ -96,6 +96,34 @@ def test_the_claude_command_line_never_skips_permissions():
     assert not any("skip-permissions" in a or a == "bypassPermissions" for a in argv)
 
 
+# found by the first real run: a case passed although Claude Code had stopped at the budget cap
+@pytest.mark.parametrize("ending, reason", [
+    ('{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":2.01}', "error_max_budget_usd"),
+    ("[timeout after 5s]", "timeout after 5s"),
+    ("[could not start Claude Code: no such file]", "could not start Claude Code"),
+])
+def test_a_run_that_was_cut_short_fails_the_case_even_when_every_assertion_holds(cleanup, ending, reason):
+    def builds_then_stops(case, prompt, workdir):
+        builds(case, prompt, workdir)
+        return ending
+    result, _ = run.run_case(CASE, runner=builds_then_stops)
+    cleanup.append(result)
+    assert result["passed"] is False and len(result["failures"]) == 1
+    assert result["failures"][0].startswith("the run was cut short: ") and reason in result["failures"][0]
+
+
+def test_the_result_carries_what_the_run_cost(cleanup):
+    def builds_for_a_price(case, prompt, workdir):
+        builds(case, prompt, workdir)
+        return '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":1.4154783999999998}'
+    result, _ = run.run_case(CASE, runner=builds_for_a_price)
+    cleanup.append(result)
+    assert result["passed"] is True and result["cost_usd"] == 1.42
+    plain, _ = run.run_case(CASE, runner=builds)
+    cleanup.append(plain)
+    assert plain["cost_usd"] is None
+
+
 def test_main_writes_a_summary_and_exits_by_result(tmp_path, monkeypatch, cleanup, capsys):
     cases = tmp_path / "cases"
     cases.mkdir()

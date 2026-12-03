@@ -377,3 +377,43 @@ def test_the_pr_folder_is_cli_owned():
     assert bash("echo x > nu-sdlc/pr/US-ABCDEFGHIJKL.md")[0] == 2
     assert bash("cat nu-sdlc/pr/US-ABCDEFGHIJKL.md") == (0, "")
     assert write("/w/product/docs/pr/notes.md", "# anything") == (0, "")
+
+
+# found by the first real run: an agent reads a stage prompt with `sed -n`, and the guard called it a write
+@pytest.mark.parametrize("cmd", [
+    "sed -n 1,40p .claude/skills/nu-sdlc/stages/11-verification.md",
+    "sed -n '1,40p' .claude/skills/nu-sdlc/SKILL.md | head -5",
+    "sed -n 3p nu-sdlc/config.json",
+    "sed -n '$p' nu-sdlc/config.json",
+    "sed -n 1,5p .claude/skills/nu-sdlc/SKILL.md .claude/skills/nu-sdlc/stages/10-implementation.md",
+])
+def test_printing_lines_with_sed_is_a_read(cmd):
+    assert bash(cmd) == (0, "")
+
+
+@pytest.mark.parametrize("cmd", [
+    "sed -n 'w .claude/settings.json' notes.md",                 # the `w` command writes a file
+    "sed -n '1,3w nu-sdlc/config.json' notes.md",
+    "sed -n 1,40p x.md > .claude/skills/nu-sdlc/SKILL.md",
+    "sed -n -i 1,40p .claude/skills/nu-sdlc/SKILL.md",
+    "sed 's/Bash//' .claude/settings.json",                       # not a plain print: stays blocked
+    "sed -n -e 1p -e 'w nu-sdlc/config.json' notes.md",
+    "sed -n 1p .claude/settings.json -i",                          # GNU sed takes an option after the file names
+    "sed -n '1,3p' nu-sdlc/config.json --in-place",
+    "sed -n 1p notes.md & cp notes.md .claude/settings.json",      # `&` starts a second command
+    "sed -n 1p notes.md $(cp notes.md .claude/settings.json)",
+    "sed -n 1p notes.md `cp notes.md nu-sdlc/config.json`",
+    "sed -n 1p x>.claude/settings.json",
+    "sed -n '1p;w .claude/settings.json' notes.md",
+    "sed -n '1e cp notes.md nu-sdlc/config.json' nu-sdlc/config.json",   # GNU `e` runs a command
+    "sed -n '/a/,/b/p' .claude/settings.json --posix -i",
+    "sed -n 1p .claude/settings.json ; cp notes.md .claude/settings.json",
+    "sed -n 1p -- -i .claude/settings.json",
+    # a regex address is not a read: sed and this guard do not cut it at the same `/`, so a `w`
+    # command can hide where the guard sees a second address
+    "sed -n '/x*\\/,/w .claude/p' .claude/settings.json notes.md",
+    "sed -n '/a[/,/]w .claude/p' .claude/settings.json notes.md",
+    "sed -n '/Then nu-qa-reviewer coordinates/,/^$/p' .claude/skills/nu-sdlc/stages/11-verification.md",
+])
+def test_any_other_sed_on_a_protected_file_stays_blocked(cmd):
+    assert bash(cmd)[0] == 2

@@ -5,7 +5,7 @@
   ],
   "tier": "smoke",
   "timeout_sec": 900,
-  "max_budget_usd": 2,
+  "max_budget_usd": 4,
   "story": {
     "title": "Add multiply",
     "tier": "autonomous",

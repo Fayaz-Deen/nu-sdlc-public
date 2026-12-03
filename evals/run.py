@@ -199,6 +199,22 @@ def check(assertion: dict[str, Any], workdir: Path, transcript: str, story_id: s
     return f"unknown assertion type {kind!r}"
 
 
+_CUT_SHORT = re.compile(r'^\[((?:timeout after|could not start)[^\]]*)\]|"subtype":\s*"(error_\w+)"', re.M)
+_COST = re.compile(r'"total_cost_usd":\s*([0-9.]+)')
+
+
+def cut_short(transcript: str) -> str | None:
+    """Why the Claude Code run ended before it was done (timeout, no start, budget cap), or None.
+    A case whose run was cut short fails: what it left behind may hold every assertion by chance."""
+    m = _CUT_SHORT.search(transcript)
+    return f"the run was cut short: {m.group(1) or m.group(2)}" if m else None
+
+
+def cost_usd(transcript: str) -> float | None:
+    found = _COST.findall(transcript)
+    return round(float(found[-1]), 2) if found else None
+
+
 def run_case(case: Case, *, runner: Runner | None = None, keep: bool = False) -> tuple[dict[str, Any], str]:
     """Run one case. `runner` stands in for the Claude Code run in the unit tests."""
     base = Path(tempfile.mkdtemp(prefix="nu-sdlc-eval-"))
@@ -208,11 +224,11 @@ def run_case(case: Case, *, runner: Runner | None = None, keep: bool = False) ->
     try:
         story_id = prepare(case, workdir)
         transcript = (runner or run_claude)(case, _fill(case["prompt"], story_id), workdir)
-        failures = [f for f in (check(a, workdir, transcript, story_id) for a in case["assertions"]) if f]
+        failures = [f for f in [cut_short(transcript), *(check(a, workdir, transcript, story_id) for a in case["assertions"])] if f]
     except RuntimeError as e:
         failures = [f"setup: {e}"]
     result = {"id": case["id"], "passed": not failures, "failures": failures,
-              "seconds": round(time.time() - started, 1), "workdir": str(workdir)}
+              "seconds": round(time.time() - started, 1), "cost_usd": cost_usd(transcript), "workdir": str(workdir)}
     if result["passed"] and not keep:
         shutil.rmtree(base, ignore_errors=True)       # a failed case keeps its folder for a look
     return result, transcript
@@ -239,7 +255,8 @@ def main(argv: list[str] | None = None) -> int:
         result, transcript = run_case(case, keep=a.keep)
         (out_dir / f"{case['id']}.transcript.txt").write_text(transcript, encoding="utf-8")
         results.append(result)
-        print(f"   {'PASS' if result['passed'] else 'FAIL'} in {result['seconds']}s")
+        cost = "" if result["cost_usd"] is None else f", {result['cost_usd']} USD"
+        print(f"   {'PASS' if result['passed'] else 'FAIL'} in {result['seconds']}s{cost}")
         for failure in result["failures"]:
             print(f"   - {failure}")
     passed = sum(1 for r in results if r["passed"])

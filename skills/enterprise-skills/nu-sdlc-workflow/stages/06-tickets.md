@@ -9,11 +9,15 @@ Then open the work under the engagement's epic (created at Stage 01 or 02) — i
 
 ```
 nu-sdlc new story "<title>" --epic <EP-id> --tier <tier from Stage 05> \
+    --body "**As a** <role>
+**I want** <capability>
+**So that** <benefit>" \
     --ac "When <trigger>, the <system> shall <response>" --verify "shell <command>" \
     [--ac ... --verify ...] [--field Depends-On=<US-id>,<US-id>]
 ```
 
-Each `--ac` is the EARS criterion from `prd.md`, copied word for word.
+`--body` is the story's user story from `prd.md`, on those three lines. Without it the story file
+keeps the template's `...` placeholders. Each `--ac` is the EARS criterion from `prd.md`, copied word for word.
 
 One `--verify` per `--ac`, positionally paired; `manual` only when no command can decide it. Put
 `Depends-On` on any story that must wait for another — `nu-sdlc next` will not offer it until those

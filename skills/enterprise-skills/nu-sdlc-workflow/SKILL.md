@@ -20,7 +20,9 @@ Every `nu-sdlc` command below assumes that is the working directory (`--root` ot
 Engagement documents go under `$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/{engagement_name}/`
 per `agents/_contracts/WORKSPACE-CONVENTION.md`; delivery state never leaves `nu-sdlc/`.
 
-**Paths.** In every stage prompt and agent file, `artifacts/`, `outputs/` and `inputs/` are relative to the engagement folder for Stages 00 to 06 and 13, and to `tickets/<US-id>/` under it for Stages 07 to 12.
+**Paths.** In every stage prompt and agent file, `artifacts/`, `outputs/` and `inputs/` are relative to the engagement folder for Stages 00 to 06 and 13, and to `tickets/<US-id>/` under it for Stages 07 to 12. When the story's epic has no engagement folder yet (a story made with `nu-sdlc new`, or `/nu-sdlc ticket` run on its own), the engagement name is the slug of the epic's file name under `nu-sdlc/epics/`, without the id: `EP-<id>-add-refunds.md` gives `add-refunds`. Create the folder and go on; this is the rule, not a guess to report.
+
+**Reading state.** Read `nu-sdlc/stage-registry.json`, `nu-sdlc/config.json` and the files under `.claude/` with the Read tool, `cat` or `jq`. The hook blocks a `python3 -c` one-liner that opens one of them, because it cannot tell that read from a write.
 
 **Who runs commands.** You, the main session, run every `nu-sdlc` command a stage prompt gives, unless the prompt says an agent runs it. An agent with no Bash tool returns what it needs in its reply; you run the command for it.
 

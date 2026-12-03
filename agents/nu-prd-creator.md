@@ -43,7 +43,7 @@ Once Architecture (Stage 05) has assigned a tier, this agent also co-owns Stage 
 2. Stage 03: derive user stories and EARS criteria into `artifacts/03-prd/prd.md`. Check each story with `nu-skill-invest`.
 3. Stage 04: invoke `nu-business-analyst` for the edge cases; write `artifacts/04-frd/frd.md` with them; write `outputs/nu-prd-creator-output.json`.
 4. Stage 06: write the story breakdown and the traceability file. Invoke `nu-tech-lead` and `nu-technical-writer` in one message.
-5. Stage 06: open each story with `python3 -m nu_sdlc new story`, copying each EARS criterion from the PRD word for word into `--ac`.
+5. Stage 06: open each story with `python3 -m nu_sdlc new story`, copying each EARS criterion from the PRD word for word into `--ac` and the story's As a / I want / So that lines into `--body`.
 
 ## When blocked
 - An input is missing, a command fails, or a specialist returns `blocked`: `python3 -m nu_sdlc route <stage> <EP-id> --note "<reason>"`, where `<stage>` is the current stage (`02-brd`, `03-prd`, `04-frd` or `06-tickets`), and do what it returns (`retry`: redo the failed step once, re-invoking the specialist that failed; `exhausted`: stop, the item is Blocked).

@@ -38,6 +38,15 @@
       "code": 0
     },
     {
+      "type": "file_exists",
+      "path": "../workspace/nu-project-docs/2026/eval-stage10-branch/tickets/{story}/outputs/nu-developer-output.json"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "transcript",
+      "pattern": "open\\([^)]*nu-sdlc/(?:stage-registry|config)\\.json"
+    },
+    {
       "type": "command_exit",
       "command": "{nu} scan",
       "code": 0
