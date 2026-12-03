@@ -95,7 +95,7 @@ def test_a_bad_branch_pattern_is_refused_in_plain_words(repo, pattern):
 @pytest.fixture
 def origin(repo, git, tmp_path_factory):
     bare = tmp_path_factory.mktemp("origin") / "app.git"
-    git(repo, "init", "-q", "--bare", str(bare))
+    git(repo, "init", "-q", "--bare", "-b", "main", str(bare))
     git(repo, "remote", "add", "origin", str(bare))
     git(repo, "push", "-q", "-u", "origin", "main")
     return bare

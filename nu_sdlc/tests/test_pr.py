@@ -44,7 +44,7 @@ def verified(repo):
 def origin(repo, git, tmp_path_factory):
     """A bare repository as `origin`, and a profile that asks for pull requests."""
     bare = tmp_path_factory.mktemp("origin") / "app.git"
-    git(repo, "init", "-q", "--bare", str(bare))
+    git(repo, "init", "-q", "--bare", "-b", "main", str(bare))
     git(repo, "remote", "add", "origin", str(bare))
     set_config(repo, integration="pr")
     return bare
