@@ -167,6 +167,12 @@ a human.
 | 5 Release | 12 Release | `nu-release-agent` → release-manager / technical-writer / finops; `nu-integrator` merges when `integration: local` |
 | 6 Operations | 13 Observe (on demand) | `nu-sre-engineer`, `nu-secops-analyst`, `nu-data-engineer`, `nu-performance-engineer`, `nu-finops-engineer`, `nu-incident-commander` |
 
+The main session is an orchestrator: it starts the owning agents (independent ones in one message),
+checks what they return and runs the `nu-sdlc` commands; it writes no document or code itself and
+only talks to the human. After `quick`, or `start` in the quick lane, it continues as
+`run --parallel 3` when more than one story is Ready and the stories are independent; after
+Stage 06 of the full pipeline it continues as plain `run`.
+
 ### Stage 01 — the interview
 
 `nu-interviewer` proposes the questions; the main session asks the human one question per message

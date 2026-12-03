@@ -18,7 +18,8 @@ specialist (`nu-frontend-engineer`, `nu-backend-engineer`, `nu-mobile-engineer`,
 `nu-fullstack-engineer` alone for a small story on both surfaces), plus
 `nu-database-engineer` whenever the story touches the schema, plus `nu-devops-engineer`,
 `nu-cloud-engineer` or `nu-data-engineer` when the story needs a pipeline, infrastructure or
-instrumentation change. Specialists that do not depend on each other start in one message. Every
+instrumentation change. The specialists run one after another, not in one message: they share
+the story's working tree and each commits on its branch. Every
 specialist is given the story: its acceptance criteria and their `Verify:` commands. Work happens
 on that branch (the `branch` value the command printed) in the target repo.
 

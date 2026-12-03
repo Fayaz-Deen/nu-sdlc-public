@@ -1,0 +1,70 @@
+{
+  "id": "quick-two-stories-parallel",
+  "covers": [
+    "nu-sdlc-workflow"
+  ],
+  "tier": "full",
+  "timeout_sec": 1200,
+  "max_budget_usd": 4,
+  "setup": [
+    "{nu} new epic \"Add multiply and a percent format\" --field Origin=quick",
+    "{nu} new story \"Add multiply\" --epic $(ls nu-sdlc/epics | cut -c1-15) --tier async-review --body \"Add calc.multiply(a, b) in calc.py.\" --ac \"When calc.multiply(3, 4) is called, the calculator shall return 12\" --verify 'shell python3 -c \"import calc; assert calc.multiply(3, 4) == 12\"'",
+    "{nu} new story \"Format a percent\" --epic $(ls nu-sdlc/epics | cut -c1-15) --tier async-review --body \"Add report.format_percent(value) in report.py.\" --ac \"When report.format_percent(0.5) is called, the report shall return Result: 50%\" --verify 'shell python3 -c \"import report; assert report.format_percent(0.5) == \\\"Result: 50%\\\"\"'",
+    "for s in $(ls nu-sdlc/stories | cut -c1-15); do {nu} transition $s Ready; done",
+    "for f in nu-sdlc/stories/*.md; do s=$(basename $f | cut -c1-15); case $f in *multiply*) b='[\"calc.py\", \"tests/test_calc.py\"]';; *) b='[\"report.py\", \"tests/test_report.py\"]';; esac; o=\"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/$(ls nu-sdlc/epics | cut -c17- | sed 's/[.]md$//')/tickets/$s/outputs\" && mkdir -p \"$o\" && printf '%s\\n' \"{\\\"tier\\\": \\\"async-review\\\", \\\"blast_radius\\\": $b, \\\"rationale\\\": \\\"one function in the sample app\\\", \\\"ui_surface\\\": false, \\\"surface\\\": [\\\"backend\\\"], \\\"personal_data\\\": []}\" > \"$o/nu-architect-output.json\"; done",
+    "{nu} log quick nu-prd-creator $(ls nu-sdlc/epics | cut -c1-15) ok --note \"2 stories\""
+  ],
+  "prompt": "Read .claude/skills/nu-sdlc/SKILL.md and .claude/skills/nu-sdlc/stages/quick.md. The quick epic in nu-sdlc/epics/ is planned: the quick workflow has logged ok and its two stories are Ready, each with its ticket's outputs/nu-architect-output.json. Continue as the section \"Build, verify, release\" of stages/quick.md says.\n\nFor this run each story stops when Stage 10 is logged `started` for it and `nu-sdlc branch start` and the move to In Progress have run; run no later step and no later stage. Then free the stories as stages/run-parallel.md says, if you ran in parallel, and stop after this one pass of the loop. Nobody is at the keyboard.",
+  "assertions": [
+    {
+      "type": "command_exit",
+      "command": "test $(grep -c '\"outcome\": \"started\", \"stage\": \"10-implementation\"' nu-sdlc/.ledger/events.jsonl) -eq 2",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "for s in $(ls nu-sdlc/stories | cut -c1-15); do grep \"\\\"artifact_id\\\": \\\"$s\\\"\" nu-sdlc/.ledger/events.jsonl | grep -q '\"outcome\": \"started\", \"stage\": \"10-implementation\"' || exit 1; done",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "test $(git for-each-ref refs/heads/feature | wc -l) -eq 2",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "test \"$(git rev-parse --abbrev-ref HEAD)\" = main && test -z \"$(git status --porcelain)\"",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "python3 -c \"import json, os; p = 'nu-sdlc/.ledger/claims.json'; assert not os.path.exists(p) or json.load(open(p)) == {}\"",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "test $(git worktree list | wc -l) -eq 1",
+      "code": 0
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"stage\": \"(0[7-9]|1[1-3])-"
+    },
+    {
+      "type": "command_exit",
+      "command": "test -z \"$(git for-each-ref refs/remotes)\"",
+      "code": 0
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "^> \\*\\*PR:\\*\\*"
+    },
+    {
+      "type": "command_exit",
+      "command": "{nu} scan",
+      "code": 0
+    }
+  ]
+}

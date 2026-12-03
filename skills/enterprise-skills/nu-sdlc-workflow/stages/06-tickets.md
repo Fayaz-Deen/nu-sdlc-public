@@ -26,4 +26,6 @@ are Done. Every story must map to at least one requirement in the traceability f
 If `nu-sdlc new story` is refused: `nu-sdlc route 06-tickets <EP-id> --note "<error text>"`.
 
 `nu-sdlc log 06-tickets nu-prd-creator <EP-id> ok --note "<n> stories"`. This closes Phase 1.
-Continue into `run` (`nu-sdlc next` picks the first story).
+Continue into plain `run` (`nu-sdlc next` picks the first story). Not `run --parallel`: the stories
+are not Ready and have no ticket `blast_radius` until Stages 08 and 09 have run (SKILL.md, "You are
+the orchestrator").

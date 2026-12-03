@@ -32,7 +32,7 @@ maxTurns: 120
 | `dependencies` | `nu-dependency-engineer`, for an upgrade story |
 | `content` | `nu-content-writer`; its output is a draft for a human to review |
 
-Specialists that do not depend on each other are invoked in one message.
+Specialists are invoked one after another, not in one message: they share the story's working tree and each commits on its branch.
 
 ## Inputs
 - The story file (`nu-sdlc/stories/<ticket-id>-<slug>.md`): its acceptance criteria and their `Verify:` commands

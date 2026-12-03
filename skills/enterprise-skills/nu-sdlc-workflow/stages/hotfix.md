@@ -39,7 +39,8 @@ rationale, `ui_surface`, `surface`, `personal_data`), as at Stage 08. A hotfix i
 radius asks for it: `nu-sdlc tier <US-id> hard-gate --stage hotfix --by nu-architect`. The
 architect invokes `nu-security-architect` as at Stage 09 when the fix touches auth, payments, PII
 or a shared contract. For a fix that touches personal data it invokes `nu-compliance-reviewer`
-with the story and applies a `tier_tighten_to` it returns. Then `nu-sdlc transition <US-id> Ready`.
+with the story and applies a `tier_tighten_to` it returns. When both apply, it starts them in one
+message: neither needs the other's result. Then `nu-sdlc transition <US-id> Ready`.
 
 If a command above is refused, or the incident commander cannot name a fix:
 `nu-sdlc route hotfix <EP-id> --note "<what failed>"` and do what it says.

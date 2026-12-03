@@ -105,7 +105,9 @@ rationale, `ui_surface`, `surface`, `personal_data`), as at Stage 08, and tighte
 and no threat model covers it (AGENTS.md rule 3).
 
 For a story that touches personal data, the architect invokes `nu-compliance-reviewer` with the
-story and applies a `tier_tighten_to` it returns with `nu-sdlc tier`.
+story and applies a `tier_tighten_to` it returns with `nu-sdlc tier`. These reviews do not need
+each other: the architect starts them in one message (each threat model goes to its own ticket
+folder; the compliance review writes no file).
 
 When the architect finds that a line of the fit check fails, do not make the stories Ready. Defer
 on each story: `nu-sdlc decision defer <US-id> "Not quick: <the line>. Go on here, or move to the
@@ -123,7 +125,11 @@ says.
 
 ## Build, verify, release
 
-Continue into the `run` loop: `nu-sdlc next` returns each Ready story at Stage 10. When the
+Continue as `/nu-sdlc run --parallel 3` (`stages/run-parallel.md`) when more than one story is
+Ready, no `Depends-On` links two of them, their tickets' `blast_radius` file lists do not overlap,
+and the main checkout is on the base branch with no uncommitted changes to tracked files (SKILL.md,
+"You are the orchestrator"). Otherwise continue as plain `run`. Either way `nu-sdlc next` returns
+each Ready story at Stage 10. When the
 ticket's `ui_surface` is true and `nu-sdlc history --artifact-id <US-id>` shows no `07-design` `ok`,
 run Stage 07 first (`stages/07-design.md`); `nu-sdlc next` then resumes inside Stage 07 and goes on
 to Stage 10. Read `stages/10-implementation.md`, `stages/11-verification.md` and

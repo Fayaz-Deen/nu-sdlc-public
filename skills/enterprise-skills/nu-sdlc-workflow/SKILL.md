@@ -32,12 +32,12 @@ per `agents/_contracts/WORKSPACE-CONVENTION.md`; delivery state never leaves `nu
 |---|---|
 | `/nu-sdlc adopt` | **Existing application?** Stage 00: `nu-sdlc adopt` inventories the repo and creates in-flight stories from unmerged branches and uncommitted work; the agents write the as-is documents (`stages/00-adopt.md`). Run once before the first `start`. `start` on a repo that has source code but no `nu-sdlc/baseline.json` runs this first, automatically. |
 | `/nu-sdlc discover "{idea}"` | Before an engagement exists: research, two or three sized options, and one decision a human answers (`stages/discover.md`). Opens no story. |
-| `/nu-sdlc start [--full] "{one-line request}"` | First the fit check of `stages/quick.md` (see below): when every line holds, the quick lane. Otherwise, and always with `--full`: Stage 01 (the interview, always run in the full pipeline: one question per message, then a read-back the human confirms) → 02 → 03 → 04 → 05 → 06, back to back, all logged against the engagement's epic. Then continues into `run`. Interrupted during planning? Run `start` again with the same request: `nu-sdlc history --artifact-id <EP-id>` shows the last stage that logged `ok`; resume at the next one, don't redraft what exists. |
+| `/nu-sdlc start [--full] "{one-line request}"` | First the fit check of `stages/quick.md` (see below): when every line holds, the quick lane. Otherwise, and always with `--full`: Stage 01 (the interview, always run in the full pipeline: one question per message, then a read-back the human confirms) → 02 → 03 → 04 → 05 → 06, back to back, all logged against the engagement's epic. Then continues into plain `run` (see "You are the orchestrator"). Interrupted during planning? Run `start` again with the same request: `nu-sdlc history --artifact-id <EP-id>` shows the last stage that logged `ok`; resume at the next one, don't redraft what exists. |
 | `/nu-sdlc run` | The loop: `nu-sdlc next` → work that story through Stages 07–12 → repeat, until `nu-sdlc next` says stop. This is the command to resume after any interruption. |
 | `/nu-sdlc run --parallel N` | The same loop with up to N stories in work at once, each in its own git worktree, merged one at a time (`stages/run-parallel.md`). |
 | `/nu-sdlc ticket {ticket-id}` | One story, no loop. Enter at the stage `nu-sdlc next` would give it (its status, and its last event in `nu-sdlc history --artifact-id <US-id>`). Stop when a stage logs `deferred` or `nu-sdlc route` returns `exhausted`. |
 | `/nu-sdlc hotfix "{problem}"` | A production problem on the short path: triage, one story at async-review or above, then Stages 10 to 12 unchanged, then a root-cause follow-up story (`stages/hotfix.md`). |
-| `/nu-sdlc quick "{request}"` | A small request on the short path: a fit check, at most 4 questions, at most 3 stories at async-review or above, then Stage 07 for a story with a UI surface and Stages 10 to 12 (`stages/quick.md`). Skips Stages 02 to 06, 08 and 09: no BRD, PRD, FRD, architecture document or plan. |
+| `/nu-sdlc quick "{request}"` | A small request on the short path: a fit check, at most 4 questions, at most 3 stories at async-review or above, then Stage 07 for a story with a UI surface and Stages 10 to 12 (`stages/quick.md`), as `run --parallel 3` when the stories are independent (see "You are the orchestrator"). Skips Stages 02 to 06, 08 and 09: no BRD, PRD, FRD, architecture document or plan. |
 | `/nu-sdlc maintain` | Turns outdated and vulnerable dependencies into upgrade stories for the `run` loop (`stages/maintain.md`). |
 | `/nu-sdlc observe {engagement-name}` | One Stage 13 pass on demand. |
 
@@ -59,6 +59,62 @@ the BRD says what changes against `as-is-product.md`, the PRD amends `as-is-requ
 reference, Stage 05 uses `as-is-architecture.md` for blast radius. In-flight stories (`Origin:
 in-flight`) are first in `nu-sdlc next`; a new story that touches the same area as an in-flight one
 gets `nu-sdlc depends <new> --on <in-flight>` at Stage 08.
+
+## You are the orchestrator
+
+The main session orchestrates. It reads state (`nu-sdlc status`, `nu-sdlc next`, `nu-sdlc history`),
+starts the owning agent or agents of the stage, checks what they returned against the stage
+prompt, and runs the `nu-sdlc` commands. It writes no BRD, PRD, FRD, design, code, test, review or
+documentation itself. The one thing it does itself is talk to the human (the Stage 01 interview,
+the questions of `quick` and `hotfix`), because a subagent cannot ask a user.
+
+- **Together or in sequence.** Agents that do not need each other's result start in one message.
+  An agent that needs another's output starts in sequence, after that agent has returned.
+- **One writer per file and per working tree.** Two agents that change code start together only
+  when the files they change do not overlap (the `blast_radius` in each ticket's
+  `outputs/nu-architect-output.json`, and no `Depends-On` between their stories) and each has its
+  own worktree, as `stages/run-parallel.md` sets up; otherwise in sequence. Agents that write
+  documents start together only when each writes its own files and none commits. Agents that only
+  read (reviewers, checkers) may always start together.
+- **Wait, then check.** After starting a batch, wait for every result of that batch before the
+  next `nu-sdlc` command that depends on it. Never predict or assume a result. Check each result
+  against the stage prompt before `nu-sdlc log ... ok`.
+- **Triggers.** As above, a specialist runs when its trigger fires, not because it exists.
+
+| Stage or workflow | Start together, in one message | In sequence |
+|---|---|---|
+| 00 Adopt | `nu-business-analyst`, `nu-architect` (`as-is-architecture.md`), `nu-technical-writer` | then `nu-architect` for `in-flight.md`, which needs `as-is-requirements.md` |
+| 01 Clarify | none | `nu-interviewer`, one batch at a time; you ask the human |
+| 02 to 04 | none | `nu-prd-creator`: BRD, PRD, FRD; each reads the one before |
+| 05 Architecture | `nu-security-architect` and `nu-compliance-reviewer` when both apply (started by `nu-architect`) | `nu-architect` sets the tier after they return |
+| 06 Tickets | `nu-tech-lead`, `nu-technical-writer`, `nu-product-manager`, `nu-estimator` (started by `nu-prd-creator`) | the stories are opened after all four return |
+| 07 Design | none | `nu-ux-researcher`, `nu-ui-designer`, `nu-accessibility-engineer`, `nu-ui-designer` again |
+| 08, 09 | none | `nu-architect`; at 09 `nu-tech-lead`, then `nu-security-architect` when they apply |
+| 10 Implementation | the coordinators of a parallel run, one per story and worktree | inside one story, `nu-developer`'s specialists one after another (one working tree); `nu-database-engineer` first |
+| 11 Verification | the specialists whose triggers fired (started by `nu-qa-reviewer`) | `nu-environment-engineer` before them; `nu-pentest-engineer` after `nu-appsec-engineer`; `nu-code-reviewer` after `nu-sdlc verify run` |
+| 12 Release | `nu-technical-writer`, `nu-release-manager`, `nu-finops-engineer` when they apply (started by `nu-release-agent`) | `nu-integrator`, one story at a time, after the gate |
+| 13 Observe | `nu-sre-engineer`, `nu-secops-analyst`, `nu-data-engineer`, `nu-performance-engineer`, `nu-finops-engineer` | `nu-incident-commander` after a watcher reports an incident |
+| `quick` | `nu-security-architect` per story and `nu-compliance-reviewer` when it applies (started by `nu-architect`) | `nu-prd-creator`, your questions, `nu-architect`; then Stages 07 and 10 to 12 (below) |
+| `hotfix` | `nu-security-architect` and `nu-compliance-reviewer` when both apply (started by `nu-architect`) | `nu-incident-commander`, your questions, `nu-architect`, Stages 10 to 12, `nu-incident-commander` |
+| `discover` | none | `nu-market-researcher`, `nu-product-manager`, `nu-estimator`; each reads what the one before wrote |
+| `maintain` | none | `nu-dependency-engineer`, then `nu-architect` for all the groups |
+
+**After planning: `run` or `run --parallel 3`.** When `quick` has made its stories Ready (from
+`/nu-sdlc quick` or from `start` in the quick lane), continue as `/nu-sdlc run --parallel 3` when
+every line holds; otherwise continue as plain `run`:
+
+1. The epic has more than one Ready story.
+2. No `Depends-On` links two of them.
+3. Each has its ticket's `outputs/nu-architect-output.json`, and their `blast_radius` file lists
+   do not overlap.
+4. The main checkout is on the base branch that `nu-sdlc profile show` prints, with no
+   uncommitted changes to tracked files (`nu-integrator` merges there). Every rule of
+   `stages/run-parallel.md` then holds as written: `nu-sdlc next --parallel 3 --claimant <name>`
+   hands out the stories, one worktree and one coordinator per story, one merge at a time, no push.
+
+After Stage 06 of the full pipeline the stories are not Ready and have no ticket `blast_radius`
+until Stages 08 and 09 have run, so line 1 fails: `start` continues as plain `run`. A
+`/nu-sdlc run` that a human types stays as it is: serial, unless the human gives `--parallel N`.
 
 ## The loop (`run`)
 
