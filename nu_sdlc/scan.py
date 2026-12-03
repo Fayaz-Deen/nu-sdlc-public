@@ -335,6 +335,19 @@ def check_secrets(root: Path) -> list[str]:
     return secrets_in(root, _candidate_files(root))
 
 
+_DECIDER = "nu-decision-maker"
+_DECIDE_CALL = re.compile(r"\bdecision\s+decide\b")
+
+
+def check_decide_ownership(root: Path) -> list[str]:
+    """`nu-sdlc decision decide` answers a deferred decision without a human. The CLI cannot tell
+    which agent runs it, so the limit is here: only nu-decision-maker's file may name it."""
+    return [f"{path.name}: names `decision decide` -- only {_DECIDER} answers a deferred decision; "
+            "every other agent defers and leaves the answer to it"
+            for path in _agent_files(root)
+            if path.stem != _DECIDER and _DECIDE_CALL.search(path.read_text(encoding="utf-8"))]
+
+
 _WORKFLOW_SKILL = "nu-sdlc-workflow"
 
 
@@ -362,5 +375,5 @@ def run(root: Path) -> list[str]:
     root = Path(root)
     return (check_agent_tool_coverage(root) + check_agent_allowlists(root) + check_agent_models(root)
             + check_agent_conduct_block(root) + check_agent_sections(root) + check_agent_skills(root)
-            + check_agent_output_ownership(root) + check_skill_shape(root)
+            + check_agent_output_ownership(root) + check_decide_ownership(root) + check_skill_shape(root)
             + check_hand_written_state_lines(root) + check_secrets(root) + check_eval_coverage(root))

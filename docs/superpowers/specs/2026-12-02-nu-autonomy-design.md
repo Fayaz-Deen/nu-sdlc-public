@@ -473,30 +473,84 @@ Flow:
 
 1. The workflow skill invokes `nu-interviewer` with the request, the relevant
    `business-context/` files, `nu-sdlc/baseline.json` when present, and the answers so far.
-2. The agent returns the next batch: at most 4 questions, each with 2 to 4 answer options and its
-   area. It returns no question for anything a business-context file already answers; instead it
-   returns that area as covered, naming the file.
-3. The main session asks the human. A subagent cannot ask a user directly, so the skill does the
-   asking.
-4. The skill records each answer with the CLI, then goes back to step 1.
-5. The loop ends when the agent returns no further questions, or the cap is reached. The skill
-   then closes the interview.
+2. The agent returns the next questions in the order to ask them: at most 4, each with 2 to 4
+   answer options and its area. It returns no question for anything a business-context file
+   already answers; instead it returns that area as covered, naming the file.
+3. The main session asks the human **one question at a time** (changed by the owner on
+   2026-12-03: never several questions in one message). It shows one question with its options,
+   waits for the reply, records it, and only then shows the next one. A subagent cannot ask a
+   user directly, so the skill does the asking. The agent returns up to 4 questions only so that
+   it is not invoked once for every question; the human never sees more than one.
+4. When the questions of step 2 are used up, or an answer makes the rest of them pointless, the
+   skill goes back to step 1 with the answers so far.
+
+What the skill does with each kind of reply is written in the Stage 01 prompt: an option, an
+answer in the human's own words, "you decide", "none", "I do not know yet", a question back, a
+change to an earlier answer, one reply that answers several questions, an answer that contradicts
+a business-context file, and "stop for now" (the interview resumes from `nu-sdlc interview show`).
+5. The loop ends when the agent returns no further questions, or the cap is reached.
+6. Read-back (added by the owner on 2026-12-03). The skill prints `nu-sdlc interview show` and asks
+   the human to confirm it or to correct an answer. A correction is recorded as a new answer that
+   replaces the old one, and the read-back is shown again. On a yes the skill records the
+   confirmation and closes the interview.
+
+An answer has three possible sources and no other: the human in this session, a sentence of the
+request itself, or a `business-context/` file. When no human can be asked (a run with no one at
+the keyboard) and a question is left, the skill defers it as a decision on the epic and stops
+before Stage 02. It never answers for the human.
 
 CLI, all under `nu-sdlc interview`:
 
 | Command | Does |
 |---|---|
-| `record <EP-id> --area <area> --q "<question>" --a "<answer>"` | Appends one answer and prints its id (`Q01`, `Q02`, ...). Refuses an unknown area. Refuses the 41st answer. |
+| `record <EP-id> --area <area> --q "<question>" --a "<answer>" [--replaces Q<nn>]` | Appends one answer and prints its id (`Q01`, `Q02`, ...). Refuses an unknown area. Refuses the 41st answer. With `--replaces` the older answer is superseded: `show` marks it and `decision decide` refuses it as a basis. |
 | `cover <EP-id> --area <area> --by <file>` | Marks an area as answered by an existing `business-context/` file. Refuses a file that does not exist. |
-| `show <EP-id>` | Prints the answers and the coverage of each area. |
-| `close <EP-id>` | Fails unless every area has at least one answer or is covered. Logs `01-clarify ok`. |
+| `show <EP-id>` | Prints the answers and the coverage of each area, and whether the interview is confirmed and closed. |
+| `confirm <EP-id> --by <name>` | Records that the human read the answers back and said yes. Refuses while an area is open. An answer or a cover recorded later makes the confirmation stale. |
+| `close <EP-id>` | Fails unless every area has at least one answer or is covered, and the confirmation is current. Logs `01-clarify ok`. |
+| `status <EP-id>` | Prints `closed`, `open` or `exempt`; exit code 1 when `open`. `exempt` is an epic with the header field `Origin: hotfix`, whose triage questions stand in for the interview. |
+
+`confirm` is not a terminal-only command: that would make every request wait for a second window.
+The CLI still checks that the yes is the human's. Two Claude Code hooks, `UserPromptSubmit` and
+`PostToolUse` on `AskUserQuestion`, run `nu_sdlc._hooks.human_turn`, which counts each reply of
+the human in `nu-sdlc/.ledger/human-turns`. Every answer and cover row stores the count at the
+time it was recorded. Inside a session (`CLAUDECODE=1`) `confirm` is refused unless the count is
+higher than the one on the last row: the reply that carried the last answer is not the yes, the
+human must reply once more after the read-back. A correction after a yes makes the confirmation
+stale and needs a new reply. A run with nobody at the keyboard can therefore never confirm. A
+human in their own terminal, or one named by `NU_SDLC_HUMAN`, confirms directly. `confirm` also
+refuses an interview with no answer at all: files may cover areas, but not the whole interview.
+
+`UserPromptSubmit` also fires for prompts no human typed: a scheduled or looped prompt, a
+background agent that reports back, a message of another session (Claude Code hooks reference).
+The reply hook reads the event and counts only an answered `AskUserQuestion` and a prompt that is
+not a command (`/...`) and carries none of the harness's message tags.
+
+The PreToolUse hook closes the plain routes around the check: a Python that runs the counter, a
+write to a state file by its bare name after a `cd` into the state folder (`.ledger`,
+`human-turns`, `decisions.jsonl`, `EP-….jsonl`), and any nu-sdlc command in a Bash call that also
+names `CLAUDECODE` or `NU_SDLC_HUMAN`.
+
+Known limits, written in the code as shortcuts: the count is per repo, not per session; a
+scheduled prompt in plain words is counted like a typed one; the CLI cannot tell the hook from
+another process, so a hand-made Python process that hides the names is not caught. The docs do
+not say whether `PostToolUse` fires for a question the human dismissed; a typed yes always counts.
+
+The interview file is read strictly: a row that lacks a field of its kind stops the command, and
+a `closed` row counts only when no area is open and the confirmation is current. The `Origin`
+header field, which makes an epic `exempt`, is on the hook's list of fields written by the CLI
+only.
 
 Storage: `nu-sdlc/interviews/<EP-id>.jsonl`, one JSON object per line, appended under the
 same file lock the decisions file uses. The directory is CLI-owned: the hook blocks a hand edit,
 as it does for `decisions.jsonl`.
 
 Stage 02 does not start until `nu-sdlc interview close` has succeeded for the epic. The Stage 02
-prompt states this and the skill's stage table lists the commands.
+prompt states this, and the CLI holds it: `nu-sdlc log 02-brd ... started` is refused while
+`status` is `open`. `nu-sdlc log 01-clarify ... ok` by hand is refused too; only `close` writes
+that event. A run that resumes on a `closed` or `exempt` epic skips Stage 01. A hotfix epic never
+enters Stages 02 to 04: `nu-sdlc log 02-brd|03-prd|04-frd ... started` is refused for it, so
+`Origin: hotfix` is not a way to write a BRD with no interview.
 
 ### Self-decision
 
@@ -504,7 +558,12 @@ New command: `nu-sdlc decision decide <DC-id> "<answer>" --basis <ref> --reason 
 
 `--basis` is one of:
 
-- `<EP-id>#Q<nn>`: an interview answer. The CLI checks that the answer exists.
+- `<EP-id>#Q<nn>`: an interview answer. The CLI checks that the answer exists and was not
+  replaced, that `<EP-id>` is the epic the decision belongs to (the artifact itself, its `Epic`,
+  or the epic of its `Story`), and that the interview is closed, so the human confirmed the
+  answer. A hotfix epic (`exempt`) has triage answers and no close; those count as they are. An
+  answer of an open interview is no basis: a question deferred while the interview runs can only
+  be decided from a context file, or by the human.
 - `business-context/<file>.md` or `architecture-principles/<file>.md`: the CLI checks that the
   file exists in the installed assets.
 
@@ -527,7 +586,9 @@ Who may call `decide`: the CLI cannot tell which agent runs it. The limit is enf
 repo enforces other agent contracts: `nu-sdlc scan` fails if any agent file other than
 `nu-decision-maker.md` names `decision decide`, and `--by` is written to the ledger.
 
-`nu-decision-maker` is invoked by a coordinator right after any `nu-sdlc decision defer`. It
+`nu-decision-maker` is invoked by the main session, the top coordinator, when a stage ends with a
+new open decision (`nu-sdlc decision list`). One place invokes it, so no coordinator's `Agent(...)`
+list changes. It
 reads the question, looks for a basis, and either runs `decide` or reports that none exists. With
 no basis the decision stays open, the story waits, and `nu-sdlc next` reports it as awaiting a
 human, exactly as today.
@@ -629,6 +690,11 @@ normal `run` loop takes over.
 Tests: registry consistency, every command named in the new prompts exists in the CLI, `close`
 is skipped only for an epic with `Origin: hotfix`.
 
+As built (2026-12-03): the three workflows are entries of a `workflows` section of the registry,
+with their own `triggers`; `nu-sdlc routing <key>` and `nu-sdlc route <key> <EP-id>` work for
+them. The main session opens the epic and the stories from the agents' replies. The hotfix epic
+is opened with `nu-sdlc new epic "<problem>" --field Origin=hotfix`.
+
 ## Phase 4: parallel run
 
 - `nu-sdlc next --parallel N` returns up to N stories. No story in the set depends on another in
@@ -638,12 +704,18 @@ is skipped only for an epic with `Origin: hotfix`.
   `nu-sdlc release-claim <US-id>` runs. Default lease: 2 hours, set by `claim_ttl_minutes` in
   `config.json`.
 - `/nu-sdlc run --parallel N` starts one coordinator per story, each in its own git worktree
-  on `feature/{US-id}-{slug}`. All of them call the CLI with `--root` set to the main checkout,
-  so there is one state root.
+  on `feature/{US-id}-{slug}`. All of them run the CLI from inside their worktree with the
+  variable `NU_SDLC_STATE` set to the state folder of the main checkout, so there is one state
+  root and git acts on the worktree. (`--root` set to the main checkout was the first design; it
+  would have made `branch start` switch the main checkout.)
+- `next --parallel` needs `--claimant <name>`. It ends with exit 6 when every workable story is
+  claimed by someone else.
 - Every CLI write to the event ledger, the index and the claims file takes the same file lock
   the decisions file uses.
 - With `integration: local`, `nu-integrator` (Phase 2) merges into the base branch one story at
-  a time, under a merge lock. A merge conflict is reported with `nu-sdlc route 12-release <US-id>`
+  a time, under a merge lock: a 30-minute lease in the ledger folder, taken and freed with
+  `nu-sdlc merge-lock acquire|release --by <name>`. The main session invokes `nu-integrator`;
+  the single-story `run` loop does not use it. A merge conflict is reported with `nu-sdlc route 12-release <US-id>`
   and follows the normal retry bound. With `integration: pr`, each story ends at its own pull
   request and a human merges them.
 
@@ -683,3 +755,12 @@ product repo.
   means both sides of the mismatch were read, not that the failure was seen in a run.
 - Parallel run writes shared state from several processes. It is last because it is the part
   most likely to need rework.
+- As built on 2026-12-03, Phases 2, 3 and 4 are checked by tests, `scan` and `gate` only. No eval
+  case covers the 12 new specialists, the three workflows or the parallel run, and none of them
+  has been run on a real repo.
+- An epic opened with `--field Origin=hotfix` is exempt from the interview. Nothing stops an
+  agent from passing that field for work that is not a hotfix; the hotfix tier floor
+  (`async-review`) and the release gate still apply to its stories.
+- An agent can point `NU_SDLC_STATE` at another folder. It then works on a state of its own and
+  the real state is untouched, so its work does not count; the hook does not block the variable.
+- A claim and its release write no ledger event, and `claim_ttl_minutes` is not validated.

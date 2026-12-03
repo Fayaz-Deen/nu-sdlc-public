@@ -3,15 +3,19 @@
 An agent that hits a judgment call runs `nu-sdlc decision defer <story> "question" --option a --option b`
 and keeps working on everything else. A human runs `decision list`, then `decision resolve <id> "answer"`.
 A story with an open decision cannot reach Done (gate invariant).
+
+`decision decide` lets an agent answer one, only with a basis the CLI can check: an interview
+answer or a context file. A human overturns such an answer with `decision resolve`.
 """
 
 from __future__ import annotations
 
 import contextlib
 import json
+import re
 from pathlib import Path
 
-from . import human
+from . import human, memory
 from .artifacts import find, state_root, today
 from .ids import new_id
 
@@ -98,20 +102,99 @@ def defer(root: Path, story_id: str, question: str, options: list[str], *, asked
     return row
 
 
+LEDGER_STAGE = "decision"
+_ROUTE_RAISED = "nu-sdlc route"
+_INTERVIEW_BASIS = re.compile(r"(EP-[0-9A-Z]+)#(Q\d{2,})")
+_CONTEXT_KINDS = ("business-context", "architecture-principles")
+_AGENT_ANSWER = ("answer", "answered_by", "answered", "basis", "reason")
+
+
 def resolve(root: Path, decision_id: str, answer: str, *, by: str, date: str | None = None) -> dict:
+    """A human's answer. It also overturns an answer an agent gave with `decide` (a row that
+    carries a basis): the agent's answer goes to the ledger and stays on the row."""
     human.require_human("decision resolve")
     if human.override_name():
         by = f"{by} [NU_SDLC_HUMAN={human.override_name()}]"
     with _locked(root):
         rows = load(root)
-        for r in rows:
-            if r["id"] == decision_id:
-                if r["status"] != "open":
-                    raise SystemExit(f"{decision_id} already resolved")
-                r.update(status="resolved", answer=answer, answered_by=by, answered=date or today())
-                _save(root, rows)
-                return r
-    raise SystemExit(f"no decision {decision_id}")
+        r = next((x for x in rows if x["id"] == decision_id), None)
+        if r is None:
+            raise SystemExit(f"no decision {decision_id}")
+        if r["status"] != "open" and "basis" not in r:
+            raise SystemExit(f"{decision_id} already resolved")
+        overturned = {k: r.pop(k, None) for k in _AGENT_ANSWER} if r["status"] != "open" else None
+        if overturned:
+            r["overturned"] = overturned
+        r.update(status="resolved", answer=answer, answered_by=by, answered=date or today())
+        _save(root, rows)
+    if overturned:
+        memory.log_event(root, LEDGER_STAGE, by, r["story"], "info",
+                         note=f"overturned {decision_id}: was {overturned['answer']!r} by "
+                              f"{overturned['answered_by']} (basis {overturned['basis']})")
+    return r
+
+
+def _epic_of(root: Path, artifact_id: str) -> str | None:
+    """The epic a decision belongs to: the artifact itself, its `Epic`, or the epic of its `Story`."""
+    art = find(root, artifact_id)
+    for _ in range(2):
+        if art.kind == "epic":
+            break
+        parent = art.fields.get("Epic") or art.fields.get("Story")
+        if not parent:
+            return None
+        art = find(root, parent)
+    return art.id if art.kind == "epic" else None
+
+
+def _basis_problem(root: Path, basis: str, artifact_id: str) -> str | None:
+    """None when the basis holds for a decision on `artifact_id`: a context file that exists, or
+    an answer of the interview of the same epic, not replaced, in an interview the human
+    confirmed and closed (a hotfix epic has triage answers and no close)."""
+    from . import interview   # interview imports this module for the file lock
+    m = _INTERVIEW_BASIS.fullmatch(basis or "")
+    if m:
+        epic_id, answer_id = m.groups()
+        if epic_id != _epic_of(root, artifact_id):
+            return f"{epic_id} is not the epic of {artifact_id}; an answer is a basis only inside its own epic"
+        if not interview.answer(root, epic_id, answer_id):
+            return f"no answer {answer_id} in the interview of {epic_id}"
+        if interview.status(root, epic_id) == "open":
+            return (f"the interview of {epic_id} is not closed; an answer is a basis once the human "
+                    "confirmed the read-back")
+        return None
+    if (basis or "").split("/", 1)[0] in _CONTEXT_KINDS:
+        return interview.context_file_problem(root, basis, _CONTEXT_KINDS)
+    return (f"{basis!r} is not a basis; give an interview answer (<EP-id>#Q<nn>), "
+            "business-context/<file>.md or architecture-principles/<file>.md")
+
+
+def decide(root: Path, decision_id: str, answer: str, *, basis: str, reason: str, by: str,
+           date: str | None = None) -> dict:
+    """An agent's answer to an open decision. Refused without a basis that exists, and for a
+    decision `nu-sdlc route` raised: a story that failed its retries stays with a human."""
+    if not (reason or "").strip():
+        raise SystemExit("decide needs a --reason: one sentence on how the basis answers the question")
+    if not (by or "").strip():
+        raise SystemExit("decide needs --by <agent>; it goes to the ledger")
+    with _locked(root):   # the basis is checked under the lock the interview writes under
+        rows = load(root)
+        r = next((x for x in rows if x["id"] == decision_id), None)
+        if r is None:
+            raise SystemExit(f"no decision {decision_id}")
+        if r["status"] != "open":
+            raise SystemExit(f"{decision_id} already resolved")
+        if str(r.get("asked_by") or "").startswith(_ROUTE_RAISED):
+            raise SystemExit(f"{decision_id} was raised by `nu-sdlc route` after a stage failed its retries; "
+                             "it stays with a human")
+        problem = _basis_problem(root, basis, r["story"])
+        if problem:
+            raise SystemExit(f"cannot decide {decision_id}: {problem}")
+        r.update(status="resolved", answer=answer, answered_by=by, answered=date or today(),
+                 basis=basis, reason=reason.strip())
+        _save(root, rows)
+    memory.log_event(root, LEDGER_STAGE, by, r["story"], "info", note=f"decided {decision_id}: basis {basis}")
+    return r
 
 
 def open_for(root: Path, story_id: str) -> list[dict]:

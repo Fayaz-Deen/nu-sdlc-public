@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import (adopt, artifacts, branch, decisions, floor, gate, hooks, index, install, loop, memory, pr,
+from . import (adopt, artifacts, branch, decisions, floor, gate, hooks, index, install, interview, loop, memory, pr,
                profile, scan, status, tier, verify)
 
 
@@ -169,6 +169,36 @@ def cmd_verify(a) -> int:
     return 0 if rep["all_pass"] else 1
 
 
+def cmd_interview(a) -> int:
+    root = Path(a.root)
+    if a.sub == "record":
+        _p(interview.record(root, a.epic, a.area, a.q, a.a, replaces=a.replaces))
+    elif a.sub == "cover":
+        _p(interview.cover(root, a.epic, a.area, a.by))
+    elif a.sub == "confirm":
+        _p(interview.confirm(root, a.epic, by=a.by))
+    elif a.sub == "close":
+        st = interview.close(root, a.epic)
+        _p({"epic": st["epic"], "closed": st["closed"], "areas": st["areas"]})
+    elif a.sub == "status":
+        word = interview.status(root, a.epic)
+        print(word)
+        return 1 if word == "open" else 0
+    else:
+        st = interview.state(root, a.epic)
+        print(f"interview of {st['epic']}")
+        for r in st["answers"]:
+            gone = "  (replaced)" if r["id"] in st["superseded"] else ""
+            print(f"  {r['id']}  [{r['area']}]  {r['question']}{gone}")
+            print(f"       => {r['answer']}")
+        print("areas:")
+        for area, how in st["areas"].items():
+            print(f"  {area}: {how}")
+        print("confirmed: " + (f"yes ({st['confirmed_by']})" if st["confirmed"] else "no"))
+        print("closed: " + ("yes" if st["closed"] else "no"))
+    return 0
+
+
 def cmd_decision(a) -> int:
     root = Path(a.root)
     if a.sub == "defer":
@@ -183,6 +213,11 @@ def cmd_decision(a) -> int:
                 print(f"      - {o}")
             if d["answer"]:
                 print(f"      => {d['answer']} ({d['answered_by']}, {d['answered']})")
+            if d.get("basis"):
+                print(f"         basis: {d['basis']}  reason: {d.get('reason', '')}")
+    elif a.sub == "decide":
+        _refuse_reserved_agent(a.by)
+        _p(decisions.decide(root, a.id, a.answer, basis=a.basis, reason=a.reason, by=a.by))
     elif a.sub == "resolve":
         _p(decisions.resolve(root, a.id, a.answer, by=a.by))
     return 0
@@ -227,9 +262,15 @@ def cmd_depends(a) -> int:
     return 0
 
 
-def cmd_log(a) -> int:
-    if a.agent == floor.AGENT:
+def _refuse_reserved_agent(name: str) -> None:
+    if name == floor.AGENT:
         raise SystemExit(f"the agent name {floor.AGENT!r} is kept for events the CLI writes itself")
+
+
+def cmd_log(a) -> int:
+    _refuse_reserved_agent(a.agent)
+    if (problem := interview.log_problem(Path(a.root), a.stage, a.artifact_id, a.outcome)):
+        raise SystemExit(problem)
     event = memory.log_event(Path(a.root), a.stage, a.agent, a.artifact_id, a.outcome, note=a.note or "")
     _p(event)
     return 0
@@ -354,10 +395,28 @@ def build() -> argparse.ArgumentParser:
     x = q.add_parser("sync"); x.add_argument("id")
     p.set_defaults(f=cmd_pr)
 
+    p = sp.add_parser("interview", help="the Stage 01 interview: record / cover / show / status / confirm / close")
+    d = p.add_subparsers(dest="sub", required=True)
+    x = d.add_parser("record", help="one answer of the human; prints its id")
+    x.add_argument("epic"); x.add_argument("--area", required=True); x.add_argument("--q", required=True)
+    x.add_argument("--a", required=True); x.add_argument("--replaces", help="the id of the answer this one corrects")
+    x = d.add_parser("cover", help="an area a business-context file already answers")
+    x.add_argument("epic"); x.add_argument("--area", required=True); x.add_argument("--by", required=True)
+    x = d.add_parser("show", help="the answers and each area, for the read-back (a read)"); x.add_argument("epic")
+    x = d.add_parser("status", help="prints closed, open or exempt (a read); exit 1 when open"); x.add_argument("epic")
+    x = d.add_parser("confirm", help="the human read the answers back and said yes")
+    x.add_argument("epic"); x.add_argument("--by", required=True)
+    x = d.add_parser("close", help="fails unless every area is answered or covered and the read-back is confirmed")
+    x.add_argument("epic")
+    p.set_defaults(f=cmd_interview)
+
     p = sp.add_parser("decision", help="defer / list / resolve human decisions")
     d = p.add_subparsers(dest="sub", required=True)
     x = d.add_parser("defer"); x.add_argument("story"); x.add_argument("question"); x.add_argument("--option", action="append"); x.add_argument("--by", default="agent")
     x = d.add_parser("list"); x.add_argument("--all", action="store_true")
+    x = d.add_parser("decide", help="an agent's answer, only with a basis: <EP-id>#Q<nn>, business-context/<file>.md or architecture-principles/<file>.md")
+    x.add_argument("id"); x.add_argument("answer"); x.add_argument("--basis", required=True)
+    x.add_argument("--reason", required=True); x.add_argument("--by", required=True)
     x = d.add_parser("resolve"); x.add_argument("id"); x.add_argument("answer"); x.add_argument("--by", required=True)
     p.set_defaults(f=cmd_decision)
 

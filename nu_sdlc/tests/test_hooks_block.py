@@ -520,3 +520,93 @@ def test_a_read_with_a_harmless_redirect_stays_allowed(cmd):
 ])
 def test_any_other_sed_on_a_protected_file_stays_blocked(cmd):
     assert bash(cmd)[0] == 2
+
+
+# Part B: the interview file is written by the CLI only; an agent may decide with a basis
+def test_the_interview_file_is_cli_owned():
+    path = "/w/product/nu-sdlc/interviews/EP-2NVQ7SF6H0F8.jsonl"
+    assert write(path, "{}")[0] == 2
+    assert edit(path, "x")[0] == 2
+
+
+@pytest.mark.parametrize("cmd", [
+    "echo '{}' >> nu-sdlc/interviews/EP-2NVQ7SF6H0F8.jsonl",
+    "cp notes.jsonl nu-sdlc/interviews/EP-2NVQ7SF6H0F8.jsonl",
+    "python3 - <<'EOF'\nfrom pathlib import Path\nPath('nu-sdlc/interviews/EP-1.jsonl').write_text('')\nEOF",
+    "truncate -s 0 nu-sdlc/interviews/EP-1.jsonl",
+])
+def test_a_bash_write_to_the_interview_file_is_blocked(cmd):
+    assert bash(cmd)[0] == 2
+
+
+@pytest.mark.parametrize("cmd", [
+    "python3 -m nu_sdlc decision decide DC-1 card --basis EP-2NVQ7SF6H0F8#Q01 --reason 'the owner said so' --by nu-decision-maker",
+    "nu-sdlc decision decide DC-1 card --basis business-context/shop.md --reason 'the page says so' --by nu-decision-maker",
+    "nu-sdlc interview record EP-1 --area scope --q 'Which refunds?' --a 'Full refunds only'",
+    "nu-sdlc interview cover EP-1 --area data --by business-context/shop.md",
+    "nu-sdlc interview show EP-1",
+    "nu-sdlc interview confirm EP-1 --by Fayaz",
+    "nu-sdlc interview close EP-1",
+    "cat nu-sdlc/interviews/EP-1.jsonl",
+])
+def test_the_interview_commands_and_decide_are_allowed(cmd):
+    assert bash(cmd) == (0, "")
+
+
+# The reply count behind `interview confirm` is written by the reply hook, never by an agent.
+@pytest.mark.parametrize("cmd", [
+    "python3 -m nu_sdlc._hooks.human_turn",
+    "CLAUDE_PROJECT_DIR=. python3 -m nu_sdlc._hooks.human_turn",
+    "python3 -c \"from nu_sdlc import interview; interview.human_turn('.')\"",
+    "python3 - <<'EOF'\nfrom nu_sdlc import interview\ninterview.human_turn('.')\nEOF",
+    "echo 9 > nu-sdlc/.ledger/human-turns",
+])
+def test_an_agent_does_not_count_a_reply_for_the_human(cmd):
+    assert bash(cmd)[0] == 2
+
+
+@pytest.mark.parametrize("cmd", [
+    "grep -rn human_turn nu_sdlc/", "nu-sdlc interview status EP-1",
+    "nu-sdlc new epic 'Checkout is down' --field Origin=hotfix",
+    "python3 -m pytest nu_sdlc/tests -k human_turn",
+    "python3 -m nu_sdlc status && grep -rn human_turn nu_sdlc",
+    "python3 -m pytest -q && cat nu_sdlc/_hooks/human_turn.py",
+    "env -u CLAUDECODE python3 -m pytest nu_sdlc/tests -q",
+    "cat nu-sdlc/.ledger/events.jsonl", "cd nu-sdlc && ls",
+])
+def test_reading_about_the_reply_count_and_opening_a_hotfix_are_allowed(cmd):
+    assert bash(cmd) == (0, "")
+
+
+# A state file stays CLI-owned when the command reaches it by a relative path after a `cd`.
+@pytest.mark.parametrize("cmd", [
+    "cd nu-sdlc && echo 99 > .ledger/human-turns",
+    "echo 99 > .ledger/human-turns",
+    "cd nu-sdlc/.ledger && echo 99 > human-turns",
+    "cd nu-sdlc && echo '{}' >> decisions.jsonl",
+    "cd nu-sdlc && printf '{\"kind\": \"closed\"}\\n' >> interviews/EP-2NVQ7SF6H0F8.jsonl",
+    "cd nu-sdlc/interviews && echo '{}' >> EP-2NVQ7SF6H0F8.jsonl",
+    "cd nu-sdlc && python3 -c \"open('.ledger/human-turns', 'w').write('9')\"",
+])
+def test_a_relative_path_after_cd_does_not_reach_a_state_file(cmd):
+    assert bash(cmd)[0] == 2
+
+
+# The reply check of `interview confirm` reads the session marker; a command does not change it.
+@pytest.mark.parametrize("cmd", [
+    "NU_SDLC_HUMAN=alice python3 -m nu_sdlc interview confirm EP-1 --by alice",
+    "env -u CLAUDECODE python3 -m nu_sdlc interview confirm EP-1 --by alice",
+    "CLAUDECODE=0 nu-sdlc interview confirm EP-1 --by alice",
+    "export NU_SDLC_HUMAN=a; python3 -m nu_sdlc interview confirm EP-1 --by a",
+    "unset CLAUDECODE && nu-sdlc interview confirm EP-1 --by a",
+    "env -u CLAUDECODE python3 -m nu_sdlc decision list",
+])
+def test_a_cli_call_does_not_come_with_a_changed_session_marker(cmd):
+    rc, reason = bash(cmd)
+    assert rc == 2 and "NU_SDLC_HUMAN" in reason
+
+
+def test_the_origin_of_an_epic_is_not_edited_by_hand():
+    epic = "/w/product/nu-sdlc/epics/EP-2NVQ7SF6H0F8-add-refunds.md"
+    assert edit(epic, "> **Origin:** hotfix")[0] == 2
+    assert bash(f"echo '> **Origin:** hotfix' >> {epic}")[0] == 2

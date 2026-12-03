@@ -27,8 +27,9 @@ Blocked, in order of precedence:
                  definitions or skills. Those are edited in the nu-sdlc
                  checkout and re-installed.
   cli-owned      Writes to INDEX.md, config.json, decisions.jsonl,
-                 stage-registry.json, .ledger/ or pr/ under a state root, by any
-                 tool. (config.json holds operator_signoff_for.)
+                 stage-registry.json, .ledger/, pr/ or interviews/ under a state
+                 root, by any tool. (config.json holds operator_signoff_for;
+                 interviews/ holds what the human said, cited as a basis.)
   rule 1         Under epics/ stories/ reviews/: new content carrying a
                  `Status:` / `Verified:` / `Operator-Signoff:` line (plain or
                  `**bold**`) or an artifact id header. For Bash, only when a
@@ -54,13 +55,26 @@ from pathlib import PurePath
 
 STATE_DIR = "nu-sdlc"
 _ARTIFACT_DIRS = {"epics", "stories", "reviews"}
-_CLI_OWNED_DIRS = {".ledger", "pr"}
+_CLI_OWNED_DIRS = {".ledger", "pr", "interviews"}
 _CLI_OWNED_FILES = {"INDEX.md", "config.json", "decisions.jsonl", "stage-registry.json", "baseline.json"}
 _TIER_ORDER = {"autonomous": 0, "async-review": 1, "hard-gate": 2}
 
 _PROTECTED = re.compile(r"(?:\*\*)?(Status|Verified|Operator-Signoff):(?:\*\*)?")
 _SIGNOFF = re.compile(r"Operator-Signoff:")
-_DELIVERY_FIELD = re.compile(r"\*\*(?:Branch|Base-SHA|PR):\*\*")   # bold only: a story body may say "PR:"
+_DELIVERY_FIELD = re.compile(r"\*\*(?:Branch|Base-SHA|PR|Origin):\*\*")   # bold only: a story body may say "PR:"
+# a python that runs the reply counter: the hook module itself, or a call in `-c` / a heredoc.
+# A test run or a grep that only names it passes.
+_REPLY_COUNT = re.compile(
+    r"\bpython[\d.]*\s[^;&|\n]*(?:nu_sdlc\._hooks\.human_turn\b|_hooks/human_turn\.py)"
+    r"|\bpython[\d.]*\b[\s\S]*\bhuman_turn(?:\.main)?\s*\("
+)
+# a nu-sdlc CLI call in a command that also sets or clears the marker the human boundary reads
+_SESSION_MARKER = re.compile(r"\b(?:NU_SDLC_HUMAN|CLAUDECODE)\b")
+_ANY_CLI_CALL = re.compile(r"python[\d.]*\s+(?:-\w+\s+)*-m\s+nu_sdlc\b|(?<![\w/.-])nu-sdlc\s+[a-z]")   # also after `VAR=x`
+# state files by their bare names: after a `cd` into the state folder the path no longer says `nu-sdlc/`
+_CLI_OWNED_BARE = re.compile(
+    r"(?<![\w-])\.ledger\b|\bhuman-turns\b|\bdecisions\.jsonl\b|\bEP-[0-9A-Z]+\.jsonl\b|nu-sdlc/(?:interviews|pr)\b"
+)
 _ID_HEADER = re.compile(r"#\s*(EP|US|RV)-[0-9A-Z]{12}:")
 _TIER_LINE = re.compile(r"\*\*Tier:\*\*\s*([a-z-]+)")
 _WRITE_IDIOM = re.compile(r"(?<![0-9&<])>{1,2}(?!&)|\btee\b|\bsed\s+(?:-\w*i|--in-place)|\bperl\s+-\w*i")
@@ -90,7 +104,7 @@ _DESTRUCTIVE = re.compile(
 # these and does not start with a read-only verb is blocked -- an allowlist, so `cp`, `rsync`,
 # `truncate`, `chmod`, a python one-liner or a heredoc are all covered without being enumerated.
 _SELF_MODIFY_PATH = re.compile(r"\.claude(?:/(?:settings(?:\.local)?\.json|agents(?:/|\b)|skills(?:/|\b)|\*)|(?=\s|$))")
-_CLI_OWNED_PATH = re.compile(r"nu-sdlc/(?:INDEX\.md|config\.json|decisions\.jsonl|stage-registry\.json|baseline\.json|\.ledger\b|pr/|\*)")
+_CLI_OWNED_PATH = re.compile(r"nu-sdlc/(?:INDEX\.md|config\.json|decisions\.jsonl|stage-registry\.json|baseline\.json|\.ledger\b|pr/|interviews/|\*)")
 _READ_ONLY_VERBS = {
     "cat", "less", "more", "head", "tail", "grep", "rg", "egrep", "fgrep", "ls", "find", "wc", "diff",
     "stat", "file", "jq", "yq", "md5sum", "sha256sum", "sort", "cut", "awk", "tr", "echo",
@@ -208,13 +222,19 @@ R_OUTWARD = ("Outward action blocked: an agent does not push a branch and does n
              "pull request. Write the record with `nu-sdlc pr preview <US-id>` and stop; a human runs "
              "`nu-sdlc pr open <US-id>` in a terminal.")
 R_DELIVERY = ("The Branch, Base-SHA and PR header fields are written only by `nu-sdlc branch start` and the "
-              "pull request commands, never by hand. The verify floor and `nu-sdlc pr sync` trust them.")
+              "pull request commands, and Origin only by `nu-sdlc new --field` and `nu-sdlc adopt`, never by "
+              "hand. The verify floor, `nu-sdlc pr sync` and the interview gate trust them.")
+R_SESSION_MARKER = ("A nu-sdlc command does not run with CLAUDECODE or NU_SDLC_HUMAN set, cleared or changed in the "
+                    "same command. Those tell the CLI whether a human or a session is calling; only a human "
+                    "sets NU_SDLC_HUMAN, in their own terminal.")
+R_REPLY_COUNT = ("The count of the human's replies is written by the Claude Code reply hook only. An agent does "
+                 "not count a reply for the human: show the read-back and wait for the human's own yes.")
 R_SELF_MODIFY = ("An agent may not modify its own hooks, agent definitions or skills "
                  "(.claude/settings*.json, .claude/agents/, .claude/skills/). Change them in the "
                  "nu-sdlc checkout and run `nu-sdlc install`.")
 R_CLI_OWNED = ("This file under nu-sdlc/ is owned by the nu-sdlc CLI (INDEX.md, config.json, "
-               "decisions.jsonl, stage-registry.json, baseline.json, .ledger/, pr/). Use `python3 -m nu_sdlc index` / "
-               "`decision` / `log` / `install` / `adopt` instead of editing it directly.")
+               "decisions.jsonl, stage-registry.json, baseline.json, .ledger/, pr/, interviews/). Use `python3 -m nu_sdlc index` / "
+               "`decision` / `interview` / `log` / `install` / `adopt` instead of editing it directly.")
 R_RULE_1 = ("AGENTS.md rule 1: ids, Status:, Verified: and Operator-Signoff: lines are written only by "
             "`python3 -m nu_sdlc` (new / transition / verify / gate), never by hand. Use the CLI.")
 R_TIER = "AGENTS.md rule 2: a tier may only tighten (autonomous -> async-review -> hard-gate), never loosen."
@@ -254,13 +274,17 @@ def _decide_bash(cmd: str) -> tuple[int, str]:
         return 0, ""
     if _HUMAN_ONLY_CLI.search(cmd) or (_SIGNOFF.search(cmd) and (_WRITE_IDIOM.search(cmd) or _NU_SDLC_CLI.search(cmd))):
         return 2, R_HUMAN_ONLY
+    if _REPLY_COUNT.search(cmd):
+        return 2, R_REPLY_COUNT
+    if _SESSION_MARKER.search(cmd) and _ANY_CLI_CALL.search(cmd):
+        return 2, R_SESSION_MARKER
     if _DESTRUCTIVE.search(cmd):
         return 2, R_DESTRUCTIVE
     if _OUTWARD.search(cmd):
         return 2, R_OUTWARD
     if _touches_protected_unsafely(cmd, _SELF_MODIFY_PATH):
         return 2, R_SELF_MODIFY
-    if _touches_protected_unsafely(cmd, _CLI_OWNED_PATH):
+    if _touches_protected_unsafely(cmd, _CLI_OWNED_PATH) or _touches_protected_unsafely(cmd, _CLI_OWNED_BARE):
         return 2, R_CLI_OWNED
     if _NU_SDLC_CLI.search(cmd):
         return 0, ""

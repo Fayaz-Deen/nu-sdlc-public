@@ -6,7 +6,7 @@ repo the pipeline runs in gets them without anyone copying files around.
 This conventions repo's own .claude/settings.json is generated the same
 way, so the two can't drift.
 
-  All three pass --root "$CLAUDE_PROJECT_DIR" because Claude Code runs hook
+  The first three pass --root "$CLAUDE_PROJECT_DIR" because Claude Code runs hook
   commands in the current working directory, which an agent may have `cd`ed
   out of; PreToolUse itself is path-regex based and cwd-independent.
   SessionEnd hooks share a 1.5 s budget by default; explicit timeouts raise it.
@@ -20,6 +20,10 @@ way, so the two can't drift.
                 nu_sdlc._hooks.block_handwritten_state; exit 2 blocks the call.
                 Any other exit is normalised to 0 so an environment where
                 `nu_sdlc` isn't importable fails open, not wedged.
+  UserPromptSubmit, and PostToolUse on AskUserQuestion, run
+                nu_sdlc._hooks.human_turn: one reply of the human is counted, so
+                `nu-sdlc interview confirm` can tell that the human spoke after the
+                last answer was recorded.
 
 Commands are portable (`python3 -m nu_sdlc`), so the settings file can be
 committed. They rely on `nu_sdlc` being importable from the product repo:
@@ -43,6 +47,9 @@ _PRE_TOOL_USE_CMD = (
     '[ "$rc" -eq 2 ] && exit 2; exit 0'
 )
 
+# counts a reply of the human for `nu-sdlc interview confirm`; reads CLAUDE_PROJECT_DIR itself, prints nothing
+_HUMAN_TURN_CMD = "python3 -m nu_sdlc._hooks.human_turn >/dev/null 2>&1 || true"
+
 _ROOT = '--root "${CLAUDE_PROJECT_DIR:-.}"'   # hooks run in the *current* cwd, which an agent may have changed
 
 HOOKS: dict[str, list[dict]] = {
@@ -58,6 +65,13 @@ HOOKS: dict[str, list[dict]] = {
     "PreToolUse": [
         {"matcher": "Bash|Edit|Write|MultiEdit",
          "hooks": [{"type": "command", "timeout": 20, "command": _PRE_TOOL_USE_CMD}]},
+    ],
+    "UserPromptSubmit": [
+        {"hooks": [{"type": "command", "timeout": 10, "command": _HUMAN_TURN_CMD}]},
+    ],
+    "PostToolUse": [
+        {"matcher": "AskUserQuestion",
+         "hooks": [{"type": "command", "timeout": 10, "command": _HUMAN_TURN_CMD}]},
     ],
 }
 

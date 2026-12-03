@@ -1,0 +1,251 @@
+"""The Stage 01 interview: what the human said about a request, kept by the CLI.
+
+The main session asks the human in batches (`nu-interviewer` proposes each batch), records every
+answer with `nu-sdlc interview record`, reads the whole set back, records the human's yes with
+`confirm`, and closes. Stage 02 does not start before `close` has succeeded. One file per epic,
+`nu-sdlc/interviews/<EP-id>.jsonl`, append-only, one JSON object per line.
+
+An answer is later cited as `<EP-id>#Q<nn>`: `nu-sdlc decision decide` accepts it as a basis.
+
+The yes of the read-back is the human's. A session cannot run a human-only command, and a
+second window for every request would break the interview, so the check is this: Claude Code
+runs the reply hook (`_hooks/human_turn.py`) each time the human sends a message or answers a
+question, the hook counts those replies, each answer row stores the count at the time it was
+recorded, and `confirm` inside a session wants a reply that came after the last answer.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from . import human, install, memory
+from .artifacts import find, state_root, today
+from .decisions import _locked
+
+AREAS = ("users", "scope", "data", "security", "quality", "success", "constraints", "out-of-scope")
+CAP = 40
+STAGE = "01-clarify"
+AGENT = "nu-interviewer"
+EXEMPT_ORIGIN = "hotfix"
+NEXT_STAGE = "02-brd"
+SKIPPED_BY_HOTFIX = ("02-brd", "03-prd", "04-frd")   # the stages no hotfix epic enters
+# the fields a row of each kind must carry; a row that lacks one stops the command
+_FIELDS = {"answer": ("id", "area", "question", "answer"), "cover": ("area", "by"), "confirm": ("by",), "closed": ()}
+_CONTEXT_FILE = re.compile(r"(business-context|architecture-principles)/[a-z0-9]+(?:-[a-z0-9]+)*\.md")
+
+
+def _path(root: Path, epic_id: str) -> Path:
+    return state_root(root) / "interviews" / f"{epic_id}.jsonl"
+
+
+def _turns_path(root: Path) -> Path:
+    return state_root(root) / ".ledger" / "human-turns"
+
+
+def human_turns(root: Path) -> int:
+    """How many replies of the human the reply hook has counted in this repo."""
+    try:
+        return int(_turns_path(root).read_text(encoding="utf-8").strip() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def human_turn(root: Path) -> int:
+    """Count one reply of the human. Called by the reply hook only.
+    shortcut: the count is per repo, not per session, and a process that calls this function
+    on purpose can raise it; the PreToolUse hook blocks the Bash routes. Upgrade to a per-session
+    count signed by the harness if Claude Code ever passes one."""
+    with _locked(root):
+        count = human_turns(root) + 1
+        p = _turns_path(root)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"{count}\n", encoding="utf-8")
+    return count
+
+
+def _require_epic(root: Path, epic_id: str) -> None:
+    if find(root, epic_id).kind != "epic":
+        raise SystemExit(f"{epic_id} is not an epic; an interview belongs to an epic")
+
+
+def _rows(root: Path, epic_id: str) -> list[dict]:
+    """Strict: a line that is not a row stops the command. A skipped answer would shift every
+    id after it, and a decision cites an answer by its id."""
+    p = _path(root, epic_id)
+    if not p.exists():
+        return []
+    rows: list[dict] = []
+    for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            obj = None
+        well_formed = (isinstance(obj, dict) and obj.get("kind") in _FIELDS
+                       and all(isinstance(obj.get(k), str) and obj[k] for k in _FIELDS[obj["kind"]])
+                       and obj.get("area", AREAS[0]) in AREAS
+                       and type(obj.get("turn", 0)) is int)
+        if not well_formed:
+            raise SystemExit(f"{p.name} line {n} is not a well-formed interview row")
+        rows.append(obj)
+    return rows
+
+
+def _append(root: Path, epic_id: str, row: dict) -> dict:
+    p = _path(root, epic_id)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(row, sort_keys=True) + "\n")
+    return row
+
+
+def context_file_problem(root: Path, ref: str, kinds: tuple[str, ...]) -> str | None:
+    """None when `ref` names an existing context file of one of `kinds`, in the product repo or
+    in the nu-sdlc checkout the agents were installed from. Else the reason, for the caller to
+    refuse with."""
+    m = _CONTEXT_FILE.fullmatch(ref or "")
+    if not m or m.group(1) not in kinds:
+        return f"{ref!r} is not " + " or ".join(f"{k}/<file>.md" for k in kinds)
+    homes = [Path(root)] + ([install.assets_root()] if install.assets_root() else [])
+    if not any((home / ref).is_file() for home in homes):
+        return f"{ref} does not exist in this repo or in the nu-sdlc checkout"
+    return None
+
+
+def _state(epic_id: str, rows: list[dict]) -> dict:
+    answers = [r for r in rows if r["kind"] == "answer"]
+    superseded = [r["replaces"] for r in answers if r.get("replaces")]
+    live = [r for r in answers if r["id"] not in superseded]
+    covers = {r["area"]: r["by"] for r in rows if r["kind"] == "cover"}
+    areas = {area: "answered" if any(r["area"] == area for r in live)
+             else f"covered by {covers[area]}" if area in covers else "open" for area in AREAS}
+    last_change = max((i for i, r in enumerate(rows) if r["kind"] in ("answer", "cover")), default=-1)
+    confirms = [r for i, r in enumerate(rows) if r["kind"] == "confirm" and i > last_change]
+    open_areas = [a for a in AREAS if areas[a] == "open"]
+    return {"epic": epic_id, "answers": answers, "superseded": superseded, "live": len(live), "areas": areas,
+            "open": open_areas, "confirmed": bool(confirms),
+            "confirmed_by": confirms[-1]["by"] if confirms else None,
+            # the human-reply count when the last answer or cover was recorded
+            "last_turn": int(rows[last_change].get("turn") or 0) if last_change >= 0 else 0,
+            # a `closed` row counts only on what `close` checks; a row put there by hand does not
+            "closed": any(r["kind"] == "closed" for r in rows) and not open_areas and bool(confirms)}
+
+
+def state(root: Path, epic_id: str) -> dict:
+    _require_epic(root, epic_id)
+    return _state(epic_id, _rows(root, epic_id))
+
+
+def status(root: Path, epic_id: str) -> str:
+    """What Stage 02 asks before it starts: `closed`, `open`, or `exempt`. A hotfix epic
+    (`Origin: hotfix`) has triage questions in place of the interview and is exempt."""
+    _require_epic(root, epic_id)
+    if find(root, epic_id).fields.get("Origin") == EXEMPT_ORIGIN:
+        return "exempt"
+    return "closed" if state(root, epic_id)["closed"] else "open"
+
+
+def log_problem(root: Path, stage: str, artifact_id: str, outcome: str) -> str | None:
+    """Why `nu-sdlc log` must refuse this event, or None. The two rules the interview needs
+    from the ledger: its `ok` is written by `close` only, and Stage 02 waits for it."""
+    if stage == STAGE and outcome == "ok":
+        return f"`{STAGE} ok` is written by `nu-sdlc interview close`, never by hand"
+    if stage not in SKIPPED_BY_HOTFIX or outcome != "started" or find(root, artifact_id).kind != "epic":
+        return None
+    word = status(root, artifact_id)
+    if word == "exempt":
+        return (f"{artifact_id} is a hotfix epic; a hotfix epic skips Stages 02 to 04. A request that needs a "
+                "BRD is a new epic with an interview")
+    if word == "open" and stage == NEXT_STAGE:
+        return (f"the interview of {artifact_id} is open; Stage 02 starts after `nu-sdlc interview close` "
+                f"(`nu-sdlc interview show {artifact_id}` lists what is left)")
+    return None
+
+
+def answer(root: Path, epic_id: str, answer_id: str) -> dict | None:
+    """The answer with this id, unless a later answer replaced it."""
+    st = state(root, epic_id)
+    return next((r for r in st["answers"] if r["id"] == answer_id and r["id"] not in st["superseded"]), None)
+
+
+def _open_state(root: Path, epic_id: str, area: str | None = None) -> dict:
+    _require_epic(root, epic_id)
+    if area is not None and area not in AREAS:
+        raise SystemExit(f"unknown area {area!r}; the areas are: {', '.join(AREAS)}")
+    st = _state(epic_id, _rows(root, epic_id))
+    if st["closed"]:
+        raise SystemExit(f"the interview of {epic_id} is closed; a later question is a `nu-sdlc decision defer`")
+    return st
+
+
+def record(root: Path, epic_id: str, area: str, question: str, answer_text: str, *,
+           replaces: str | None = None, date: str | None = None) -> dict:
+    if not question.strip() or not answer_text.strip():
+        raise SystemExit("the question or the answer is empty; record what was asked and what the human said")
+    with _locked(root):
+        st = _open_state(root, epic_id, area)
+        if len(st["answers"]) >= CAP:
+            raise SystemExit(f"the interview of {epic_id} has {CAP} answers, which is the cap; confirm and close it")
+        live = {r["id"] for r in st["answers"]} - set(st["superseded"])
+        if replaces is not None and replaces not in live:
+            raise SystemExit(f"no answer {replaces} to replace in the interview of {epic_id}")
+        row = {"kind": "answer", "id": f"Q{len(st['answers']) + 1:02d}", "area": area,
+               "question": question.strip(), "answer": answer_text.strip(), "asked": date or today(),
+               "turn": human_turns(root)}
+        if replaces is not None:
+            row["replaces"] = replaces
+        return _append(root, epic_id, row)
+
+
+def cover(root: Path, epic_id: str, area: str, by: str, *, date: str | None = None) -> dict:
+    with _locked(root):
+        _open_state(root, epic_id, area)
+        problem = context_file_problem(root, by, ("business-context",))
+        if problem:
+            raise SystemExit(f"cannot cover {area}: {problem}")
+        return _append(root, epic_id, {"kind": "cover", "area": area, "by": by, "date": date or today(),
+                                       "turn": human_turns(root)})
+
+
+def confirm(root: Path, epic_id: str, *, by: str, date: str | None = None) -> dict:
+    """The human read the answers back and said yes; `by` goes to the ledger. Inside a Claude
+    Code session it needs a reply of the human after the last answer (see the module docstring);
+    a human in their own terminal, or one named by NU_SDLC_HUMAN, confirms directly."""
+    if not (by or "").strip():
+        raise SystemExit("confirm needs --by <the human's name>; it goes to the ledger")
+    with _locked(root):
+        st = _open_state(root, epic_id)
+        if st["open"]:
+            raise SystemExit(f"cannot confirm the interview of {epic_id}: open: {', '.join(st['open'])}")
+        if not st["live"]:
+            raise SystemExit(f"cannot confirm the interview of {epic_id}: it has no answer of the human. "
+                             "A file can cover an area; it cannot stand in for the whole interview")
+        if human.inside_agent() and human_turns(root) <= st["last_turn"]:
+            raise SystemExit(
+                f"cannot confirm the interview of {epic_id}: no reply of the human is on record since the last "
+                f"answer was recorded. Show the read-back (`nu-sdlc interview show {epic_id}`), ask for a yes, and "
+                "confirm only after the human replied. With nobody to ask, leave the interview open. (The nu-sdlc "
+                "hooks count the replies: `nu-sdlc hooks install` when they are missing. A human can also run "
+                "this command in their own terminal.)")
+        row = _append(root, epic_id, {"kind": "confirm", "by": by, "date": date or today()})
+    memory.log_event(root, STAGE, AGENT, epic_id, "info", note=f"read-back confirmed by {by}")
+    return row
+
+
+def close(root: Path, epic_id: str, *, date: str | None = None) -> dict:
+    with _locked(root):
+        st = state(root, epic_id)
+        if st["closed"]:
+            return st
+        if st["open"]:
+            raise SystemExit(f"cannot close the interview of {epic_id}: open: {', '.join(st['open'])}")
+        if not st["confirmed"]:
+            raise SystemExit(f"cannot close the interview of {epic_id}: the answers are not confirmed. Show them "
+                             "to the human (`nu-sdlc interview show`), then `nu-sdlc interview confirm`")
+        _append(root, epic_id, {"kind": "closed", "date": date or today()})
+    live = len(st["answers"]) - len(st["superseded"])
+    memory.log_event(root, STAGE, AGENT, epic_id, "ok", note=f"interview closed: {live} answer(s)")
+    return {**st, "closed": True}
