@@ -37,7 +37,7 @@ per `agents/_contracts/WORKSPACE-CONVENTION.md`; delivery state never leaves `nu
 | `/nu-sdlc run --parallel N` | The same loop with up to N stories in work at once, each in its own git worktree, merged one at a time (`stages/run-parallel.md`). |
 | `/nu-sdlc ticket {ticket-id}` | One story, no loop. Enter at the stage `nu-sdlc next` would give it (its status, and its last event in `nu-sdlc history --artifact-id <US-id>`). Stop when a stage logs `deferred` or `nu-sdlc route` returns `exhausted`. |
 | `/nu-sdlc hotfix "{problem}"` | A production problem on the short path: triage, one story at async-review or above, then Stages 10 to 12 unchanged, then a root-cause follow-up story (`stages/hotfix.md`). |
-| `/nu-sdlc quick "{request}"` | A small request on the short path: a fit check, at most 4 questions, at most 3 stories at async-review or above, then Stages 10 to 12 (`stages/quick.md`). Skips Stages 02 to 09: no BRD, PRD, FRD, architecture document or design spec. |
+| `/nu-sdlc quick "{request}"` | A small request on the short path: a fit check, at most 4 questions, at most 3 stories at async-review or above, then Stage 07 for a story with a UI surface and Stages 10 to 12 (`stages/quick.md`). Skips Stages 02 to 06, 08 and 09: no BRD, PRD, FRD, architecture document or plan. |
 | `/nu-sdlc maintain` | Turns outdated and vulnerable dependencies into upgrade stories for the `run` loop (`stages/maintain.md`). |
 | `/nu-sdlc observe {engagement-name}` | One Stage 13 pass on demand. |
 
@@ -71,6 +71,8 @@ loop:
   story = <the returned story>; enter at its `resume_at` stage
   Stage 08 → 09 → (07 only if the 08/09 output flags a UI surface) → 10 → 11 → 12
                                    (each stage: read stages/NN-*.md and follow it exactly)
+  a story whose epic has `Origin: quick` enters at 10: when its `ui_surface` is true and
+    Stage 07 has not logged `07-design` `ok`, run 07 first, then 10 → 11 → 12
   iterations += 1
   if iterations >= max_stories_per_run (from `nu-sdlc next`): report and STOP.
 ```

@@ -41,10 +41,13 @@ is `nu-sdlc/stories/<ticket-id>-<slug>.md` in the product repo.
 
 A story is on a short path when its epic carries `Origin: hotfix` or `Origin: quick`. An agent
 sees it in the `Origin` field of the epic file (`nu-sdlc/epics/<EP-id>-*.md`) that the story's
-`Epic` field names. Both paths skip Stages 02 to 06; the quick path also skips Stages 07 to 09.
+`Epic` field names. The hotfix path skips Stages 02 to 09.
+The quick path skips Stages 02 to 06, 08 and 09; Stage 07 runs for a quick story whose ticket
+`ui_surface` is true, before Stage 10.
 
-- For such a story, a document of Stages 02 to 09 (BRD, PRD, FRD, architecture document, epic
-  threat model, ticket mapping, documentation stub, component spec, plan) is not a missing input.
+- For such a story, a document of a skipped stage (BRD, PRD, FRD, architecture document, epic
+  threat model, ticket mapping, documentation stub, plan, and on the hotfix path the component
+  spec) is not a missing input.
   Read it when it exists. When it does not, the story file (its body and its criteria) and
   `nu-sdlc interview show <EP-id>` stand in.
 - The ticket's `outputs/nu-architect-output.json` is required on every path. On a short path its

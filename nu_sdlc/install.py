@@ -17,11 +17,16 @@ and .claude/settings*.json for that reason).
   skills/enterprise-skills/nu-skill-*/    -> .claude/skills/<name>/
   agents/_contracts/stage-registry.json      -> nu-sdlc/stage-registry.json
   hooks                                      -> .claude/settings.json (merged)
+  mcp/*.json                                 -> .mcp.json (merged; only with --mcp)
+
+MCP servers are opt-in: a design tool such as Stitch sends prompts to an outside
+service, so `nu-sdlc install` writes .mcp.json only when `--mcp` is given.
 """
 
 from __future__ import annotations
 
 import filecmp
+import json
 import os
 import shutil
 from pathlib import Path
@@ -64,6 +69,37 @@ def _copy_tree(src: Path, dst: Path) -> int:
     return changed
 
 
+def _load_servers(path: Path, what: str) -> dict:
+    """A JSON object whose `mcpServers` (if any) is an object. Refuses anything else."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise SystemExit(f"{path}: not valid JSON ({e}); fix or remove it before {what}")
+    if not isinstance(data, dict) or not isinstance(data.get("mcpServers", {}), dict):
+        raise SystemExit(f"{path}: expected a JSON object with an `mcpServers` object; fix it before {what}")
+    return data
+
+
+def install_mcp(root: Path, assets: Path) -> dict:
+    """Merge every mcp/*.json server into root/.mcp.json. Keeps other servers and keys; a server
+    of the same name that differs is left as it is and reported in `skipped`."""
+    path = Path(root) / ".mcp.json"
+    current = _load_servers(path, "running `nu-sdlc install --mcp`") if path.exists() else {}
+    servers = dict(current.get("mcpServers", {}))
+    added: list[str] = []
+    skipped: list[str] = []
+    for src in sorted((assets / "mcp").glob("*.json")):
+        for name, cfg in _load_servers(src, "installing it").get("mcpServers", {}).items():
+            if name not in servers:
+                servers[name] = cfg
+                added.append(name)
+            elif servers[name] != cfg:
+                skipped.append(name)
+    if added:
+        path.write_text(json.dumps({**current, "mcpServers": servers}, indent=2) + "\n", encoding="utf-8")
+    return {"path": str(path), "added": added, "skipped": skipped, "changed": bool(added)}
+
+
 def user_claude_dir() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or (Path.home() / ".claude"))
 
@@ -90,7 +126,7 @@ def install_user(assets: Path | None = None, *, with_hooks: bool = False) -> dic
     return report
 
 
-def install(root: Path, assets: Path | None = None, *, with_hooks: bool = True) -> dict:
+def install(root: Path, assets: Path | None = None, *, with_hooks: bool = True, with_mcp: bool = False) -> dict:
     root = Path(root)
     if assets is not None:
         assets = Path(assets)
@@ -115,6 +151,8 @@ def install(root: Path, assets: Path | None = None, *, with_hooks: bool = True) 
         reg = assets / "agents" / "_contracts" / "stage-registry.json"
         if reg.is_file():
             report["registry"] = _copy_file(reg, state_root(root) / "stage-registry.json")
+        if with_mcp:
+            report["mcp"] = install_mcp(root, assets)
     if with_hooks:
         path, changed = hooks.install(root)
         report["hooks"] = {"path": str(path), "changed": changed}

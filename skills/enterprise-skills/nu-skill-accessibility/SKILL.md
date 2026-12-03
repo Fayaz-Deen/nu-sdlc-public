@@ -24,6 +24,7 @@ Auto-loads for `nu-accessibility-engineer`, `nu-ui-designer`, `nu-frontend-engin
 - [ ] 1.4.10 Reflow: content works at 320 CSS px wide with no scrolling in two directions.
 - [ ] 2.1.1 Keyboard: every function works by keyboard.
 - [ ] 2.1.2 No Keyboard Trap: focus can always move out of a component by keyboard.
+- [ ] 2.2.2 Pause, Stop, Hide: anything that moves for more than 5 seconds can be paused, stopped or hidden. Also check the spec's rule that every animation has a `prefers-reduced-motion` fallback (a Nu rule; WCAG 2.3.3 is AAA).
 - [ ] 2.4.7 Focus Visible: the focused element always shows a visible indicator.
 - [ ] 2.4.11 Focus Not Obscured (Minimum): the focused element is not fully hidden by sticky headers, banners or dialogs.
 - [ ] 2.5.7 Dragging Movements: every drag has a single-pointer alternative (a click or tap).

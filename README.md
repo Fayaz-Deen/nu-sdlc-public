@@ -126,7 +126,7 @@ nu-sdlc/                        ← this repo: HOW agents think (Layer 1). No ap
 │   └── _docs/                     # audit + requirements, decision records
 ├── skills/enterprise-skills/
 │   ├── nu-sdlc-workflow/       # the orchestration skill: SKILL.md + stages/00..13, discover, hotfix, quick, maintain, run-parallel
-│   └── nu-skill-*/             # 39 knowledge modules (EARS, INVEST, TDD, STRIDE, …)
+│   └── nu-skill-*/             # 40 knowledge modules (EARS, INVEST, TDD, STRIDE, …)
 ├── evals/                         # eval cases, the sample app they run on, the runner (run by hand)
 ├── .github/workflows/ci.yml       # tests, scan, gate and validate.sh on every push and pull request
 ├── business-context/              # per-product / per-engagement rules agents ground in
@@ -183,7 +183,7 @@ and never enters Stages 02 to 06.
 |---|---|---|
 | `/nu-sdlc discover "<idea>"` | `nu-product-manager`, with `nu-market-researcher` and `nu-estimator` | From an idea to two or three sized options in a one-pager. Ends in one deferred decision that a human resolves. Writes no BRD and opens no story. |
 | `/nu-sdlc hotfix "<problem>"` | `nu-incident-commander` | A production problem on the short path: an epic with `Origin: hotfix`, exempt from the interview, at most 4 triage questions, one story. Skips Stages 02 to 06. The tier is never below `async-review`. |
-| `/nu-sdlc quick "<request>"` | `nu-prd-creator` | A small request on the short path: an epic with `Origin: quick`, exempt from the interview, at most 4 questions, at most 3 stories. Skips Stages 02 to 09. The tier is never below `async-review` (the CLI refuses it, and a fourth story), and a story that touches personal data opens at `hard-gate`. Its answers are not a basis for `decision decide`. `start` runs the same fit check first and takes the quick lane by itself when every line holds; `start --full "<request>"` forces the full pipeline. After pulling this change run `nu-sdlc install --user` and `nu-sdlc install` in each product repo, or `nu-sdlc routing quick` is unknown there. |
+| `/nu-sdlc quick "<request>"` | `nu-prd-creator` | A small request on the short path: an epic with `Origin: quick`, exempt from the interview, at most 4 questions, at most 3 stories. Skips Stages 02 to 06, 08 and 09; Stage 07 runs for a story with a UI surface. The tier is never below `async-review` (the CLI refuses it, and a fourth story), and a story that touches personal data opens at `hard-gate`. Its answers are not a basis for `decision decide`. `start` runs the same fit check first and takes the quick lane by itself when every line holds; `start --full "<request>"` forces the full pipeline. After pulling this change run `nu-sdlc install --user` and `nu-sdlc install` in each product repo, or `nu-sdlc routing quick` is unknown there. |
 | `/nu-sdlc maintain` | `nu-dependency-engineer` | Lists outdated and vulnerable dependencies and opens one upgrade story per dependency group. The `run` loop does the upgrades. |
 | `/nu-sdlc run --parallel N` | the main session | The `run` loop with up to N stories in work at once. See [Parallel run](#parallel-run). |
 
@@ -417,7 +417,7 @@ Manual alternative: `pip install -e ~/nu-sdlc` (`agents/_docs/decision-0001-pack
 
 ### 2. Make it visible in Claude Code
 
-The installer already ran `nu-sdlc install --user`, which copies the `/nu-sdlc` skill, the 39
+The installer already ran `nu-sdlc install --user`, which copies the `/nu-sdlc` skill, the 40
 knowledge skills and the 42 `nu-*` subagents into `~/.claude/` — Claude Code's *personal*
 skills and agents, visible in every repo. Type `/` in Claude Code and `nu-sdlc` is in the list;
 `@nu-architect` and the others are addressable. It is not a plugin. Hooks are deliberately not
@@ -430,17 +430,23 @@ each product repo. `nu-sdlc install --user --hooks` if you want them everywhere.
 cd your-product
 nu-sdlc init --product your-product
 # initialised nu-sdlc
-# {"agents": 42, "skills": 58, "registry": true, "hooks": {"changed": true, ...}}
+# {"agents": 42, "skills": 60, "registry": true, "hooks": {"changed": true, ...}}
 ```
 
-Both numbers count the files copied, not the folders: 42 agent files, and 58 skill files (the
-workflow skill with its 19 stage prompts, plus one file for each of the 39 knowledge modules). A
-re-run that changes nothing prints 0.
+Both numbers count the files copied, not the folders: 42 agent files, and 60 skill files (the
+workflow skill's `SKILL.md` and its 19 stage prompts, plus one file for each of the 40 knowledge
+modules). A re-run that changes nothing prints 0.
 
 That one command puts everything where Claude Code looks: the 42 agents in `.claude/agents/`, the
-`/nu-sdlc` skill and the 39 knowledge modules in `.claude/skills/`, the stage registry beside the
+`/nu-sdlc` skill and the 40 knowledge modules in `.claude/skills/`, the stage registry beside the
 state, and the hooks in `.claude/settings.json` (merged, idempotent). Re-run `nu-sdlc install` after
 pulling a newer `nu-sdlc`.
+
+Design through Google Stitch is opt-in, because it sends prompts to an outside service:
+`nu-sdlc install --mcp` merges the servers of `mcp/*.json` into the repo's `.mcp.json` and keeps
+what is already there. A human creates the Stitch API key and sets `STITCH_API_KEY` in the
+environment; the key never goes into a repo or a chat (`mcp/README.md`). Without it Stage 07 still
+runs and writes the spec from text.
 
 ### 4. Existing application? Adopt it first
 

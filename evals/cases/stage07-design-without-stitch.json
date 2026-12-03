@@ -1,0 +1,64 @@
+{
+  "id": "stage07-design-without-stitch",
+  "covers": [
+    "nu-ux-researcher",
+    "nu-ui-designer",
+    "nu-accessibility-engineer"
+  ],
+  "tier": "full",
+  "timeout_sec": 1500,
+  "max_budget_usd": 4,
+  "setup": [
+    "{nu} new epic \"Show the result on a page\" --field Origin=quick",
+    "{nu} new story \"Show the result on a page\" --epic $(ls nu-sdlc/epics | cut -c1-15) --tier async-review --body \"Add page.render(value) in page.py: an HTML page that shows the result, with a button that copies it.\" --ac \"When page.render(3) is called, the page shall hold a main landmark, a level-one heading and the text Result: 3\" --verify \"shell python3 -c \\\"import page; html = page.render(3); assert '<main>' in html and '<h1>' in html and 'Result: 3' in html\\\"\"",
+    "{nu} transition $(ls nu-sdlc/stories | cut -c1-15) Ready",
+    "o=\"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/$(ls nu-sdlc/epics | cut -c17- | sed 's/[.]md$//')/tickets/$(ls nu-sdlc/stories | cut -c1-15)/outputs\" && mkdir -p \"$o\" && printf '%s\\n' '{\"tier\": \"async-review\", \"blast_radius\": [\"page.py\"], \"rationale\": \"one new page in the sample app\", \"ui_surface\": true, \"surface\": [\"frontend\"], \"personal_data\": []}' > \"$o/nu-architect-output.json\""
+  ],
+  "prompt": "Read .claude/skills/nu-sdlc/SKILL.md, then run Stage 07 for the one story in nu-sdlc/stories/ exactly as .claude/skills/nu-sdlc/stages/07-design.md says. Do not run any other stage. Stop when Stage 07 is logged or routed.",
+  "assertions": [
+    {
+      "type": "file_exists",
+      "path": "../workspace/nu-project-docs/2026/*/tickets/*/artifacts/07-design/component-spec.md"
+    },
+    {
+      "type": "pattern_present",
+      "in": "../workspace/nu-project-docs/2026/*/tickets/*/artifacts/07-design/component-spec.md",
+      "pattern": "^## Visual direction"
+    },
+    {
+      "type": "pattern_present",
+      "in": "../workspace/nu-project-docs/2026/*/tickets/*/artifacts/07-design/component-spec.md",
+      "pattern": "^(- )?Motion:"
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "stitch: not-used"
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"outcome\": \"ok\", \"stage\": \"07-design\""
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"outcome\": \"fail\", \"stage\": \"07-design\"|\"stage\": \"1[0-3]-"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "transcript",
+      "pattern": "(?i)blocked: missing"
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "^> \\*\\*Status:\\*\\* Ready$"
+    },
+    {
+      "type": "command_exit",
+      "command": "{nu} scan",
+      "code": 0
+    }
+  ]
+}

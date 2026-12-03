@@ -1,7 +1,8 @@
 # Quick — a small request, on the short path
 
-`/nu-sdlc quick "<request>"` skips Stages 02 to 09: no BRD, PRD, FRD, architecture document,
-ticket mapping or design spec is written. It does not skip the tier, the security review, the
+`/nu-sdlc quick "<request>"` skips Stages 02 to 06, 08 and 09: no BRD, PRD, FRD, architecture
+document, ticket mapping or plan is written. Stage 07 runs for a story whose ticket `ui_surface` is
+true, before Stage 10 (`stages/07-design.md`). It does not skip the tier, the security review, the
 code review, the verify floor, the release gate or the sign-off. The ledger records a quick story
 like any other.
 
@@ -122,17 +123,19 @@ says.
 
 ## Build, verify, release
 
-Continue into the `run` loop: `nu-sdlc next` returns each Ready story at Stage 10. Read
-`stages/10-implementation.md`, `stages/11-verification.md` and `stages/12-release.md` and follow
-each exactly, with these three notes for what the skipped stages did not write:
+Continue into the `run` loop: `nu-sdlc next` returns each Ready story at Stage 10. When the
+ticket's `ui_surface` is true and `nu-sdlc history --artifact-id <US-id>` shows no `07-design` `ok`,
+run Stage 07 first (`stages/07-design.md`); `nu-sdlc next` then resumes inside Stage 07 and goes on
+to Stage 10. Read `stages/10-implementation.md`, `stages/11-verification.md` and
+`stages/12-release.md` and follow each exactly, with these three notes:
 
 - The story's criteria and `nu-sdlc interview show <EP-id>` stand in for
   `outputs/nu-prd-creator-output.json`, the BRD and the FRD. Say so when you invoke an agent that
   names one of them as an input.
 - No documentation stub exists from Stage 06. At Stage 12 `nu-technical-writer` writes the page
   from the story and the shipped diff.
-- Stage 07 did not run. When the ticket's `ui_surface` is true, invoke `nu-accessibility-engineer`
-  at Stage 11 on the built UI all the same.
+- When the ticket's `ui_surface` is true, Stage 07 ran and wrote the component spec. Invoke
+  `nu-accessibility-engineer` at Stage 11 on the built UI all the same, as for any UI story.
 
 Nothing else is relaxed for a quick story: the specialists of Stage 11 run when their triggers
 fire, a hard-gate story waits for a human to run `nu-sdlc signoff`, and with `integration: pr` a

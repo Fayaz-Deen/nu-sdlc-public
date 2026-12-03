@@ -1,5 +1,8 @@
 # Stage 10 — Implementation
 
+A quick story (its epic has `Origin: quick`) whose ticket `ui_surface` is true and that has no
+`07-design` `ok` in `nu-sdlc history --artifact-id <US-id>` runs Stage 07 first (`stages/07-design.md`).
+
 `nu-sdlc log 10-implementation nu-developer <US-id> started`, then
 **`nu-sdlc branch start <US-id>`**, then **`nu-sdlc transition <US-id> "In Progress"`**.
 

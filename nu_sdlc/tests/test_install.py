@@ -51,6 +51,65 @@ def test_install_without_sources_warns_but_still_installs_hooks(tmp_path, monkey
     assert not (tmp_path / ".claude" / "agents").exists()
 
 
+# ---------- install --mcp: opt-in, because a design tool sends prompts to an outside service ----------
+
+def _mcp(root):
+    return json.loads((root / ".mcp.json").read_text())
+
+
+def test_the_stitch_config_holds_no_key():
+    cfg = json.loads((REPO / "mcp" / "stitch.json").read_text())
+    assert cfg == {"mcpServers": {"stitch": {"type": "http", "url": "https://stitch.googleapis.com/mcp",
+                                             "headers": {"X-Goog-Api-Key": "${STITCH_API_KEY}"}}}}
+
+
+def test_install_without_mcp_never_touches_mcp_json(tmp_path):
+    install.install(tmp_path, with_hooks=False)
+    assert not (tmp_path / ".mcp.json").exists()
+    (tmp_path / ".mcp.json").write_text("not json")
+    install.install(tmp_path, with_hooks=False)
+    assert (tmp_path / ".mcp.json").read_text() == "not json"
+
+
+def test_install_mcp_merges_keeps_others_and_is_idempotent(tmp_path, capsys):
+    other = {"type": "stdio", "command": "x"}
+    (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {"jira": other}, "note": "kept"}))
+    assert cli.main(["--root", str(tmp_path), "install", "--no-hooks", "--mcp"]) == 0
+    report = json.loads(capsys.readouterr().out)["mcp"]
+    stitch = json.loads((REPO / "mcp" / "stitch.json").read_text())["mcpServers"]["stitch"]
+    assert _mcp(tmp_path) == {"mcpServers": {"jira": other, "stitch": stitch}, "note": "kept"}
+    assert report["added"] == ["stitch"] and report["changed"] is True
+    before = (tmp_path / ".mcp.json").read_bytes()
+    r = install.install(tmp_path, with_hooks=False, with_mcp=True)["mcp"]
+    assert r["changed"] is False and r["added"] == [] and r["skipped"] == []
+    assert (tmp_path / ".mcp.json").read_bytes() == before
+
+
+def test_install_mcp_creates_the_file_when_absent(tmp_path):
+    r = install.install(tmp_path, with_hooks=False, with_mcp=True)["mcp"]
+    assert r["added"] == ["stitch"] and "stitch" in _mcp(tmp_path)["mcpServers"]
+
+
+def test_install_mcp_refuses_a_file_that_is_not_valid_json(tmp_path):
+    (tmp_path / ".mcp.json").write_text("{broken")
+    with pytest.raises(SystemExit, match="not valid JSON"):
+        install.install(tmp_path, with_hooks=False, with_mcp=True)
+    assert (tmp_path / ".mcp.json").read_text() == "{broken"
+
+
+def test_install_mcp_leaves_a_different_server_of_the_same_name(tmp_path):
+    mine = {"mcpServers": {"stitch": {"type": "http", "url": "https://example.test/mcp"}}}
+    (tmp_path / ".mcp.json").write_text(json.dumps(mine))
+    r = install.install(tmp_path, with_hooks=False, with_mcp=True)["mcp"]
+    assert r["skipped"] == ["stitch"] and r["changed"] is False
+    assert _mcp(tmp_path) == mine
+
+
+def test_install_mcp_is_for_a_product_repo_not_user_wide(tmp_path):
+    with pytest.raises(SystemExit, match="--mcp"):
+        cli.main(["--root", str(tmp_path), "install", "--user", "--mcp"])
+
+
 def test_install_into_the_checkout_itself_only_touches_hooks():
     r = install.install(REPO, with_hooks=False)
     assert r["agents"] == 0 and r["skills"] == 0 and "checkout itself" in r["warning"]

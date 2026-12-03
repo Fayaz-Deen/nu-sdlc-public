@@ -10,8 +10,9 @@ Auto-loads for `nu-ui-designer`. Use it when you write the component spec for a 
 
 ## Method
 1. Read the user journey (`artifacts/07-design/user-journey.md`), the story's EARS criteria and the existing components in the target repo.
-2. List the components the journey needs. Reuse an existing component where one fits, and say which.
-3. A component spec is text. For each component write, in this order:
+2. Start the spec with the `## Visual direction` section from `nu-skill-visual-design`. When Stitch screens were chosen, it points to them.
+3. List the components the journey needs. Reuse an existing component where one fits, and say which.
+4. A component spec is text. For each component write, in this order:
    - Purpose: one sentence.
    - Data and props: each with its type and whether it is required.
    - States: loading, empty, error, success, disabled. Describe what shows in each.
@@ -19,8 +20,9 @@ Auto-loads for `nu-ui-designer`. Use it when you write the component spec for a 
    - Validation messages: the exact text for each invalid input.
    - Narrow screen: what changes below the project's smallest breakpoint.
    - Accessibility: role, label, focus order.
-4. If a state cannot occur, write why (for example "empty: cannot occur, the page only opens with an order").
-5. Map each EARS criterion to the component and state that meets it.
+   - Motion: what moves, the trigger, duration, easing and the reduced-motion fallback; or "none".
+5. If a state cannot occur, write why (for example "empty: cannot occur, the page only opens with an order").
+6. Map each EARS criterion to the component and state that meets it.
 
 ## Checklist
 - [ ] Every component has all five states, or says why one cannot occur.
@@ -28,9 +30,10 @@ Auto-loads for `nu-ui-designer`. Use it when you write the component spec for a 
 - [ ] Every validation message is written out.
 - [ ] Every interactive element has a role, a label and a place in the focus order.
 - [ ] Every EARS criterion maps to a component and state.
+- [ ] The spec starts with `## Visual direction`, and every component has a `Motion:` line.
 
 ## Output
-`artifacts/07-design/component-spec.md`, one section per component:
+`artifacts/07-design/component-spec.md`: the `## Visual direction` section, then one section per component:
 
 ```
 ## <ComponentName>
@@ -46,11 +49,12 @@ Interactions: <action> -> <result>
 Validation messages: <field>: "<text>"
 Narrow screen: <change>
 Accessibility: role <role>, label "<text>", focus order <n>
+Motion: <what moves> on <trigger>, <duration> ms, <easing>; reduced motion: <fallback> | none
 Criteria: AC<n> (<state>)
 ```
 
 ## Do not
-- Do not draw. The spec is text.
+- Do not draw by hand. The spec is text; it points to Stitch screens, it does not paste them.
 - Do not leave a state as "standard" or "as usual".
 - Do not write "show an error" without the message text.
 - Do not invent a component when an existing one fits.

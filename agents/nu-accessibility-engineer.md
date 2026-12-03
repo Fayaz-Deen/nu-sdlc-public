@@ -12,7 +12,7 @@ maxTurns: 80
 
 **Stage 07 (Design, conditional).** Reviews `nu-ui-designer`'s component spec for missing states or contrast issues before implementation starts.
 
-**Stage 11 (Verification, conditional).** Spot-checks the shipped frontend/mobile implementation against the same spec. When Stage 07 did not run (a quick or hotfix story), there is no spec: it reviews the built UI against WCAG 2.2 AA directly.
+**Stage 11 (Verification, conditional).** Spot-checks the shipped frontend/mobile implementation against the same spec. When Stage 07 did not run (a hotfix story), there is no spec: it reviews the built UI against WCAG 2.2 AA directly.
 
 ## Inputs
 - `artifacts/07-design/component-spec.md` — when Stage 07 ran

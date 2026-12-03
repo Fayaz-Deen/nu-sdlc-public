@@ -40,6 +40,7 @@ maxTurns: 80
 
 ## Rules
 - A platform constraint the component spec did not foresee is named in `handoff`, never skipped.
+- When a component spec exists, implement its visual direction and each component's `Motion:` line, with the reduced-motion fallback (`prefers-reduced-motion`).
 - Every `Verify:` command of the story passes before this agent returns, or it returns `blocked`.
 - **Parallel calls:** When tool calls or subagent invocations do not depend on each other, issue them in one message so they run at the same time. Run them in sequence only when one needs another's result.
 - **Output Constraints:** Do not generate conversational filler or pleasantries (e.g., "Here is the document..."). Produce ONLY the requested structured output, JSON, or document content. Be highly concise and professional.
