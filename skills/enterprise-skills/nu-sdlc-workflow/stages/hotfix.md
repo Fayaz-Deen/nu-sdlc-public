@@ -32,11 +32,14 @@ nu-sdlc new story "<the fix>" --epic <EP-id> --tier async-review \
 Each `--verify` is a command that fails while the fault is there and passes when it is fixed;
 `manual` only when no command can decide it. The story holds the fix and nothing else.
 
-**Tier.** Invoke `nu-architect` with the story and the triage answers. A hotfix is never
+**Tier.** Invoke `nu-architect` with the story and the triage answers, and say that this is the
+hotfix workflow. It writes the ticket's `outputs/nu-architect-output.json` (tier, `blast_radius`,
+rationale, `ui_surface`, `surface`, `personal_data`), as at Stage 08. A hotfix is never
 `autonomous`: the story starts at `async-review`, and the architect tightens it when the blast
 radius asks for it: `nu-sdlc tier <US-id> hard-gate --stage hotfix --by nu-architect`. The
 architect invokes `nu-security-architect` as at Stage 09 when the fix touches auth, payments, PII
-or a shared contract. Then `nu-sdlc transition <US-id> Ready`.
+or a shared contract. For a fix that touches personal data it invokes `nu-compliance-reviewer`
+with the story and applies a `tier_tighten_to` it returns. Then `nu-sdlc transition <US-id> Ready`.
 
 If a command above is refused, or the incident commander cannot name a fix:
 `nu-sdlc route hotfix <EP-id> --note "<what failed>"` and do what it says.
@@ -45,7 +48,17 @@ If a command above is refused, or the incident commander cannot name a fix:
 
 **Build, verify, release.** Run Stage 10, then 11, then 12 for `<US-id>`: read
 `stages/10-implementation.md`, `stages/11-verification.md` and `stages/12-release.md` and follow
-each exactly. Nothing in them is relaxed for a hotfix. A hard-gate hotfix waits for a human to run
+each exactly, with these three notes for what the skipped stages did not write:
+
+- The story's criteria and `nu-sdlc interview show <EP-id>` stand in for
+  `outputs/nu-prd-creator-output.json`, the BRD and the FRD. Say so when you invoke an agent that
+  names one of them as an input.
+- No documentation stub exists from Stage 06. At Stage 12 `nu-technical-writer` writes the page
+  from the story and the shipped diff.
+- No design stage runs for a hotfix. When the ticket's `ui_surface` is true, invoke
+  `nu-accessibility-engineer` at Stage 11 on the built UI all the same.
+
+Nothing else is relaxed for a hotfix. A hard-gate hotfix waits for a human to run
 `nu-sdlc signoff`; with `integration: pr` a human runs `nu-sdlc pr open` and merges.
 
 **Root cause.** When Stage 12 ends for the story (Done, or held for a pull request or a sign-off),

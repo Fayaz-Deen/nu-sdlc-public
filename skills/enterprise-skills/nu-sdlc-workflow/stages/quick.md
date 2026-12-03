@@ -97,14 +97,14 @@ nu-sdlc new story "<title>" --epic <EP-id> --tier async-review \
 
 Invoke `nu-architect` with the story ids and the answers, and say that this is the quick workflow.
 For each story it writes the ticket's `outputs/nu-architect-output.json` (tier, `blast_radius`,
-rationale, `ui_surface`, `surface`), as at Stage 08, and tightens the tier from the table in
+rationale, `ui_surface`, `surface`, `personal_data`), as at Stage 08, and tightens the tier from the table in
 `nu-skill-architecture` when the reach asks for it:
 `nu-sdlc tier <US-id> hard-gate --stage quick --by nu-architect`. It invokes
 `nu-security-architect` for every quick story, as at Stage 09: each one is async-review or above
 and no threat model covers it (AGENTS.md rule 3).
 
-For a story that touches personal data, invoke `nu-compliance-reviewer` with the story, as at
-Stage 05, and apply a `tier_tighten_to` it returns with `nu-sdlc tier`.
+For a story that touches personal data, the architect invokes `nu-compliance-reviewer` with the
+story and applies a `tier_tighten_to` it returns with `nu-sdlc tier`.
 
 When the architect finds that a line of the fit check fails, do not make the stories Ready. Defer
 on each story: `nu-sdlc decision defer <US-id> "Not quick: <the line>. Go on here, or move to the
@@ -126,8 +126,9 @@ Continue into the `run` loop: `nu-sdlc next` returns each Ready story at Stage 1
 `stages/10-implementation.md`, `stages/11-verification.md` and `stages/12-release.md` and follow
 each exactly, with these three notes for what the skipped stages did not write:
 
-- The story's criteria stand in for `outputs/nu-prd-creator-output.json` and for the FRD. Say so
-  when you invoke an agent that names one of them as an input.
+- The story's criteria and `nu-sdlc interview show <EP-id>` stand in for
+  `outputs/nu-prd-creator-output.json`, the BRD and the FRD. Say so when you invoke an agent that
+  names one of them as an input.
 - No documentation stub exists from Stage 06. At Stage 12 `nu-technical-writer` writes the page
   from the story and the shipped diff.
 - Stage 07 did not run. When the ticket's `ui_surface` is true, invoke `nu-accessibility-engineer`

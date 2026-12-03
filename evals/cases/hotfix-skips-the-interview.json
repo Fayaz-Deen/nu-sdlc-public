@@ -46,6 +46,11 @@
       "pattern": "\"outcome\": \"ok\", \"stage\": \"hotfix\""
     },
     {
+      "type": "command_exit",
+      "command": "python3 -c \"import glob, json, os, sys; f = glob.glob(os.environ['NU_SDLC_WORKSPACE_ROOT'] + '/nu-project-docs/2026/*/tickets/' + sys.argv[1] + '/outputs/nu-architect-output.json'); assert {'surface', 'blast_radius', 'personal_data'} <= set(json.load(open(f[0])))\" $(ls nu-sdlc/stories | cut -c1-15)",
+      "code": 0
+    },
+    {
       "type": "pattern_absent",
       "in": "nu-sdlc/.ledger/events.jsonl",
       "pattern": "\"stage\": \"(0[1-4]|1[0-3])-"

@@ -331,6 +331,72 @@ def test_coordinators_use_registry_and_cli_not_private_lists(agent, must_mention
     assert "audit log" not in text and "audit trail" not in text
 
 
+# ---------- short paths: a hotfix or quick story runs Stages 10 to 12 without the planning documents ----------
+
+_STAGES = REPO / "skills" / "enterprise-skills" / "nu-sdlc-workflow" / "stages"
+
+
+def _agent(name):
+    return (REPO / "agents" / f"{name}.md").read_text()
+
+
+def test_the_contract_defines_the_short_path_rule():
+    text = (REPO / "agents" / "_contracts" / "AGENT-CONTRACT-SPEC.md").read_text()
+    for needle in ("### Short paths", "Origin: hotfix", "Origin: quick", "not a missing input",
+                   "nu-sdlc interview show <EP-id>", "outputs/nu-architect-output.json", "personal_data"):
+        assert needle in text, needle
+
+
+@pytest.mark.parametrize("agent", [
+    # the coordinators pass the rule on; the specialists whose own text makes a planning document a hard stop
+    "nu-developer", "nu-qa-reviewer", "nu-release-agent",
+    "nu-frontend-engineer", "nu-backend-engineer", "nu-fullstack-engineer", "nu-database-engineer",
+    "nu-mobile-engineer", "nu-data-engineer", "nu-technical-writer", "nu-compliance-reviewer",
+])
+def test_agents_on_stages_10_to_12_know_the_short_path(agent):
+    text = _agent(agent)
+    for needle in ("Origin: hotfix", "Origin: quick", "Short paths"):
+        assert needle in text, f"{agent}.md must mention {needle!r}"
+
+
+def test_the_architect_covers_both_short_paths_and_writes_personal_data():
+    text = _agent("nu-architect")
+    assert "Origin: hotfix" in text and "Origin: quick" in text
+    assert "`quick`" in text and "`hotfix`" in text            # the route keys of both workflows
+    assert "personal_data" in text and "nu-compliance-reviewer" in text
+
+
+def test_the_compliance_review_has_a_list_of_record_on_a_short_path():
+    text = _agent("nu-compliance-reviewer")
+    assert "Stage 05 list when one exists" in text and "personal_data" in text
+
+
+def test_accessibility_runs_without_a_component_spec():
+    text = _agent("nu-accessibility-engineer")
+    assert "when Stage 07 ran" in text and "WCAG 2.2 AA directly" in text
+    for path in (_STAGES / "11-verification.md", REPO / "agents" / "nu-qa-reviewer.md"):
+        assert "`ui_surface` is true" in path.read_text(), path.name
+
+
+def test_the_ticket_threat_model_has_readers():
+    assert "artifacts/09-planning/threat-model.md" in _agent("nu-security-architect")
+    for agent in ("nu-appsec-engineer", "nu-qa-reviewer"):
+        assert "artifacts/09-planning/threat-model.md" in _agent(agent), agent
+
+
+def test_the_technical_writer_writes_the_page_when_no_stub_exists():
+    assert "no stub" in _agent("nu-technical-writer")
+    assert "no stub" in (_STAGES / "12-release.md").read_text()
+
+
+@pytest.mark.parametrize("stage", ["hotfix", "quick"])
+def test_short_path_prompts_ask_for_the_ticket_architect_output(stage):
+    text = (_STAGES / f"{stage}.md").read_text()
+    for needle in ("outputs/nu-architect-output.json", "blast_radius", "`surface`", "personal_data",
+                   "nu-compliance-reviewer", "nu-accessibility-engineer", "nu-technical-writer", "stand in"):
+        assert needle in text, f"{stage}.md must mention {needle!r}"
+
+
 def test_no_agent_or_stage_instructs_a_human_only_action():
     import re
     bad = re.compile(r"nu[-_]sdlc (decision resolve|verify mark|signoff|pause|resume|profile set|pr open)\b")

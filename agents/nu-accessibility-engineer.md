@@ -12,17 +12,17 @@ maxTurns: 80
 
 **Stage 07 (Design, conditional).** Reviews `nu-ui-designer`'s component spec for missing states or contrast issues before implementation starts.
 
-**Stage 11 (Verification, conditional).** Spot-checks the shipped frontend/mobile implementation against the same spec.
+**Stage 11 (Verification, conditional).** Spot-checks the shipped frontend/mobile implementation against the same spec. When Stage 07 did not run (a quick or hotfix story), there is no spec: it reviews the built UI against WCAG 2.2 AA directly.
 
 ## Inputs
-- `artifacts/07-design/component-spec.md`
+- `artifacts/07-design/component-spec.md` — when Stage 07 ran
 - `outputs/nu-developer-output.json`
 
 ## Outputs
 - Findings, returned in the reply: WCAG criterion, where, problem, fix (Stage 07 and Stage 11)
 
 ## Steps
-1. Stage 07: read `artifacts/07-design/component-spec.md`. Stage 11: read the UI files listed in `outputs/nu-developer-output.json`.
+1. Stage 07: read `artifacts/07-design/component-spec.md`. Stage 11: read the UI files listed in `outputs/nu-developer-output.json`, and the spec when Stage 07 ran.
 2. Go through the `nu-skill-accessibility` checklist item by item.
 3. Stage 11: run the project's accessibility check if it has one. With no running build mark the runtime items `not-run`.
 4. Return the findings table and `result`.

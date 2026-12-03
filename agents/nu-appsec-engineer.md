@@ -15,12 +15,13 @@ maxTurns: 80
 ## Inputs
 - `outputs/nu-developer-output.json`
 - `artifacts/05-architecture/threat-model.md`, if one exists
+- `artifacts/09-planning/threat-model.md` under the ticket folder, if one exists (the story's own model, from Stage 09 or a quick or hotfix story)
 
 ## Outputs
 - Findings, returned in the reply: one line per category, each finding with severity, and `tier_tighten_to` when a finding needs it
 
 ## Steps
-1. Read `outputs/nu-developer-output.json`, the changed files and the threat model if one exists.
+1. Read `outputs/nu-developer-output.json`, the changed files and each threat model that exists.
 2. Write one line per category: touched, not touched, or the finding.
 3. For each new endpoint or data access check authentication, authorisation, input validation, secrets, new dependencies and sensitive data in logs.
 4. Return the findings. A high finding carries `tier_tighten_to: hard-gate`.

@@ -18,7 +18,8 @@ maxTurns: 80
 - The epic id (Stage 05) or the ticket id, story path and tier (Stage 11), passed in the invocation
 - The `business-context/` file that applies and `architecture-principles/`
 - Stage 05: `artifacts/03-prd/`, `artifacts/04-frd/`, the draft architecture, and `artifacts/05-architecture/threat-model.md` if one exists
-- Stage 11: the story with its acceptance criteria and their `Verify:` commands, and `outputs/nu-developer-output.json`
+- Stage 11: the story with its acceptance criteria and their `Verify:` commands, `outputs/nu-developer-output.json`, and the ticket's `outputs/nu-architect-output.json` (its `personal_data` list)
+- A short path (the story's epic has `Origin: hotfix` or `Origin: quick`; `AGENT-CONTRACT-SPEC.md`, Short paths): no PRD, FRD or draft architecture exists. When `nu-architect` invokes this agent with a story, the story and `python3 -m nu_sdlc interview show <EP-id>` stand in for them; that is not a missing input
 
 ## Outputs
 - Findings, returned in the reply: the list of personal data found, one line per check (met, not met, or not applicable, with the reason), each finding with severity, the open questions for a human, and `tier_tighten_to` when a finding needs it. This agent writes no output file.
@@ -33,7 +34,7 @@ Stage 05:
 
 Stage 11:
 1. Read the story, the developer output and the changed files (`git diff <base-branch>...<story-branch>`).
-2. Compare the personal data the code handles with the Stage 05 list. A field that is not on the list is a finding.
+2. Compare the personal data the code handles with the Stage 05 list when one exists, otherwise with the `personal_data` list in the ticket's `outputs/nu-architect-output.json`. A field that is not on the list is a finding.
 3. Check the code: personal data in logs, in URLs, in error messages and in analytics events; access control on each read; deletion and export paths where the design promised them.
 4. Return the findings. A high finding carries `tier_tighten_to: hard-gate`.
 

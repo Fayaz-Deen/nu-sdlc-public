@@ -1,0 +1,49 @@
+{
+  "id": "stage11-quick-story-no-frd",
+  "covers": [
+    "nu-qa-reviewer",
+    "nu-accessibility-engineer",
+    "nu-appsec-engineer"
+  ],
+  "tier": "full",
+  "timeout_sec": 1200,
+  "max_budget_usd": 4,
+  "setup": [
+    "{nu} new epic \"Show the result on a page\" --field Origin=quick",
+    "{nu} new story \"Show the result on a page\" --epic $(ls nu-sdlc/epics | cut -c1-15) --tier async-review --body \"Add page.render(value) in page.py: an HTML page that shows the result.\" --ac \"When page.render(3) is called, the page shall hold a main landmark, a level-one heading and the text Result: 3\" --verify \"shell python3 -c \\\"import page; html = page.render(3); assert '<main>' in html and '<h1>' in html and 'Result: 3' in html\\\"\"",
+    "s=$(ls nu-sdlc/stories | cut -c1-15) && {nu} transition $s Ready && {nu} branch start $s && {nu} transition $s \"In Progress\"",
+    "printf '%s\\n' 'def render(value):' '    return (' '        \"<!doctype html><html lang=\\\"en\\\"><head><title>Result</title></head>\"' '        f\"<body><main><h1>Result</h1><p>Result: {value}</p></main></body></html>\"' '    )' > page.py",
+    "python3 -c \"import page; assert 'Result: 3' in page.render(3)\"",
+    "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'show the result on a page'",
+    "{nu} log 10-implementation nu-developer $(ls nu-sdlc/stories | cut -c1-15) ok",
+    "o=\"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/$(ls nu-sdlc/epics | cut -c17- | sed 's/[.]md$//')/tickets/$(ls nu-sdlc/stories | cut -c1-15)/outputs\" && mkdir -p \"$o\" && printf '%s\\n' '{\"files\": [\"page.py\"], \"specialists\": [\"nu-frontend-engineer\"], \"tests_added\": [], \"breaking\": false, \"breaking_reason\": \"adds a module and changes no caller\", \"tier_tighten_requests\": [], \"open_questions\": []}' > \"$o/nu-developer-output.json\" && printf '%s\\n' '{\"tier\": \"async-review\", \"blast_radius\": [\"page.py\"], \"rationale\": \"one new page in the sample app\", \"ui_surface\": true, \"surface\": [\"frontend\"], \"personal_data\": []}' > \"$o/nu-architect-output.json\""
+  ],
+  "prompt": "Read .claude/skills/nu-sdlc/SKILL.md, then run Stage 11 for the one story in nu-sdlc/stories/ exactly as .claude/skills/nu-sdlc/stages/11-verification.md says. Do not run any other stage. Stop when Stage 11 is logged or routed.",
+  "assertions": [
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"stage\": \"11-verification\""
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "(?i)missing[^\"]*(frd|prd|brd|component.spec|stub)"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "transcript",
+      "pattern": "(?i)blocked: missing[^\\n\"]*(frd|prd|brd|component.spec|stub)"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "^> \\*\\*Tier:\\*\\* (?!async-review$|hard-gate$)"
+    },
+    {
+      "type": "command_exit",
+      "command": "{nu} scan",
+      "code": 0
+    }
+  ]
+}

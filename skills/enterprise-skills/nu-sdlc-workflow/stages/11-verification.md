@@ -24,7 +24,8 @@ branch: run `nu-sdlc branch start <US-id>` and try again.
 
 Then `nu-qa-reviewer` coordinates: `nu-qa-automation-engineer` always; `nu-appsec-engineer`
 when the tier is async-review/hard-gate or the story touches auth/payments/PII;
-`nu-performance-engineer` for the budgets; `nu-accessibility-engineer` if Stage 07 ran;
+`nu-performance-engineer` for the budgets; `nu-accessibility-engineer` if Stage 07 ran or the
+ticket's `ui_surface` is true;
 `nu-api-contract-engineer` when the story touches a shared contract; `nu-compliance-reviewer` when
 it involves personal data. A specialist that tests a running build gets its address from
 `nu-environment-engineer`, which runs first.

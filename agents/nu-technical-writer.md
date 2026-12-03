@@ -29,11 +29,12 @@ maxTurns: 80
 ## Steps
 1. Stage 00: read the code and `as-is-product.md`; write the draft (`nu-skill-docs`).
 2. Stage 06: for each story write the stub with the five headings.
-3. Stage 12: read the diff named in `outputs/nu-developer-output.json` and the FRD; fill the stub; where they differ, the diff wins.
+3. Stage 12: read the diff named in `outputs/nu-developer-output.json` and the FRD; fill the stub; where they differ, the diff wins. With no stub (a short path has no Stage 06), write the page with the five headings from the story and the diff.
 4. Return `changed_files`.
 
 ## When blocked
 - An input is missing: stop and return `blocked: missing <input>` to your invoker. Never work from a guess.
+- On a short path (the story's epic has `Origin: hotfix` or `Origin: quick`; `AGENT-CONTRACT-SPEC.md`, Short paths), a missing FRD or stub is not a missing input: the story, `python3 -m nu_sdlc interview show <EP-id>` and the diff stand in.
 - A command or a check fails: try one fix. If it still fails, return `blocked` with the command and the last lines of its output.
 - The work cannot be finished: return what is done and what is not in `handoff`. Your invoker decides the next step.
 

@@ -7,7 +7,8 @@ If the story is hard-gate and its sign-off review already exists, this is the re
 the preview below.
 
 Otherwise `nu-release-agent` invokes `nu-technical-writer` (fills the Stage 06 documentation
-stub from the shipped diff) and, unless the story is hard-gate, `nu-release-manager` (version
+stub from the shipped diff; with no stub, as for a hotfix or quick story, it writes the page from
+the story and the diff) and, unless the story is hard-gate, `nu-release-manager` (version
 bump and changelog entry), in one message. Stage 12 changes documentation and the changelog only:
 pipeline, infrastructure and instrumentation changes were made at Stage 10 and verified at
 Stage 11. Those changes are committed on the story's branch, `nu-sdlc gate` first.

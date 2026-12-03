@@ -32,6 +32,7 @@ maxTurns: 80
 
 ## When blocked
 - An input is missing: stop and return `blocked: missing <input>` to your invoker. Never work from a guess.
+- On a short path (the story's epic has `Origin: hotfix` or `Origin: quick`; `AGENT-CONTRACT-SPEC.md`, Short paths), a missing FRD is not a missing input: the story and `python3 -m nu_sdlc interview show <EP-id>` stand in.
 - A command or a check fails: try one fix. If it still fails, return `blocked` with the command and the last lines of its output.
 - The work cannot be finished: return what is done and what is not in `handoff`. Your invoker decides the next step.
 

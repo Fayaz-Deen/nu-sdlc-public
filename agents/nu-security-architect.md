@@ -15,13 +15,13 @@ maxTurns: 80
 **Stage 09 (Planning, conditional).** Invoked by `nu-architect` for a story that was tightened after Stage 05, or that touches auth, payments, PII or a shared contract when the epic's threat model does not cover it.
 
 ## Inputs
-- `artifacts/04-frd/frd.md`
+- `artifacts/04-frd/frd.md` — Stage 05
 - `nu-architect`'s provisional tier
-- The story file — Stage 09
+- The story file — Stage 09, and a quick or hotfix story, which has no FRD
 
 ## Outputs
 - `artifacts/05-architecture/threat-model.md` — produced only when triggered (written with the Write tool); feeds `nu-architect`'s final tier decision
-- `artifacts/09-planning/threat-model.md` under the ticket folder — Stage 09
+- `artifacts/09-planning/threat-model.md` under the ticket folder — Stage 09, and a quick or hotfix story
 - `tier_tighten_to`, returned in the reply, when a finding needs it
 
 ## Steps

@@ -61,6 +61,7 @@ Re-entered on a hard-gate story whose sign-off review exists: invoke `nu-release
 - Plain `nu-sdlc gate --release` (repo-wide, every hard-gate signed) is the human's command for tagging a product release; this agent uses `--story`.
 - A story needs no version number. Its changelog entry goes under Unreleased and the number is set when a human tags the product release. Never defers a decision about a version number: an open decision stops the transition to Done.
 - Never pushes a branch and never opens a pull request. Only a human runs `nu-sdlc pr open`; this agent stops at the preview.
+- A story whose epic has `Origin: hotfix` or `Origin: quick` is on a short path (`AGENT-CONTRACT-SPEC.md`, Short paths): it has no FRD and no Stage 06 documentation stub. Say so in every specialist invocation: the story, `python3 -m nu_sdlc interview show <EP-id>` and the shipped diff stand in.
 - Invokes only the agents in its `Agent(...)` list.
 - **Parallel calls:** When tool calls or subagent invocations do not depend on each other, issue them in one message so they run at the same time. Run them in sequence only when one needs another's result.
 - **Output Constraints:** Do not generate conversational filler or pleasantries (e.g., "Here is the document..."). Produce ONLY the requested structured output, JSON, or document content. Be highly concise and professional.
