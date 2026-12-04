@@ -14,9 +14,9 @@ Last update: 2026-12-04. Branch `main`. Baseline commit `5f890fb`.
 | Batch 1: CLI state | done | `f172aa8` | 843 unit tests pass; `nu_sdlc/tests/test_state_guards.py` (48 tests) and three in `test_pr.py` |
 | Batch 2: guard, reviews, deterministic checks | done | `e6789bf` | 959 unit tests pass; `test_hooks_block.py`, `test_seats.py`, `test_fit.py`, `test_floor.py`, `test_memory_scan.py` |
 | Batch 3: plan, registry, recovery, budget (code only) | done | `57876af` | 1007 unit tests pass; `test_plan.py`, `test_recovery.py`; a probe in a throwaway repo |
-| Batch 4: prompt and policy text, eval runner, new cases, progress display | done | the commit after `57876af` (`git log -1` names it) | 1156 unit tests pass; 34 eval cases load; `test_prompt_contract.py`, `test_evals.py`; `evals/run.py --dry-run` proves every setup |
+| Batch 4: prompt and policy text, eval runner, new cases, progress display | done | `c2d73fb` | 1156 unit tests pass; 34 eval cases load; `test_prompt_contract.py`, `test_evals.py`; `evals/run.py --dry-run` proves every setup |
 | Live-agent evaluation | not executed | | Needs the owner's budget approval |
-| Final report | done | same commit | `FINAL-REPORT.md` |
+| Final report | done | `c2d73fb` | `FINAL-REPORT.md` |
 
 ## Gap status
 

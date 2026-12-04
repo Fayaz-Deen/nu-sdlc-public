@@ -18,14 +18,14 @@ CLI: what may run now, what may run together, what waits and why, what happens a
 and when a run is finished are now computed from state on every call, and the prompts ask the
 CLI instead of carrying their own rules.
 
-Four batches, four commits, all on `main`, none pushed:
+Four batches, four commits, all on `main`, none pushed (a fifth, docs only, records the check of `c2d73fb`):
 
 | Batch | Commit | What |
 |---|---|---|
 | 1 | `f172aa8` | State gaps: Done needs a passing independent review and the floor; manual marks need a ledger event; an explicit transition map; atomic writes |
 | 2 | `e6789bf` | Guard covers MCP tools and review fields; seats; the recorded fit check; sensitive and not-quick paths |
 | 3 | `57876af` | `plan`, `agents`, a session limit, stale runs, `reassess`, `Abandoned`, the security-review record |
-| 4 | the commit that holds this file | Prompts and policy in line with the code; one security-review rule; one parallel group per `next --parallel` call; merge conflicts go back to Stage 10 with old evidence cleared; the eval runner sees the whole run; 13 new eval cases; the progress display by default |
+| 4 | `c2d73fb` | Prompts and policy in line with the code; one security-review rule; one parallel group per `next --parallel` call; merge conflicts go back to Stage 10 with old evidence cleared; the eval runner sees the whole run; 13 new eval cases; the progress display by default |
 
 Unit tests went from 792 to 1156. Committed eval cases went from 21 to 34 (the working tree
 holds three more, untracked files of another session); every one is NOT EXECUTED at this commit.
@@ -177,15 +177,16 @@ resume and profile changes stay with a human.
 
 ## 14. Tests executed and results
 
-At the commit that holds this file, run by the orchestrating session after the last worker:
+At `c2d73fb`, run by the orchestrating session after the last worker, in the working tree (which
+also holds another session's three untracked eval cases) and in a fresh clone of the commit:
 
 | Check | Result |
 |---|---|
-| `python3 -m pytest -q nu_sdlc/tests` | 1156 passed |
+| `python3 -m pytest -q nu_sdlc/tests` | 1156 passed in the working tree; 1153 passed in a fresh clone (three tests are per eval case) |
 | `python3 -m nu_sdlc scan` | PASS, 0 violations |
 | `python3 -m nu_sdlc gate` | PASS, 0 violations |
-| `scripts/validate.sh` | 0 findings |
-| `python3 evals/run.py --dry-run --tier full` and `--tier smoke` | 32/32 and 5/5 setups pass (37 cases: the 34 committed and the three untracked ones); no Claude Code run was started |
+| `scripts/validate.sh` | 0 findings, in the working tree and in the fresh clone |
+| `python3 evals/run.py --dry-run --tier full` and `--tier smoke` | 32/32 and 5/5 setups pass (37 cases: the 34 committed and the three untracked ones); no Claude Code run was started. In the fresh clone: 29/29 and 5/5 |
 
 ## 15. Live-agent evaluation results
 
@@ -237,6 +238,9 @@ marketplace into the project settings file (section 19, item 7).
   that holds the claim; `next --parallel` gives a run its own stories back.
 - Whether the tool calls of subagents appear in the eval runner's stream could not be checked
   without a real run. If they do not, the `commands` and `agents` views see the main session only.
+- Two tests in `test_install.py` read the machine's `NU_SDLC_ASSETS` variable: with it set to
+  another checkout they fail, and one then copies agents into the checkout under test. Seen in the
+  clone check; the tests pass with the variable unset, as in CI. Not changed.
 - The commit check in the hook fails open after 20 seconds.
 - Path patterns are name patterns and err on the strict side (`*auth*` matches `author`).
 - A manual criterion keeps its mark when a story is sent back from Verified.
@@ -259,12 +263,12 @@ needs the plugin installed there and a run.
 3. Commit of `.claude/settings.json` in this checkout, after running `nu-sdlc install` again.
 4. The Stitch API key, where Stitch is wanted.
 5. The stray root-level `stage-registry.json` and the other sessions' uncommitted files.
-6. The push of the four commits to `origin` and `public`.
+6. The push of the commits to `origin` and `public`.
 7. Whether the third-party progress plugin stays on by default in client repositories.
 
 ## 20. Git status and branch
 
-Branch `main`. Four commits after `5f890fb`, not pushed; `origin/main` and `public/main` are at
+Branch `main`. Five commits after `5f890fb` (`f172aa8`, `e6789bf`, `57876af`, `c2d73fb` and this docs commit), not pushed; `origin/main` and `public/main` are at
 `5f890fb`. No branch was created or switched, no history was rewritten, nothing was reset or
 discarded. Left uncommitted on purpose: the files of section 7.
 
