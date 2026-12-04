@@ -28,7 +28,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from . import artifacts, gitio, index, memory, profile, scan
+from . import artifacts, gitio, index, memory, profile, scan, tier
 from .branch import recorded_start
 
 STAGE = "11-verification"
@@ -183,6 +183,7 @@ def run(root: Path, story_id: str) -> dict[str, Any]:
     ok = not reasons
     if findings:
         artifacts.set_tier(root, story_id, "hard-gate")
+        tier.record(root, story_id, "hard-gate")
         index.write(root)
         memory.log_event(root, STAGE, AGENT, story_id, "info", note="tier=hard-gate: test guard: " + "; ".join(findings))
     note = f"floor ok commit={commit}" if ok else f"floor fail commit={commit}: " + "; ".join(reasons)

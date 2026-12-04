@@ -120,6 +120,9 @@ def cmd_status(a) -> int:
     print(f"epics={len(artifacts.load_all(root, 'epic'))} stories={len(stories)} "
           f"{' '.join(f'{k}={v}' for k, v in sorted(by.items()))} reviews={len(artifacts.load_all(root, 'review'))} "
           f"open_decisions={len(open_dec)}")
+    print(f"state: {status.completion(root)}")   # computed from the files; never stored, never "released"
+    for e in artifacts.load_all(root, "epic"):
+        print(f"  {e.id}  {status.completion(root, e.id):<18} {e.title}")
     for s in stories:
         v = sum(1 for ac in s.acs if ac.passed)
         print(f"  {s.id}  {s.status:<12} {s.tier or '-':<13} ACs {v}/{len(s.acs)}  {s.title}")
@@ -248,8 +251,10 @@ def cmd_adopt(a) -> int:
 
 def cmd_tier(a) -> int:
     s = artifacts.set_tier(Path(a.root), a.id, a.tier)
+    tier.record(Path(a.root), a.id, a.tier)
     index.write(Path(a.root))
-    memory.log_event(Path(a.root), a.stage or "05-architecture", a.by or "nu-architect", a.id, "ok", note=f"tier={a.tier}")
+    # info: setting a tier is a fact inside a stage, not the end of it; `ok` made a restart skip the rest
+    memory.log_event(Path(a.root), a.stage or "05-architecture", a.by or "nu-architect", a.id, "info", note=f"tier={a.tier}")
     print(f"{s.id} tier -> {a.tier}")
     return 0
 
@@ -269,6 +274,8 @@ def _refuse_reserved_agent(name: str) -> None:
 
 def cmd_log(a) -> int:
     _refuse_reserved_agent(a.agent)
+    if (problem := loop.log_stage_problem(Path(a.root), a.stage)):
+        raise SystemExit(problem)
     if (problem := interview.log_problem(Path(a.root), a.stage, a.artifact_id, a.outcome)):
         raise SystemExit(problem)
     event = memory.log_event(Path(a.root), a.stage, a.agent, a.artifact_id, a.outcome, note=a.note or "")
@@ -316,7 +323,8 @@ def cmd_next(a) -> int:
 
 
 def cmd_release_claim(a) -> int:
-    _p({"story": a.story, "released": claims.release(Path(a.root), a.story)})
+    # without --claimant the lease is freed whoever holds it: a human clearing a crashed worker's claim
+    _p({"story": a.story, "released": claims.release(Path(a.root), a.story, a.claimant or None)})
     return 0
 
 
@@ -485,7 +493,9 @@ def build() -> argparse.ArgumentParser:
     p.add_argument("--parallel", type=int, default=None, metavar="N", help="return up to N stories and claim each with a lease")
     p.add_argument("--claimant", default="", help="who claims the stories (required with --parallel)")
     p.set_defaults(f=cmd_next)
-    p = sp.add_parser("release-claim", help="free a story claimed by `next --parallel`"); p.add_argument("story"); p.set_defaults(f=cmd_release_claim)
+    p = sp.add_parser("release-claim", help="free a story claimed by `next --parallel`"); p.add_argument("story")
+    p.add_argument("--claimant", default="", help="the claimant that holds the story; another holder's claim is refused")
+    p.set_defaults(f=cmd_release_claim)
     p = sp.add_parser("merge-lock", help="the lease that serialises local merges in a parallel run")
     ml = p.add_subparsers(dest="merge_lock_cmd", required=True)
     q = ml.add_parser("acquire", help="take or renew the merge lock"); q.add_argument("--by", required=True); q.set_defaults(f=cmd_merge_lock_acquire)

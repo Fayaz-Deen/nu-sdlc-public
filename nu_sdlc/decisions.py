@@ -91,12 +91,17 @@ def _save(root: Path, rows: list[dict]) -> None:
 
 def defer(root: Path, story_id: str, question: str, options: list[str], *, asked_by: str = "agent",
           date: str | None = None) -> dict:
+    """A new open decision, or the open one that already asks the same question about the same item."""
     find(root, story_id)
     row = {"id": new_id("decision"), "story": story_id, "question": question, "options": options,
            "asked_by": asked_by, "asked": date or today(), "status": "open", "answer": None,
            "answered_by": None, "answered": None}
     with _locked(root):
         rows = load(root)
+        same = next((r for r in rows if r["status"] == "open" and r["story"] == story_id
+                     and r["question"].strip() == question.strip()), None)
+        if same is not None:
+            return same
         rows.append(row)
         _save(root, rows)
     return row

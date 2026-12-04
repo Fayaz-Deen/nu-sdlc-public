@@ -1,6 +1,6 @@
 """The gate: every invariant, one exit code. Runs before commit and in CI; `--release` before a tag.
 
-Checks: file structure, index drift, tier monotonicity, status invariants for every story at its
+Checks: file structure (a file under epics/, stories/ or reviews/ that cannot be parsed), index drift, tier monotonicity, status invariants for every story at its
 current status, review independence, and the deterministic scan (agent tool-grant coverage,
 hand-written state lines, secret patterns). `--release` additionally re-executes every Verify: line
 on stories that are Verified/Done, and requires an operator sign-off on EVERY story whose tier needs
@@ -14,13 +14,16 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import decisions, floor, index, scan, status, tier, verify
-from .artifacts import STATUSES, TIERS, depends_on as artifacts_depends, load_all, load_config
+from .artifacts import (KIND_DIRS, STATUSES, TIERS, depends_on as artifacts_depends, load_all, load_config,
+                        state_root, unparsable)
 
 
 def run(root: Path, *, release: bool = False, story: str | None = None) -> list[str]:
     root = Path(root)
     cfg = load_config(root)
-    errs: list[str] = []
+    errs = [f"{p.relative_to(state_root(root))}: cannot be parsed (not UTF-8, no `# <id>: <title>` heading, "
+            f"or not the id of a {kind}) - a human fixes or removes it"
+            for kind in KIND_DIRS for p in unparsable(root, kind)]
 
     stories = load_all(root, "story")
     story_ids = {s.id for s in stories}

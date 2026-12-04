@@ -3,7 +3,7 @@
 `nu-sdlc next --parallel N` claims each story it returns in
 <state_root>/.ledger/claims.json: story id -> claimant and expiry. A claimed
 story is not handed out again by `next --parallel` to another claimant until the lease expires or
-`nu-sdlc release-claim <US-id>` runs. The lease is `claim_ttl_minutes` in
+`nu-sdlc release-claim <US-id> --claimant <name>` runs. The lease is `claim_ttl_minutes` in
 config.json, 2 hours by default, so a crashed worker frees its story on its own.
 
 The merge lock is a lease file too (.ledger/merge-lock.json), because the
@@ -90,12 +90,16 @@ def add(root: Path, story_ids: list[str], claimant: str, now: float | None = Non
     return new
 
 
-def release(root: Path, story_id: str) -> bool:
-    """Frees the story. True if a live lease was removed."""
+def release(root: Path, story_id: str, claimant: str | None) -> bool:
+    """Frees the story. True if a live lease was removed. Refuses a lease another claimant holds;
+    `claimant=None` frees it whoever holds it (a human clearing the claim of a crashed worker)."""
     with locked(root):
         held = active(root)
         if story_id not in held:
             return False
+        holder = held[story_id].get("claimant")
+        if claimant is not None and holder != claimant:
+            raise SystemExit(f"{story_id} is claimed by {holder}, not {claimant}; only the claimant frees it")
         _write(_path(root), {k: v for k, v in held.items() if k != story_id})
         return True
 

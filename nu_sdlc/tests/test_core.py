@@ -40,6 +40,12 @@ def reload(s):
     return artifacts.parse(s.path)
 
 
+def advance(root, s, *targets):
+    """Walks the story along the transition map: a move may not skip a status."""
+    for t in targets or ("Ready", "In Progress", "Verified"):
+        assert status.transition(root, s.id, t) == [], t
+
+
 # ---------- ids ----------
 
 def test_ids_unique_and_sortable():
@@ -132,6 +138,7 @@ def test_ready_needs_verify_lines(root, epic):
 def test_verified_needs_all_acs_passed(root, epic):
     s = story(root, epic, acs=[("a", "shell true"), ("b", "shell false")])
     verify.run_story(root, s)
+    advance(root, s, "Ready", "In Progress")
     errs = status.transition(root, s.id, "Verified")
     assert errs and "AC2 not verified" in errs[0]
 
@@ -139,6 +146,7 @@ def test_verified_needs_all_acs_passed(root, epic):
 def test_done_needs_independent_review(root, epic):
     s = story(root, epic)
     verify.run_story(root, s)
+    advance(root, s)
     assert any("Reviewer differs" in e for e in status.transition(root, s.id, "Done"))
     review(root, s, author="qa", reviewer="qa")
     assert any("Reviewer differs" in e for e in status.transition(root, s.id, "Done"))
@@ -150,6 +158,7 @@ def test_done_needs_independent_review(root, epic):
 def test_done_hard_gate_needs_operator_signoff(root, epic):
     s = story(root, epic, tier="hard-gate")
     verify.run_story(root, s)
+    advance(root, s)
     review(root, s)
     errs = status.transition(root, s.id, "Done")
     assert errs and "Operator-Signoff" in errs[0]
@@ -160,6 +169,7 @@ def test_done_hard_gate_needs_operator_signoff(root, epic):
 def test_done_blocked_by_open_decision(root, epic):
     s = story(root, epic)
     verify.run_story(root, s)
+    advance(root, s)
     review(root, s)
     d = decisions.defer(root, s.id, "Which retention?", ["30d", "90d"])
     assert any("open decisions" in e for e in status.transition(root, s.id, "Done"))
@@ -243,9 +253,14 @@ def test_cli_end_to_end(root, capsys):
                      "--ac", "works", "--verify", "shell true"]) == 0
     us = json.loads(capsys.readouterr().out)["id"]
     assert cli.main(["--root", r, "verify", "run", us]) == 0
+    assert cli.main(["--root", r, "transition", us, "Ready"]) == 0
+    assert cli.main(["--root", r, "transition", us, "In Progress"]) == 0
     assert cli.main(["--root", r, "transition", us, "Verified"]) == 0
     assert cli.main(["--root", r, "gate"]) == 0
     assert cli.main(["--root", r, "gate", "--release"]) == 1
+    # the independent review of the work; the sign-off review below records the release decision only
+    assert cli.main(["--root", r, "new", "review", "Code", "--story", us, "--author", "engineering",
+                     "--reviewer", "nu-code-reviewer", "--verdict", "pass"]) == 0
     assert cli.main(["--root", r, "new", "review", "R", "--story", us, "--author", "engineering",
                      "--reviewer", "qa", "--verdict", "pass", "--body", "ok\n\nOperator-Signoff: Nu 2026-09-19"]) == 0
     capsys.readouterr()

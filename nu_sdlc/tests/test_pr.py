@@ -227,6 +227,42 @@ def test_pr_sync_moves_a_merged_story_to_done(repo, origin, gh):
     assert loop.next_story(repo)[0] == loop.EXIT_ALL_DONE
 
 
+def merged_and_branch_deleted(repo, git, s):
+    """What a human does after the merge: back on the base branch, which has moved on (the merge
+    commit), and the local story branch gone."""
+    git(repo, "switch", "-q", "main")
+    git(repo, "branch", "-D", s.fields["Branch"])
+    git(repo, "commit", "-q", "--allow-empty", "-m", "Merge pull request #7")
+
+
+def test_pr_sync_moves_a_merged_story_to_done_after_its_branch_is_deleted(repo, origin, gh, git):
+    s = opened(repo, gh)
+    merged_and_branch_deleted(repo, git, s)
+    gh.answers = [view("MERGED")]
+    out = pr.sync(repo, s.id)
+    assert out["action"] == "done" and "errors" not in out
+    assert artifacts.find(repo, s.id).status == "Done"
+
+
+def test_pr_sync_still_needs_a_passing_independent_review(repo, origin, gh, git):
+    s = opened(repo, gh)
+    artifacts.new_artifact(repo, "review", "again", fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA",
+                                                            "Verdict": "fail"})
+    index.write(repo)
+    merged_and_branch_deleted(repo, git, s)
+    gh.answers = [view("MERGED")]
+    out = pr.sync(repo, s.id)
+    assert out["action"] == "none" and any("Verdict fail" in e for e in out["errors"])
+    assert artifacts.find(repo, s.id).status == "Verified"
+
+
+def test_the_transition_command_still_needs_the_floor_after_the_branch_is_deleted(repo, origin, gh, git):
+    s = opened(repo, gh)
+    merged_and_branch_deleted(repo, git, s)
+    assert cli.main(["--root", str(repo), "transition", s.id, "Done"]) == 1
+    assert artifacts.find(repo, s.id).status == "Verified"
+
+
 def asks_for_changes(when, body="Handle zero."):
     return {"author": {"login": "ana"}, "state": "CHANGES_REQUESTED", "body": body, "submittedAt": when}
 

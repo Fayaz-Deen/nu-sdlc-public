@@ -23,6 +23,7 @@ from .ids import new_id
 
 STATE_DIR = "nu-sdlc"
 KIND_DIRS = {"epic": "epics", "story": "stories", "review": "reviews"}
+_PREFIX = {"epic": "EP", "story": "US", "review": "RV"}
 TIERS = ("autonomous", "async-review", "hard-gate")
 STATUSES = ("Draft", "Ready", "In Progress", "Verified", "Done", "Blocked")
 SHORT_PATH_ORIGINS = ("hotfix", "quick")   # epics that skip the interview and the planning stages
@@ -117,7 +118,7 @@ def parse(path: Path) -> Artifact | None:
     if not m:
         return None
     aid = m.group("id")
-    kind = {v: k for k, v in {"epic": "EP", "story": "US", "review": "RV"}.items()}.get(aid[:2])
+    kind = {v: k for k, v in _PREFIX.items()}.get(aid[:2])
     if kind is None:
         return None
     head = text.split("\n## ", 1)[0]
@@ -131,14 +132,34 @@ def parse(path: Path) -> Artifact | None:
 
 
 def load_all(root: Path, kind: str) -> list[Artifact]:
+    """The artifacts of one kind. A file that cannot be parsed is left out here; `unparsable`
+    names it, and the gate and `next` report it."""
     d = state_root(root) / KIND_DIRS[kind]
     if not d.exists():
         return []
     out = []
     for p in sorted(d.glob("*.md")):
-        a = parse(p)
+        try:
+            a = parse(p)
+        except UnicodeDecodeError:
+            continue
         if a and a.kind == kind:
             out.append(a)
+    return out
+
+
+def unparsable(root: Path, kind: str) -> list[Path]:
+    """Files in the folder of `kind` that `load_all` leaves out: not UTF-8, no `# <id>: <title>`
+    heading, or the id of another kind."""
+    d = state_root(root) / KIND_DIRS[kind]
+    out = []
+    for p in sorted(d.glob("*.md")) if d.exists() else []:
+        try:
+            m = _H1.search(p.read_text(encoding="utf-8"))
+        except UnicodeDecodeError:
+            m = None
+        if m is None or m.group("id")[:2] != _PREFIX[kind]:
+            out.append(p)
     return out
 
 
@@ -153,6 +174,13 @@ def find(root: Path, aid: str) -> Artifact:
 def _slug(title: str) -> str:
     s = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
     return s[:50].rstrip("-") or "untitled"
+
+
+def _write(path: Path, text: str) -> None:
+    """Atomic, like the JSON state files: a crash mid-write leaves the old file whole."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
 
 
 def set_field(a: Artifact, key: str, value: str) -> None:
@@ -170,7 +198,7 @@ def set_field(a: Artifact, key: str, value: str) -> None:
             raise SystemExit(f"{a.path}: no header block to add {key} to")
         a.text = a.text[: last.end()] + "\n" + line + a.text[last.end():]
     a.fields[key] = value
-    a.path.write_text(a.text, encoding="utf-8")
+    _write(a.path, a.text)
 
 
 def set_tier(root: Path, story_id: str, tier: str) -> Artifact:
@@ -224,7 +252,7 @@ def set_verified(a: Artifact, n: int, value: str) -> None:
     if not m:
         raise SystemExit(f"{a.path}: no AC{n}")
     a.text = a.text[: m.start()] + m.group(1) + f"  - **Verified:** {value}\n" + a.text[m.end():]
-    a.path.write_text(a.text, encoding="utf-8")
+    _write(a.path, a.text)
     for ac in a.acs:
         if ac.n == n:
             ac.verified = value
@@ -236,8 +264,10 @@ def new_artifact(root: Path, kind: str, title: str, *, fields: dict[str, str] | 
     if kind not in KIND_DIRS:
         raise SystemExit(f"unknown kind {kind}; one of {sorted(KIND_DIRS)}")
     fields = dict(fields or {})
-    if _SIGNOFF.search(body or ""):
-        human.require_human("new review (with an Operator-Signoff: line)")
+    # one line each: a line break would start a line of its own, a sign-off line among them
+    for what in (title, *fields, *fields.values()):
+        if "".join(str(what).splitlines()) != str(what):
+            raise SystemExit(f"a newline is not allowed in a title, a field name or a field value: {what!r}")
     cfg = load_config(root)
     aid = new_id(kind, now_ms=now_ms)
     date = date or today()
@@ -282,8 +312,11 @@ def new_artifact(root: Path, kind: str, title: str, *, fields: dict[str, str] | 
         lines += ["## Goal", "", body or "...", ""]
     else:
         lines += ["## Findings", "", body or "...", ""]
+    text = "\n".join(lines)
+    if _SIGNOFF.search(text):   # the whole rendered file, not the body only
+        human.require_human("new review (with a sign-off line)")
     d = state_root(root) / KIND_DIRS[kind]
     d.mkdir(parents=True, exist_ok=True)
     p = d / f"{aid}-{_slug(title)}.md"
-    p.write_text("\n".join(lines), encoding="utf-8")
+    _write(p, text)
     return parse(p)

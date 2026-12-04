@@ -36,7 +36,7 @@ def test_claimed_story_is_not_handed_out_again_until_released(root, epic):
     assert _ids(loop.next_stories(root, 5, "w2")[1]) == [b.id]
     rc, out = loop.next_stories(root, 5, "w3")
     assert rc == loop.EXIT_CLAIMED and out["reason"] == "claimed" and set(out["claimed"]) == {a.id, b.id}
-    assert claims.release(root, a.id) is True and claims.release(root, a.id) is False
+    assert claims.release(root, a.id, "w1") is True and claims.release(root, a.id, "w1") is False
     assert _ids(loop.next_stories(root, 5, "w3")[1]) == [a.id]
 
 
@@ -46,8 +46,8 @@ def test_dependent_pair_is_never_returned_together(root, epic):
     c = story(root, epic, "C", fields={"Depends-On": b.id})
     d = story(root, epic, "D")
     assert _ids(loop.next_stories(root, 4, "w1")[1]) == [a.id, d.id]
-    claims.release(root, a.id)
-    claims.release(root, d.id)
+    claims.release(root, a.id, "w1")
+    claims.release(root, d.id, "w1")
     for st in ("Ready", "In Progress"):
         assert status.transition(root, a.id, st) == []
     # A is unfinished: B and C still wait, whoever asks

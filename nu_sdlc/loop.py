@@ -5,10 +5,12 @@ Everything here is the part of the loop that must not be left to prose:
 
   next     which story to work on next, or why to stop. Exit codes:
              0 work on the returned story
-             3 awaiting a human (blocked stories, open decisions, a
-               hard-gate story waiting for Operator-Signoff, a story
-               whose Stage 11 was deferred on a pending manual criterion)
+             3 awaiting a human (blocked stories, open decisions on a
+               story or its epic, a hard-gate story waiting for sign-off,
+               a story whose Stage 11 was deferred on a pending manual
+               criterion, a story file that cannot be parsed)
              4 everything is Done
+           No state folder is an error (exit 1), never 4.
              5 paused by a human (`nu-sdlc pause`)
            `next --parallel N --claimant <name>` returns up to N stories and
            claims each with a lease (claims.py). One more exit code:
@@ -16,7 +18,8 @@ Everything here is the part of the loop that must not be left to prose:
   route    a stage just failed for a story: retry (and with which agent),
            or exhausted -- in which case the story is moved to Blocked and
            a decision is deferred to a human. Bounded by
-           triggers[stage].max_retries in stage-registry.json.
+           triggers[stage].max_retries in stage-registry.json, counted
+           from the last exhaustion. A Done story is never moved.
   pause    human kill switch; `next` stops until `nu-sdlc resume`.
   signoff  the one human-only write: a review carrying
            `Operator-Signoff: <name> <date>` for a hard-gate story.
@@ -42,6 +45,8 @@ REGISTRY_NAME = "stage-registry.json"
 DEFAULT_MAX_RETRIES = 1
 DEFAULT_MAX_STORIES_PER_RUN = 20
 _TERMINAL = "Done"
+_ROUTE_AGENT = "nu-sdlc"           # reserved: `nu-sdlc log` refuses it
+_EXHAUSTED = "exhausted after"
 
 EXIT_WORK, EXIT_AWAITING_HUMAN, EXIT_ALL_DONE, EXIT_PAUSED, EXIT_CLAIMED = 0, 3, 4, 5, 6
 
@@ -65,6 +70,25 @@ def load_registry(root: Path) -> dict[str, Any]:
         if p and p.is_file():
             return json.loads(p.read_text(encoding="utf-8"))
     return {}
+
+
+# keys the code itself logs under that are not registry stages: the session hooks, pause and
+# resume, `decision decide` and `resolve`, and `profile set`
+INTERNAL_STAGES = ("session", "loop", decisions.LEDGER_STAGE, "profile")
+
+
+def log_stage_problem(root: Path, stage: str) -> str | None:
+    """Why `nu-sdlc log` may not log under `stage`, or None. A stage is a registry stage, a registry
+    workflow key or an internal key. Without any registry only the internal keys are accepted."""
+    if stage in INTERNAL_STAGES:
+        return None
+    registry = load_registry(root)
+    known = [row["stage"] for row in registry.get("stages") or []] + list(registry.get("workflows") or {})
+    if not known:
+        return f"no stage registry at {registry_path(root)}; run `nu-sdlc install`, then log again"
+    if stage not in known:
+        return f"unknown stage {stage!r}; the stages are: {', '.join([*known, *INTERNAL_STAGES])}"
+    return None
 
 
 def trigger_for(registry: dict[str, Any], stage: str) -> dict[str, Any]:
@@ -167,8 +191,15 @@ def _paused_stop(root: Path) -> tuple[int, dict[str, Any]] | None:
     return EXIT_PAUSED, {"action": "stop", "reason": "paused", "by": pz.get("by"), "since": pz.get("ts"), "note": pz.get("note", "")}
 
 
+def _require_state(root: Path) -> None:
+    """Without a state folder there is nothing to work and nothing done: an error, never exit 4."""
+    if not (state_root(root) / "config.json").is_file():
+        raise SystemExit(f"no initialised nu-sdlc/ state root under {Path(root).resolve()} -- run `nu-sdlc init` first")
+
+
 def next_story(root: Path) -> tuple[int, dict[str, Any]]:
     """See module docstring for the contract."""
+    _require_state(root)
     if (stop := _paused_stop(root)) is not None:
         return stop
     work, stop = _scan(root, 1, {})
@@ -184,6 +215,7 @@ def next_stories(root: Path, n: int, claimant: str) -> tuple[int, dict[str, Any]
         raise SystemExit(f"--parallel {n!r} must be a positive integer")
     if not claimant.strip():
         raise SystemExit("next --parallel needs --claimant <name>")
+    _require_state(root)
     if (stop := _paused_stop(root)) is not None:
         return stop
     with claims.locked(root):
@@ -203,14 +235,19 @@ def _scan(root: Path, limit: int, claimed: dict[str, dict[str, str]]) -> tuple[l
     cfg = load_config(root)
     stories = load_all(root, "story")
     by_id = {s.id: s for s in stories}
-    if not stories:
+    open_decisions = decisions.open_story_ids(root)       # one read, not one per story; holds epic ids too
+    # an epic's open decision and a story file that cannot be read both wait for a human
+    awaiting: list[dict[str, str]] = [
+        {"epic": e.id, "why": "open decision on the epic -- `nu-sdlc decision list`; its stories wait for the answer"}
+        for e in load_all(root, "epic") if e.id in open_decisions]
+    awaiting += [{"story": p.name, "why": "cannot be parsed -- a human fixes the file; `nu-sdlc gate` reports it"}
+                 for p in artifacts.unparsable(root, "story")]
+    if not stories and not awaiting:
         return [], (EXIT_ALL_DONE, {"action": "stop", "reason": "no-stories"})
 
     work: list[dict[str, Any]] = []
     held: dict[str, dict[str, str]] = {}
-    awaiting: list[dict[str, str]] = []
     waiting_on_deps: list[dict[str, str]] = []
-    open_decisions = decisions.open_story_ids(root)       # one read, not one per story
     reviews: dict[str, list[Artifact]] | None = None      # read on the first Verified story only
     for s in stories:  # load_all sorts by filename, and ids are time-sortable
         if s.status == _TERMINAL:
@@ -223,6 +260,9 @@ def _scan(root: Path, limit: int, claimed: dict[str, dict[str, str]]) -> tuple[l
             continue
         if s.id in open_decisions:
             awaiting.append({"story": s.id, "why": "open decision -- `nu-sdlc decision list` / `nu-sdlc decision resolve`"})
+            continue
+        if s.fields.get("Epic") in open_decisions:
+            awaiting.append({"story": s.id, "why": f"open decision on its epic {s.fields['Epic']} -- `nu-sdlc decision list`"})
             continue
         unmet = [d for d in _depends_on(s) if d not in by_id or by_id[d].status != _TERMINAL]
         if unmet:
@@ -297,24 +337,32 @@ def route_failure(root: Path, stage: str, story_id: str, note: str = "") -> dict
     attempts <= max_retries; otherwise Blocked + a deferred decision."""
     story = artifacts.find(root, story_id)
     trig = trigger_for(load_registry(root), stage)
-    prior = [e for e in memory.read_events(root, stage=stage, artifact_id=story_id) if e["outcome"] == "fail"]
-    attempt = len(prior) + 1
+    events = memory.read_events(root, stage=stage, artifact_id=story_id)
+    # count from the last exhaustion: a human has acted since, so the retries start again. The
+    # exhaustion event is written under the reserved name, so an agent cannot log a reset.
+    since = max((i + 1 for i, e in enumerate(events) if e["agent"] == _ROUTE_AGENT and e["outcome"] == "deferred"
+                 and e["note"].startswith(_EXHAUSTED)), default=0)
+    attempt = sum(1 for e in events[since:] if e["outcome"] == "fail") + 1
     memory.log_event(root, stage, trig.get("on_fail", "orchestrator"), story_id, "fail", note=note)
     if attempt <= int(trig.get("max_retries", DEFAULT_MAX_RETRIES)):
         return {"action": "retry", "stage": stage, "story": story_id, "agent": trig.get("on_fail"),
                 "attempt": attempt, "max_retries": trig.get("max_retries", DEFAULT_MAX_RETRIES)}
     errs: list[str] = []
-    if story.kind == "story":
+    if story.kind != "story":
+        state = f"{story.kind} (not transitioned; decision deferred)"
+    elif story.status == _TERMINAL:
+        state = "Done (not transitioned; decision deferred)"    # a released story is never moved back
+    else:
         errs = status.transition(root, story_id, "Blocked")   # Blocked has no preconditions; errs stays empty
+        state = "Blocked" if not errs else story.status
     q = f"{stage} failed {attempt} time(s) for {story_id}" + (f": {note}" if note else "")
     d = decisions.defer(root, story_id, q, ["retry after a human change", "re-scope the story", "abandon the story"],
                         asked_by=f"nu-sdlc route ({stage})")
-    memory.log_event(root, stage, "orchestrator", story_id, "deferred", note=f"exhausted after {attempt}; decision {d['id']}")
+    memory.log_event(root, stage, _ROUTE_AGENT, story_id, "deferred", note=f"{_EXHAUSTED} {attempt}; decision {d['id']}")
     index.write(root)
     return {"action": "exhausted", "stage": stage, "story": story_id, "attempt": attempt,
             "max_retries": trig.get("max_retries", DEFAULT_MAX_RETRIES),
-            "status": "Blocked" if story.kind == "story" else f"{story.kind} (not transitioned; decision deferred)",
-            "decision": d["id"], "transition_errors": errs}
+            "status": state, "decision": d["id"], "transition_errors": errs}
 
 
 # ---------- signoff ----------

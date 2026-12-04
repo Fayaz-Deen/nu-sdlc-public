@@ -186,7 +186,8 @@ def sync(root: Path, story_id: str) -> dict[str, Any]:
     result: dict[str, Any] = {"story": story_id, "pr": url, "state": state, "action": "none",
                               "comments": _comments(data)}
     if state == "merged":
-        errors = status.transition(root, story_id, "Done")
+        # `pr open` refused a push without a floor pass; the merged branch may be gone, so do not check again
+        errors = status.transition(root, story_id, "Done", floor_checked=True)
         if errors:
             return {**result, "errors": errors}
         index.write(root)
