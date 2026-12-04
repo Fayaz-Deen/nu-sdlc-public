@@ -57,13 +57,14 @@ ACTIONS = {
     "decision-resolve": "decision resolve", "verify-mark": "verify mark", "signoff": "signoff",
     "pause": "pause", "resume": "resume", "profile-set": "profile set", "pr-open": "pr open",
     "abandon": "transition <id> Abandoned", "interview-confirm": "interview confirm",
+    "release-record": "release record",
     "install": "install (with --assets, --mcp, --user, --progress or outside assets)",
     "enroll": "human enroll", "audit": "human audit",
 }
 # the command words the guard hook refuses for an agent (its _HUMAN_ONLY_CLI matches each)
 HUMAN_ONLY = ("decision resolve", "verify mark", "signoff", "pause", "resume", "profile set", "pr open",
               "human enroll", "human audit", "install --assets", "install --mcp", "install --user",
-              "install --progress")
+              "install --progress", "release record")
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _HEX = re.compile(r"[0-9a-f]+")
@@ -430,10 +431,37 @@ def _nonce(text: str) -> str | None:
 
 _MARK = re.compile(r"^manual AC(\d+) marked by ")
 _ABANDON = re.compile(r"^abandoned \(was [^)]*\)")
-_PR_OPEN = re.compile(r"^pull request push and open ")     # pr.PR_OPEN_NOTE; the outcome event cites nothing
+# pr.PR_OPEN_NOTE; the outcome event cites nothing. No trailing space: a look-alike reads as one too
+_PR_OPEN = re.compile(r"^pull request push and open")
+_RELEASE = re.compile(r"^release recorded (?P<tag>\S+) commit=(?P<commit>\S+)")   # release.RECORD_NOTE
 _PROFILE = re.compile(r"^profile set (?P<scope>.*?)(?: auth=[0-9a-f]{16})?$")
 _INSTALL = re.compile(r"^install (?P<scope>.*?)(?: auth=[0-9a-f]{16})?$")
 _SIGNOFF_AUTH = re.compile(r"^Auth:[ \t]*(?P<nonce>[0-9a-f]{16})[ \t]+(?P<ts>\S+)[ \t]*$", re.M)
+
+
+def human_record(stage: str, outcome: str, note: str, aid: str = "") -> tuple[str, str, str] | None:
+    """(where, action, scope) when a ledger note at `stage` reads as a human-only effect, whoever
+    logged it, else None. The gate checks every such effect for its authorization (`_effects`), and
+    `nu-sdlc log` refuses to write one: the same function on both sides, so they cannot drift."""
+    if stage == "11-verification" and (m := _MARK.match(note)):
+        return f"{aid} AC{m.group(1)} (manual mark)", "verify-mark", f"{aid}#AC{m.group(1)}"
+    if stage == "loop" and outcome == "deferred" and note.startswith("paused"):
+        return "pause", "pause", "repo"
+    if stage == "loop" and outcome == "ok" and note.startswith("resumed"):
+        return "resume", "resume", "repo"
+    if stage == "loop" and _ABANDON.match(note):
+        return f"{aid} (Abandoned)", "abandon", aid
+    if stage == "profile" and (m := _PROFILE.match(note)):
+        return f"profile set {m['scope']}", "profile-set", m["scope"]
+    if stage == "12-release" and _PR_OPEN.match(note):
+        return f"{aid} (pull request)", "pr-open", aid
+    if stage == "12-release" and (m := _RELEASE.match(note)):
+        return f"release {m['tag']}", "release-record", f"{m['tag']}@{m['commit']}"
+    if stage == STAGE and (m := _INSTALL.match(note)):
+        return f"install {m['scope']}", "install", m["scope"]
+    if stage == STAGE and (m := _ENROLL_NOTE.match(note)) and m["by"]:
+        return f"enroll {m['name']}", "enroll", m["name"]
+    return None
 
 
 def _effects(root: Path, events: list[dict]) -> list[tuple[str, str, str, str | None, str | None]]:
@@ -441,23 +469,8 @@ def _effects(root: Path, events: list[dict]) -> list[tuple[str, str, str, str | 
     from . import artifacts, decisions, interview   # these import this module
     out = []
     for e in events:
-        note, aid, ts = e["note"], e["artifact_id"], e["ts"]
-        if e["stage"] == "11-verification" and e["agent"] == AGENT and (m := _MARK.match(note)):
-            out.append((f"{aid} AC{m.group(1)} (manual mark)", "verify-mark", f"{aid}#AC{m.group(1)}", _nonce(note), ts))
-        elif e["stage"] == "loop" and e["outcome"] == "deferred" and note.startswith("paused"):
-            out.append(("pause", "pause", "repo", _nonce(note), ts))
-        elif e["stage"] == "loop" and e["outcome"] == "ok" and note.startswith("resumed"):
-            out.append(("resume", "resume", "repo", _nonce(note), ts))
-        elif e["stage"] == "loop" and e["agent"] == AGENT and _ABANDON.match(note):
-            out.append((f"{aid} (Abandoned)", "abandon", aid, _nonce(note), ts))
-        elif e["stage"] == "profile" and (m := _PROFILE.match(note)):
-            out.append((f"profile set {m['scope']}", "profile-set", m["scope"], _nonce(note), ts))
-        elif e["stage"] == "12-release" and _PR_OPEN.match(note):
-            out.append((f"{aid} (pull request)", "pr-open", aid, _nonce(note), ts))
-        elif e["stage"] == STAGE and e["agent"] == AGENT and (m := _INSTALL.match(note)):
-            out.append((f"install {m['scope']}", "install", m["scope"], _nonce(note), ts))
-        elif e["stage"] == STAGE and e["agent"] == AGENT and (m := _ENROLL_NOTE.match(note)) and m["by"]:
-            out.append((f"enroll {m['name']}", "enroll", m["name"], _nonce(note), ts))
+        if (rec := human_record(e["stage"], e["outcome"], e["note"], e["artifact_id"])):
+            out.append((*rec, _nonce(e["note"]), e["ts"]))
     for d in decisions.load(root):
         if d["status"] == "resolved" and not d.get("basis"):
             out.append((f"{d['id']} (decision)", "decision-resolve", d["id"], d.get("auth"),

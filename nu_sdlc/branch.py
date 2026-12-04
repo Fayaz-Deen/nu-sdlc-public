@@ -23,6 +23,8 @@ STAGE = "10-implementation"
 AGENT = "nu-sdlc"
 _NO_BRANCH = ("", "<working-tree>")   # `adopt` marks uncommitted in-flight work this way
 _START_NOTE = re.compile(r"^branch (\S+) from .*@([0-9a-f]{40,64})$")
+# a second event at each start: the integration in force then (release.through_pr reads it)
+INTEGRATION_NOTE = re.compile(r"^integration (pr|local) at branch start$")
 
 
 def recorded_start(root: Path, story_id: str) -> tuple[str, str] | None:
@@ -33,6 +35,32 @@ def recorded_start(root: Path, story_id: str) -> tuple[str, str] | None:
         if m and event["outcome"] == "info":
             return m.group(1), m.group(2)
     return None
+
+
+def recorded_starts(root: Path) -> dict[str, tuple[str, str]]:
+    """`recorded_start` of every story, from one read of the ledger."""
+    latest: dict[str, tuple[str, str]] = {}
+    for event in memory.read_events(root, stage=STAGE, agent=AGENT):
+        m = _START_NOTE.match(event["note"])
+        if m and event["outcome"] == "info" and event["artifact_id"]:
+            latest[event["artifact_id"]] = (m.group(1), m.group(2))
+    return latest
+
+
+def owner(root: Path, branch_name: str | None) -> str | None:
+    """The story whose last `branch start` recorded `branch_name`."""
+    if not branch_name:
+        return None
+    return next((sid for sid, (name, _) in recorded_starts(root).items() if name == branch_name), None)
+
+
+def started_first(root: Path) -> dict[str, int]:
+    """Story id -> the position of its first `branch start` event: who started first."""
+    order: dict[str, int] = {}
+    for i, event in enumerate(memory.read_events(root, stage=STAGE, agent=AGENT)):
+        if event["outcome"] == "info" and _START_NOTE.match(event["note"]):
+            order.setdefault(event["artifact_id"], i)
+    return order
 
 
 def _start_point(root: Path, base: str) -> str:
@@ -88,4 +116,8 @@ def start(root: Path, story_id: str) -> dict[str, Any]:
     artifacts.set_field(story, "Branch", name)
     artifacts.set_field(story, "Base-SHA", base_sha)
     memory.log_event(root, STAGE, AGENT, story_id, "info", note=f"branch {name} from {base}@{base_sha}")
+    if not any(INTEGRATION_NOTE.match(e["note"]) for e in memory.read_events(root, stage=STAGE, agent=AGENT,
+                                                                             artifact_id=story_id)):
+        # the first start only: a later start must not rewrite the route the story began on
+        memory.log_event(root, STAGE, AGENT, story_id, "info", note=f"integration {prof['integration']} at branch start")
     return {"story": story_id, "branch": name, "base": base, "base_sha": base_sha, "created": created}

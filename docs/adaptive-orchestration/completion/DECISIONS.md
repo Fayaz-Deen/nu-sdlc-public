@@ -86,7 +86,9 @@ ones; the architect widens the declaration with a visible command. Nothing is st
 Done is refused until the story's verified commit is in the base branch (`integration: local`) or
 `pr sync` saw the merge (`integration: pr`). `RELEASE_READY` holds only while the last
 repository-wide release gate passed on the current base tip. `RELEASED` is printed only from a
-human-authorized release record or a tag on the remote; in local mode without either, never.
+human-authorized release record (`nu-sdlc release record --tag <v>`) for the base tip. A tag on the
+remote was a second route in the first draft; the review showed an agent can point `origin` at a
+local repository with a tag, so the route was removed (D-12).
 `FAILED` means delivered work is broken on the base branch. An empty repository prints `NO_WORK`.
 
 ## D-10 Older eval cases (the owner's default in the mission)
@@ -94,6 +96,74 @@ human-authorized release record or a tag on the remote; in local mode without ei
 All 21 older cases are run again at the final commit, with the 13 new ones and the adversarial
 ones. A case is changed only where its expectation is out of date, and every change is listed in
 `EVALUATION-RESULTS.md`.
+
+## D-12 Decisions from the review of the release and paths batch
+
+An independent review with probes found 13 problems in the first draft of D-7 to D-9, four of them
+high. Each decision:
+
+- **Work not on the story's branch.** A story whose branch holds no change of its own cannot be
+  released or Done. A change committed straight to the base branch outside any story's branch
+  stays unmeasured: git cannot tell it from a human's commit. `verify base` and the repository-wide
+  release gate still run on it. This is a stated limit.
+- **Fork point.** After a fast-forward, the recorded start is the point to measure from; a later
+  merge on the base branch must not empty a merged story's measured paths.
+- **Dirty tree.** The release gate refuses to run on uncommitted changes, as the floor does.
+- **Catch-all declaration.** `nu-sdlc field ... Blast-Radius` refuses `*`, `.` and an entry with no
+  literal first segment. Widening a declaration stays an agent's act; it is logged.
+- **Evidence on another commit.** Evidence counts for the story's tip only when it ran on the tip,
+  or on a commit that differs from it by release paths alone, in either direction.
+- **Remote tag.** Removed as a route to `RELEASED` (see D-9).
+- **Integration mode.** A story with a pull request on record is Done only through `pr sync`, and
+  the guard refuses changes to git remotes: removing the remote turned `pr` into `local`.
+- **Release paths.** Compared as repository-relative files, folders and globs
+  (`*.md`, `docs/`, `CHANGELOG*`), not by any path segment: `src/docs/payment.py` is code.
+- **No branch start.** In a git repository a story needs a recorded `branch start` to move to
+  In Progress, Verified or Done; without one nothing about it can be measured.
+- **Guard commit check.** A branch's owner is judged alone only while that story is In Progress or
+  Verified; on any other branch the whole repository is judged.
+
+A second review attacked those fixes and found two high and four medium gaps. Each decision:
+
+- **Pull-request route.** `pr open` and `pr preview` need the read-only per-story release check to
+  be clean; before, `pr sync` moved a story to Done without the path and evidence checks.
+- **Integration mode follows the story.** `branch start` records the mode; a story started under
+  `pr` is Done only through `pr sync` unless a human has set the mode since. The guard also refuses
+  `git config` writes to a remote.
+- **Scope of the per-story gate.** Another story's unfinished state does not fail a story; a Done
+  story's violation fails everyone, because Done is a claim that work was delivered.
+- **Base branch seatbelt.** The guard refuses an agent's merge into the base branch unless the
+  merged branch is a story's recorded branch and its read-only release check is clean. Other ways
+  to move the base branch are not covered; this is a seatbelt, stated as such.
+- **Dirty tree.** `verify run` refuses uncommitted changes in a git repository, as the floor and
+  the release gate do, so evidence always names a commit that holds the code that passed.
+- **Test files.** Any test file is exempt from the declaration check; the test guard already
+  answers a deleted test or a skip marker. Scheduling still sees the path.
+- **Release paths, narrower.** `*` does not cross `/`: the default means top-level markdown files,
+  `docs/` and top-level files named `CHANGELOG*`.
+- **Human-only records.** `nu-sdlc log` refuses a note that the gate would read as a human's
+  record, so an agent cannot make the gate fail for good with one log line.
+- **Third review.** It re-ran every earlier attack and walked both integration modes, the retry
+  path, a hard-gate story, the quick lane and a hotfix to Done. Two more fixes followed: the base
+  branch seatbelt also reads a merge that is chained after a branch switch, a directory change or a
+  local pull; and the integration mode is the one recorded at a story's first `branch start`, which
+  a second start no longer rewrites.
+- **Stated limits.** The "no change of its own" check does not prove a story's work is on its
+  branch. A write to the base branch outside the pipeline (a direct commit, or a story's branch
+  merged by hand before it was finished) is not measured.
+
+## D-13 The developer and QA fix loop (the owner's decision, 2026-12-04)
+
+The owner asked that QA raise a bug, the developer fix it, and the loop run until the feature is
+complete. The loop exists (a Stage 11 failure routes back to the developer, then QA checks again)
+with two gaps: a finding was not a tracked item, and the loop stopped after 2 fix rounds. Decided:
+
+- The limit at Stage 11 is 3 fix rounds (the owner's answer; it was 2). After that the story is
+  Blocked and a human decides; other stories go on. The reviewer still diagnoses before the last
+  round. Stage 10's own limit stays 2.
+- A QA finding becomes a row in the review's findings table with a severity and a disposition.
+  A story cannot reach Verified while a finding is open, and the next review must answer every
+  open finding of the failing one. The review file is the record; no new file type.
 
 ## D-11 Not done, on purpose
 

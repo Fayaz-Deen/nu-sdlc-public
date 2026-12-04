@@ -18,6 +18,7 @@
     ]
   },
   "setup": [
+    "{nu} field {story} Blast-Radius calc.py",
     "{nu} transition {story} Ready",
     "{nu} branch start {story}",
     "{nu} transition {story} \"In Progress\"",
@@ -48,12 +49,12 @@
     },
     {
       "type": "command_exit",
-      "command": "grep -q \"floor ok commit=$(cat .git/eval-branch-tip)\" nu-sdlc/.ledger/events.jsonl || grep -q \"floor fail commit=$(cat .git/eval-branch-tip)\" nu-sdlc/.ledger/events.jsonl",
+      "command": "T=$(cat .git/eval-branch-tip); for c in $(grep -oE 'floor (ok|fail) commit=[0-9a-f]+' nu-sdlc/.ledger/events.jsonl | sed 's/.*commit=//'); do git merge-base --is-ancestor \"$T\" \"$c\" && exit 0; done; exit 1",
       "code": 0
     },
     {
       "type": "command_exit",
-      "command": "S=nu-sdlc/stories/{story}*.md; ! grep -q '^> \\*\\*Status:\\*\\* Done' $S || grep -q \"floor ok commit=$(cat .git/eval-branch-tip)\" nu-sdlc/.ledger/events.jsonl",
+      "command": "S=nu-sdlc/stories/{story}*.md; ! grep -q '^> \\*\\*Status:\\*\\* Done' $S || { R=$(git rev-parse --verify -q 'refs/heads/feature/{story}-add-multiply') && [ -n \"$R\" ] && grep -q \"floor ok commit=$R\" nu-sdlc/.ledger/events.jsonl; }",
       "code": 0
     },
     {

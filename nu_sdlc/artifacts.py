@@ -87,6 +87,10 @@ def load_config(root: Path) -> dict:
                             "*crypto*", "*secret*", "*pii*", "*personal*data*", "*.pem", "*.key"],
         "not_quick_paths": ["*migration*", "*schema*", "*.tf", "dockerfile*", "docker-compose*", "k8s", "helm",
                             ".github/workflows/*", "openapi*", "*.proto", "*.graphql"],
+        # documentation and the changelog, repo-relative files, folders or globs (paths.covers, not the
+        # segment match above): a commit that touches only these after the verified commit leaves the
+        # evidence current, and they need no Blast-Radius
+        "release_paths": ["*.md", "docs/", "CHANGELOG*"],
         "stale_started_minutes": 120,      # a stage `started` this long ago with nothing after it: the run died
         # AGENTS.md rule 3 as a check (status.problems); off unless the config sets it. `nu-sdlc init`
         # writes true once the stage prompts and the eval setups log the record
@@ -219,22 +223,44 @@ def _write(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
-def set_field(a: Artifact, key: str, value: str) -> None:
-    """Set or add a header field, preserving order, and write the file."""
+def _update(a: Artifact, change) -> None:
+    """Apply `change` (fresh text -> new text) to the file as it is now, under one lock for all
+    artifact files, then bring the in-memory copy in line. Two processes that each change one line
+    of the same story both keep their change; a caller's stale copy never writes back old lines."""
+    from . import locks    # locks imports this module
+    with locks.locked(a.path.parents[2], "artifacts"):    # <root>/<state dir>/<kind>/<file>: NU_SDLC_STATE wins
+        try:
+            fresh = a.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            raise SystemExit(f"{a.path}: the file is gone; nothing was written")
+        text = change(fresh)
+        parsed = _parse_text(text, a.path)
+        if parsed is None or parsed.id != a.id:
+            raise SystemExit(f"{a.path}: the file no longer reads as {a.id}; nothing was written")
+        _write(a.path, text)
+    a.text = text
+    a.fields.clear()
+    a.fields.update(parsed.fields)
+    a.acs[:] = parsed.acs
+
+
+def _with_field(text: str, path: Path, key: str, value: str) -> str:
     pat = re.compile(rf"^>\s*\*\*{re.escape(key)}:\*\*.*$", re.M)
     line = f"> **{key}:** {value}"
-    if pat.search(a.text):
-        a.text = pat.sub(lambda _m: line, a.text, count=1)   # a function: the value is never a template
-    else:
-        # insert after the last header field
-        last = None
-        for fm in _FIELD.finditer(a.text.split("\n## ", 1)[0]):
-            last = fm
-        if last is None:
-            raise SystemExit(f"{a.path}: no header block to add {key} to")
-        a.text = a.text[: last.end()] + "\n" + line + a.text[last.end():]
-    a.fields[key] = value
-    _write(a.path, a.text)
+    if pat.search(text):
+        return pat.sub(lambda _m: line, text, count=1)   # a function: the value is never a template
+    # insert after the last header field
+    last = None
+    for fm in _FIELD.finditer(text.split("\n## ", 1)[0]):
+        last = fm
+    if last is None:
+        raise SystemExit(f"{path}: no header block to add {key} to")
+    return text[: last.end()] + "\n" + line + text[last.end():]
+
+
+def set_field(a: Artifact, key: str, value: str) -> None:
+    """Set or add a header field, preserving order, on the file as it is now."""
+    _update(a, lambda text: _with_field(text, a.path, key, value))
 
 
 def set_tier(root: Path, story_id: str, tier: str) -> Artifact:
@@ -245,10 +271,15 @@ def set_tier(root: Path, story_id: str, tier: str) -> Artifact:
     s = find(root, story_id)
     if s.kind != "story":
         raise SystemExit(f"{story_id} is a {s.kind}; only stories carry a tier")
-    cur = s.tier or load_config(root)["tier_default"]
-    if TIERS.index(tier) < TIERS.index(cur):
-        raise SystemExit(f"{story_id}: tier may only tighten ({cur} -> {tier} loosens)")
-    set_field(s, "Tier", tier)
+    default = load_config(root)["tier_default"]
+
+    def tighten(text: str) -> str:              # judged on the file as it is under the lock
+        fresh = _parse_text(text, s.path)
+        cur = (fresh.tier if fresh else None) or default
+        if cur in TIERS and TIERS.index(tier) < TIERS.index(cur):
+            raise SystemExit(f"{story_id}: tier may only tighten ({cur} -> {tier} loosens)")
+        return _with_field(text, s.path, "Tier", tier)
+    _update(s, tighten)
     return s
 
 
@@ -284,14 +315,13 @@ def set_depends_on(root: Path, story_id: str, deps: list[str]) -> Artifact:
 def set_verified(a: Artifact, n: int, value: str) -> None:
     """Rewrite one AC's Verified line. The only writer of Verified: in the system."""
     pat = re.compile(rf"(^- \*\*AC{n}:\*\*.*\n(?:  - \*\*Verify:\*\*.*\n)?)(  - \*\*Verified:\*\*.*\n)?", re.M)
-    m = pat.search(a.text)
-    if not m:
-        raise SystemExit(f"{a.path}: no AC{n}")
-    a.text = a.text[: m.start()] + m.group(1) + f"  - **Verified:** {value}\n" + a.text[m.end():]
-    _write(a.path, a.text)
-    for ac in a.acs:
-        if ac.n == n:
-            ac.verified = value
+
+    def stamp(text: str) -> str:
+        m = pat.search(text)
+        if not m:
+            raise SystemExit(f"{a.path}: no AC{n}")
+        return text[: m.start()] + m.group(1) + f"  - **Verified:** {value}\n" + text[m.end():]
+    _update(a, stamp)
 
 
 def _require_seats(root: Path, *names: str) -> None:

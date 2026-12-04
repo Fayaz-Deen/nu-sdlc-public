@@ -14,7 +14,13 @@ Invariants (each is also a gate check, so a hand-edited status is caught later):
                Reviewer in different seats, not a sign-off review) with Verdict pass and the latest one not a fail,
                and for a tier listed in config.operator_signoff_for, a sign-off review line.
                The move to Done also needs the verify floor on the current commit when
-               `nu-sdlc branch start` ran for the story.
+               `nu-sdlc branch start` ran for the story, and (release.done_problems) evidence for
+               the current commit, no changed path outside its Blast-Radius, and the merge: with
+               `integration: pr` only `pr sync` moves a story to Done; `local` needs the verified
+               commit in the base branch. These are checked at the move only, so a story that is
+               already Done never starts to fail the gate.
+  In a git repository (one with a commit) the moves to In Progress, Verified and Done also need a
+  recorded `nu-sdlc branch start`; a story already there without one is not a gate failure.
 
 `completion` is a computed, read-only state for the repo or an epic; nothing stores it.
 """
@@ -23,7 +29,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import branch, decisions, floor, human, memory, verify
+from . import branch, decisions, floor, gitio, human, memory, release, verify
 from .artifacts import Artifact, CLOSED, STATUSES, find, load_all, load_config, set_field, set_verified, today
 
 SENT_BACK = "sent back, run verify again"   # the Verified: note of a shell criterion after Verified -> In Progress
@@ -45,8 +51,11 @@ ALLOWED: dict[str, tuple[str, ...]] = {
     ABANDONED: (),
 }
 
-WAITING_FOR_HUMAN, BLOCKED, DELIVERY_COMPLETE, IN_PROGRESS, CANCELLED = (
-    "WAITING_FOR_HUMAN", "BLOCKED", "DELIVERY_COMPLETE", "IN_PROGRESS", "CANCELLED")
+(NO_WORK, IN_PROGRESS, WAITING_FOR_HUMAN, BLOCKED, FAILED, DELIVERY_COMPLETE, RELEASE_READY, RELEASED,
+ CANCELLED) = ("NO_WORK", "IN_PROGRESS", "WAITING_FOR_HUMAN", "BLOCKED", "FAILED", "DELIVERY_COMPLETE",
+               "RELEASE_READY", "RELEASED", "CANCELLED")
+
+_STARTED = ("In Progress", "Verified", "Done")   # the moves that need a recorded `branch start` in git
 
 SECURITY_AGENT = "nu-security-architect"
 SECURITY_STAGES = ("05-architecture", "09-planning", "quick", "hotfix")
@@ -158,8 +167,15 @@ def transition(root: Path, story_id: str, target: str, *, floor_checked: bool = 
         return [f"{story_id}: {current} -> {target} is not an allowed move; from {current} the allowed targets "
                 f"are: {allowed}"]
     errs = problems(root, story, target)
-    if target == "Done" and current != "Done" and not floor_checked and branch.recorded_start(root, story_id):
-        errs += floor.release_problems(root, story_id)   # AGENTS.md rule 9: the floor passed on this commit
+    if (target in _STARTED and target != current and gitio.head(root) is not None
+            and not branch.recorded_start(root, story_id)):
+        # in a git repository the story's work is on its own branch, or nothing can measure it
+        errs.append(f"{story_id}: no branch is on record for it; run `nu-sdlc branch start {story_id}` first "
+                    f"(the move to {target} needs it in a git repository)")
+    if target == "Done" and current != "Done" and not floor_checked:
+        if branch.recorded_start(root, story_id):
+            errs += floor.release_problems(root, story_id)   # AGENTS.md rule 9: the floor passed on this commit
+        errs += release.done_problems(root, story)           # evidence on this commit, its paths, the merge
     if errs:
         return errs
     nonce = None
@@ -183,26 +199,62 @@ def transition(root: Path, story_id: str, target: str, *, floor_checked: bool = 
     return []
 
 
-def completion(root: Path, epic_id: str | None = None) -> str:
-    """The state of the repo, or of one epic, computed from the stories, reviews and decisions.
-    DELIVERY_COMPLETE means every story is Done or Abandoned, at least one Done; it does not say a
-    release happened. CANCELLED: every story Abandoned. An Abandoned story's open decision holds nothing."""
+def unmerged_done(root: Path, stories: list[Artifact] | None = None) -> list[str]:
+    """Done stories with no merge evidence (release.merge_problem): older ones, or merged outside the
+    pipeline. `status` lists them once; they do not fail the gate."""
+    stories = load_all(root, "story") if stories is None else stories
+    return [s.id for s in stories if s.status == "Done" and release.merge_problem(root, s)]
+
+
+def completion(root: Path, epic_id: str | None = None, *, paths_cache: dict | None = None) -> str:
+    """The state of the repo, or of one epic, computed from evidence on record; nothing stores it.
+
+    NO_WORK          no stories
+    FAILED           delivered work is broken: the latest `verify base` or repo-wide release gate on
+                     the base branch's current tip failed (with a Done story in scope)
+    CANCELLED        every story Abandoned
+    BLOCKED          nothing can move, and a story is Blocked or waits on a Blocked or Abandoned one
+    WAITING_FOR_HUMAN  nothing can move without a human: nothing ready, no live claim, something
+                     waits for a human (a decision, a sign-off, a pull request, a manual criterion,
+                     a pause, a Done story whose merge is not on record)
+    IN_PROGRESS      anything else: work can go on
+    DELIVERY_COMPLETE  every story Done or Abandoned, at least one Done, no open decision, every
+                     Done story with merge evidence
+    RELEASE_READY    DELIVERY_COMPLETE, every hard-gate story signed, and the repo-wide release gate
+                     passed on the base branch's current tip
+    RELEASED         RELEASE_READY and a human's `release record` of that commit; a tag, local or on
+                     a remote, is no record (anyone can make one).
+    An Abandoned story's open decision holds nothing."""
+    from . import loop      # loop imports this module
     cfg = load_config(root)
     stories = [s for s in load_all(root, "story") if epic_id is None or s.fields.get("Epic") == epic_id]
+    if not stories:
+        return NO_WORK
+    done = [s for s in stories if s.status == "Done"]
+    base, tip = release.base_tip(root)
+    checks = release.base_checks(root, tip)
+    if done and checks.get("latest") == "fail":
+        return FAILED
     open_ids = decisions.open_story_ids(root) - {s.id for s in stories if s.status == ABANDONED}
     if epic_id is not None:
         open_ids &= {epic_id, *(s.id for s in stories)}
     remaining = [s for s in stories if s.status not in CLOSED]
-    if stories and not remaining and not open_ids:
-        return DELIVERY_COMPLETE if any(s.status == "Done" for s in stories) else CANCELLED
-    if remaining and all(s.status == "Blocked" for s in remaining):
-        return BLOCKED
-    if open_ids:
-        return WAITING_FOR_HUMAN
-    reviews = reviews_by_story(root)
-    for s in remaining:
-        unsigned = (s.status == "Verified" and (s.tier or cfg["tier_default"]) in cfg["operator_signoff_for"]
-                    and not any(r.signoffs() for r in reviews.get(s.id, [])))
-        if unsigned or s.fields.get("PR"):
+    if not remaining and not done:
+        return WAITING_FOR_HUMAN if open_ids else CANCELLED
+    if not remaining:
+        if open_ids or unmerged_done(root, done):
             return WAITING_FOR_HUMAN
+        reviews = reviews_by_story(root)
+        unsigned = [s for s in stories if s.status != ABANDONED and (s.tier or cfg["tier_default"]) in cfg["operator_signoff_for"]
+                    and not any(r.signoffs() for r in reviews.get(s.id, []))]
+        if unsigned or checks.get("gate") != "ok":
+            return DELIVERY_COMPLETE
+        return RELEASED if release.released(root, tip) else RELEASE_READY
+    moves = loop.movable(root, {s.id for s in remaining}, paths_cache)
+    if moves["ready"] or moves["claimed"]:
+        return IN_PROGRESS
+    if moves["blocked"]:
+        return BLOCKED
+    if moves["human"] or open_ids:
+        return WAITING_FOR_HUMAN
     return IN_PROGRESS

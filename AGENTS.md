@@ -29,8 +29,11 @@
    `Operator-Signoff: <name> <date>` line in a review. Agents never write that line.
    The human writes it with `nu-sdlc signoff`, which asks for the passphrase at a terminal.
 8. Python 3.10+ and nothing else for `nu-sdlc`. No dependencies are added to it without a decision record.
-9. A story is released only when `nu-sdlc verify floor` passed on its current commit. A commit made
-   after the floor ran needs the floor again; `nu-sdlc gate --release --story` checks it.
+9. A story is released only when `nu-sdlc verify floor` passed on its current commit, its evidence is
+   for that commit and the paths it changed are inside its `Blast-Radius`. A commit made after the
+   floor ran needs the floor again; `nu-sdlc gate --release --story` checks it on the story's branch.
+   A story is Done only once it is merged: in the base branch (`integration: local`) or seen merged by
+   `nu-sdlc pr sync` (`integration: pr`).
 
 ## Order of authority
 

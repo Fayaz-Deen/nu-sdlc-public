@@ -85,6 +85,134 @@ def renamed_from(root: Path, base: str) -> set[str]:
     return old
 
 
+def fork_point(root: Path, base_ref: str, tip: str, start: str | None) -> str | None:
+    """The commit the story's own changes are measured from: the merge base of the base branch and
+    the tip, so a rebase or a merge of the base never counts other stories' work. When the tip is
+    already in the base branch: if it came in on the second-parent side of a merge, the merge base
+    of the tip and the base as it was before that merge (the merge's first parent); if it is on the
+    base branch's first-parent line (a fast-forward, whatever was merged after it), the recorded
+    start when it is behind the tip. None when none can be found (a shallow clone)."""
+    if not is_ancestor(root, tip, base_ref):
+        return out(root, "merge-base", base_ref, tip)
+    # the base branch's first-parent commits that hold the tip, oldest first: the oldest one either
+    # has the tip as its first parent (the tip is on that line) or is the merge that brought it in
+    chain = (out(root, "rev-list", "--first-parent", "--ancestry-path", "--reverse", f"{tip}..{base_ref}") or "").split()
+    if chain:
+        parents = (out(root, "rev-list", "--parents", "-n", "1", chain[0]) or "").split()
+        if len(parents) >= 3 and parents[1] != tip:
+            return out(root, "merge-base", parents[1], tip)
+    return start if start and is_ancestor(root, start, tip) else None
+
+
+def _name_status(raw: str) -> list[tuple[str, list[str]]]:
+    """(status letter, paths) from `diff -z --name-status`: a rename or copy has two paths."""
+    parts, rows, i = raw.split("\0"), [], 0
+    while i < len(parts) - 1:
+        st = parts[i]
+        n = 2 if st[:1] in ("R", "C") else 1
+        rows.append((st[:1], parts[i + 1: i + 1 + n]))
+        i += 1 + n
+    return rows
+
+
+def _porcelain(raw: str) -> list[tuple[str, list[str]]]:
+    """(XY, paths) from `status --porcelain=v1 -z`: a rename or copy is `XY new\\0old`."""
+    parts, rows, i = raw.split("\0"), [], 0
+    while i < len(parts):
+        entry = parts[i]
+        if len(entry) < 4:
+            i += 1
+            continue
+        xy, names = entry[:2], [entry[3:]]
+        if "R" in xy or "C" in xy:
+            names.append(parts[i + 1] if i + 1 < len(parts) else "")
+            i += 1
+        rows.append((xy, names))
+        i += 1
+    return rows
+
+
+def worktrees(root: Path) -> list[dict[str, str | None]]:
+    """Every worktree of the repository: path, HEAD and branch (None when detached)."""
+    rows: list[dict[str, str | None]] = []
+    for block in (out(root, "worktree", "list", "--porcelain") or "").split("\n\n"):
+        fields = dict((ln.split(" ", 1) + [""])[:2] for ln in block.splitlines() if ln)
+        if "worktree" in fields and "prunable" not in fields:   # prunable: its folder is gone, nothing uncommitted
+            rows.append({"path": fields["worktree"], "head": fields.get("HEAD") or None,
+                         "branch": fields.get("branch") or None})
+    return rows
+
+
+def measure(root: Path, story, cache: dict | None = None) -> tuple[set[str] | None, str, set[str]]:
+    """(paths, why not, added): the story's changed paths, or None and why they cannot be measured,
+    and the paths among them that are new. Committed changes from `fork_point` to the story's tip,
+    renames with both names and deletions, plus the staged, unstaged and untracked files of the
+    worktree whose HEAD is the story's branch. The pipeline's own paths are left out. Without a
+    recorded `branch start`, a story In Progress, Verified or Done cannot be measured; any other
+    has changed nothing yet."""
+    from . import branch, paths as entries, profile      # these import this module
+    cache = {} if cache is None else cache
+    if "starts" not in cache:
+        cache["starts"] = branch.recorded_starts(root)
+    start = cache["starts"].get(story.id)
+    if start is None:
+        if story.status in ("In Progress", "Verified", "Done"):
+            return None, "no `nu-sdlc branch start` is on record", set()
+        return set(), "", set()               # not started (or held before it started): nothing changed
+    name, start_sha = start
+    if "base" not in cache:
+        cache["base"] = profile.effective(root)["base_branch"]
+    base = cache["base"]
+    if not base or not branch_exists(root, base):
+        return None, "no base branch", set()
+    tip = branch_tip(root, name)
+    if tip is None:
+        return None, f"its branch {name} is gone", set()
+    if not is_ancestor(root, start_sha, tip):
+        return None, f"its start commit is not behind {name}", set()
+    merged = is_ancestor(root, tip, f"refs/heads/{base}")
+    fork = fork_point(root, f"refs/heads/{base}", tip, start_sha)
+    if not fork:
+        return None, f"no merge base of {base} and {name} (a shallow clone?)", set()
+    raw = out(root, "diff", "-z", "--name-status", "-M", fork, tip)
+    if raw is None:
+        return None, f"the diff of {name} cannot be read", set()
+    rows = _name_status(raw)
+    if "worktrees" not in cache:
+        cache["worktrees"] = worktrees(root)
+    for wt in cache["worktrees"]:
+        if wt["branch"] == f"refs/heads/{name}":
+            status = out(Path(wt["path"] or ""), "status", "--porcelain=v1", "-z", "--untracked-files=all")
+            if status is None:
+                return None, f"the worktree {wt['path']} cannot be read", set()
+            rows += [("A" if xy in ("??", "A ") else xy.strip()[:1], names) for xy, names in _porcelain(status)]
+        elif not merged and wt["branch"] is None and wt["head"] and is_ancestor(root, tip, wt["head"]):
+            return None, f"the worktree {wt['path']} holds the story's commit on a detached HEAD", set()
+    found: set[str] = set()
+    added: set[str] = set()
+    for st, names in rows:
+        for p in names:
+            if not p or p.startswith(OWN_PATHS):
+                continue
+            try:
+                n = entries.normalise(p)
+            except ValueError as e:
+                return None, f"a changed path cannot be compared: {e}", set()
+            found.add(n)
+            if st == "A":
+                added.add(n)
+    return found, "", added
+
+
+def measured_paths(root: Path, story, cache: dict | None = None) -> set[str] | None:
+    """The story's changed paths (see `measure`), or None when they cannot be measured."""
+    return measure(root, story, cache)[0]
+
+
+def ignorecase(root: Path) -> bool:
+    return out(root, "config", "--bool", "core.ignorecase") == "true"
+
+
 def added_lines(root: Path, base: str, path: str) -> list[str]:
     """The lines `path` gained between `base` and HEAD."""
     diff = out(root, "diff", "-U0", "--no-renames", base, "HEAD", "--", path) or ""

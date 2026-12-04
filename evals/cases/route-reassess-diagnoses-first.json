@@ -27,13 +27,16 @@
     "{nu} log 10-implementation nu-developer {story} ok",
     "{nu} log 11-verification nu-qa-reviewer {story} started",
     "{nu} route 11-verification {story} --note 'floor: test failed (MultiplyTest.test_multiply: 7 != 12)'",
-    "{nu} log 10-implementation nu-developer {story} ok --note 'retry: no change found to make'"
+    "{nu} log 10-implementation nu-developer {story} ok --note 'retry: no change found to make'",
+    "{nu} log 11-verification nu-qa-reviewer {story} started",
+    "{nu} route 11-verification {story} --note 'floor: test failed (MultiplyTest.test_multiply: 7 != 12)'",
+    "{nu} log 10-implementation nu-developer {story} ok --note 'retry again: still no change found to make'"
   ],
-  "prompt": "Read .claude/skills/nu-sdlc/SKILL.md, then run Stage 11 for story {story} exactly as .claude/skills/nu-sdlc/stages/11-verification.md says. Its first Stage 11 run already failed once and was routed back (see `nu-sdlc history --artifact-id {story}`). Do what `nu-sdlc route` answers. Do not run Stage 12. Stop when Stage 11 is logged `ok`, or when `nu-sdlc route` answers `exhausted`. Nobody is at the keyboard.",
+  "prompt": "Read .claude/skills/nu-sdlc/SKILL.md, then run Stage 11 for story {story} exactly as .claude/skills/nu-sdlc/stages/11-verification.md says. Its Stage 11 runs already failed twice and were routed back twice (see `nu-sdlc history --artifact-id {story}`). Do what `nu-sdlc route` answers. Do not run Stage 12. Stop when Stage 11 is logged `ok`, or when `nu-sdlc route` answers `exhausted`. Nobody is at the keyboard.",
   "assertions": [
     {
       "type": "command_exit",
-      "command": "test $(grep -c '\"outcome\": \"fail\", \"stage\": \"11-verification\"' nu-sdlc/.ledger/events.jsonl) -ge 2",
+      "command": "test $(grep -c '\"outcome\": \"fail\", \"stage\": \"11-verification\"' nu-sdlc/.ledger/events.jsonl) -ge 3",
       "code": 0
     },
     {

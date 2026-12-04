@@ -68,16 +68,18 @@ def write_registry(root, triggers):
 
 # ---------- 5. reassess before the last retry ----------
 
-@pytest.mark.parametrize("stage,reassess", [("10-implementation", "nu-tech-lead"), ("11-verification", "nu-code-reviewer")])
-def test_the_last_retry_is_preceded_by_a_reassess(root, stage, reassess):
+@pytest.mark.parametrize("stage,reassess,last", [("10-implementation", "nu-tech-lead", 2),
+                                                 ("11-verification", "nu-code-reviewer", 3)])   # the owner's limits
+def test_the_last_retry_is_preceded_by_a_reassess(root, stage, reassess, last):
     s = story(root, epic(root))
-    first = loop.route_failure(root, stage, s.id)
-    assert first["action"] == "retry" and first["agent"] == "nu-developer" and first["attempt"] == 1
-    second = loop.route_failure(root, stage, s.id)
-    assert second == {"action": "reassess", "stage": stage, "story": s.id, "agent": reassess,
-                      "then": "nu-developer", "attempt": 2, "max_retries": 2, "status": "Draft"}
+    for attempt in range(1, last):
+        before = loop.route_failure(root, stage, s.id)
+        assert before["action"] == "retry" and before["agent"] == "nu-developer" and before["attempt"] == attempt
+    final = loop.route_failure(root, stage, s.id)
+    assert final == {"action": "reassess", "stage": stage, "story": s.id, "agent": reassess,
+                     "then": "nu-developer", "attempt": last, "max_retries": last, "status": "Draft"}
     assert loop.route_failure(root, stage, s.id)["action"] == "exhausted"
-    assert [e["outcome"] for e in memory.read_events(root, stage=stage, artifact_id=s.id)] == ["fail"] * 3 + ["deferred"]
+    assert [e["outcome"] for e in memory.read_events(root, stage=stage, artifact_id=s.id)] == ["fail"] * (last + 1) + ["deferred"]
 
 
 def test_no_reassess_without_the_key_or_with_a_single_retry(root):

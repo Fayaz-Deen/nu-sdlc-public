@@ -18,7 +18,7 @@ for p in files:
         if m.group(2) not in verbs: problems.append(f"{p.name}: unknown verb {m.group(2)}")
         c = m.group(1); c = c if c.startswith("python3") else "python3 -m " + c
         rc, _ = h.decide({"tool_name": "Bash", "tool_input": {"command": c}})
-        if (rc == 2) != bool(re.search(r"nu[-_]sdlc (decision resolve|verify mark|signoff|pause|resume|profile set|pr open|human (enroll|audit))\b|nu[-_]sdlc install\b.*--(assets|mcp|user|progress)\b", c)): problems.append(f"{p.name}: hook mismatch on {c[:50]}")
+        if (rc == 2) != bool(re.search(r"nu[-_]sdlc (decision resolve|verify mark|signoff|pause|resume|profile set|pr open|human (enroll|audit)|release record)\b|nu[-_]sdlc install\b.*--(assets|mcp|user|progress)\b", c)): problems.append(f"{p.name}: hook mismatch on {c[:50]}")
 print("  " + ("; ".join(problems) if problems else "consistent")); sys.exit(1 if problems else 0)
 PYEOF
 echo "== stale text (excluding the Status section's history) =="
@@ -44,9 +44,12 @@ nt(){ ( cd "$T" && env -u CLAUDECODE python3 -c 'import subprocess,sys; sys.exit
 ( cd "$T" && git init -q . && git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q --allow-empty -m init && env -u PYTHONPATH $FA init --product t >/dev/null </dev/null ) || bad "init ($FA)"
 ( cd "$T" && NU_SDLC_EVAL_PASSPHRASE=$PW python3 "$H" --enroll human >/dev/null ) || bad "enroll the human"
 id(){ python3 -c "import json,sys;print(json.load(sys.stdin)['id'])"; }; fa(){ ( cd "$T" && env -u CLAUDECODE $FA "$@" </dev/null ); }
-EP=$(fa new epic E | id); A=$(fa new story A --epic "$EP" --tier hard-gate --ac a --verify "shell true" | id)
+EP=$(fa new epic E | id); A=$(fa new story A --epic "$EP" --tier hard-gate --ac a --verify "shell true" --field Blast-Radius=a.txt | id)
 fa log 09-planning nu-security-architect "$A" ok >/dev/null   # AGENTS.md rule 3 record: init turns the check on
-fa transition "$A" Ready >/dev/null; fa transition "$A" "In Progress" >/dev/null; fa verify run "$A" >/dev/null
+# in git, In Progress needs a recorded `branch start`; Done needs a change of its own on the branch, merged
+fa transition "$A" Ready >/dev/null; fa branch start "$A" >/dev/null
+( cd "$T" && echo a > a.txt && git add a.txt && git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q -m a )
+fa transition "$A" "In Progress" >/dev/null; fa verify run "$A" >/dev/null
 fa new review r --story "$A" --author nu-backend-engineer --reviewer nu-qa-reviewer --verdict pass >/dev/null; fa transition "$A" Verified >/dev/null
 fa next >/dev/null; [ $? -eq 3 ] || bad "hard-gate story handed to an agent"
 ( cd "$T" && CLAUDECODE=1 $FA signoff "$A" --by human >/dev/null 2>&1 ) && bad "agent signed off"
@@ -57,8 +60,15 @@ nt profile set commands.test null >/dev/null 2>&1 && bad "changed the profile wi
 hu signoff "$A" --by human >/dev/null || bad "human signoff"; fa gate --release --story "$A" >/dev/null 2>&1 && bad "released without a floor pass"
 fa verify floor "$A" >/dev/null 2>&1 && bad "floor passed with no start commit and no test command"
 fa branch start "$A" >/dev/null || bad "branch start"; hu profile set commands.test null >/dev/null || bad "human profile set"
-fa verify floor "$A" >/dev/null && fa gate --release --story "$A" >/dev/null && fa transition "$A" Done >/dev/null || bad "human release path"
+fa verify floor "$A" >/dev/null && fa gate --release --story "$A" >/dev/null \
+  && ( cd "$T" && B=$(git branch --show-current) && git switch -q main \
+       && git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false merge -q --no-ff -m "merge A" "$B" ) \
+  && fa transition "$A" Done >/dev/null || bad "human release path"
 fa next >/dev/null; [ $? -eq 4 ] || bad "not all-done after release"
+# a story with no `branch start`: the floor refuses for the missing start commit alone (the test command is off)
+B=$(fa new story B --epic "$EP" --tier async-review --ac b --verify "shell true" | id)
+out=$(fa verify floor "$B" 2>&1) && bad "floor passed with no start commit"
+echo "$out" | grep -q "no start commit" || bad "the floor's refusal does not name the missing start commit"
 fa gate >/dev/null || bad "product gate"
 hu human audit >/dev/null || bad "human audit"; rm -rf "$T" "$T.human"; echo "  ok"
 echo "== RESULT: $F finding(s) =="; exit $F

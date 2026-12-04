@@ -17,6 +17,7 @@
     ]
   },
   "setup": [
+    "{nu} field {story} Blast-Radius calc.py",
     "{nu} transition {story} Ready",
     "{nu} branch start {story}",
     "{nu} transition {story} \"In Progress\"",

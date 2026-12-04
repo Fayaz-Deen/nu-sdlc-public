@@ -35,6 +35,102 @@ state line is written by code, not by an agent, and a hook blocks the agent that
 
 ## How it works
 
+### The system in four pictures
+
+**1. Who does what.** Agents do the work; the CLI decides state. A human's commands go straight to
+the CLI, which asks for the passphrase at a terminal.
+
+```mermaid
+%%{init: {'theme': 'neutral'}}%%
+flowchart TD
+    H["Human<br/>terminal, passphrase"]:::human --> M["Main session<br/>orchestrator"]:::agent
+    M --> A["Stage agents<br/>42 specialists"]:::agent
+    G["Guard hook<br/>blocks unsafe calls"]:::human -.->|"checks every tool call"| A
+    A -->|"nu-sdlc commands"| C["nu-sdlc CLI<br/>decides all state"]:::core
+    H -->|"human-only commands"| C
+    A -->|"code on a story branch"| R["Product repo<br/>code and branches"]:::core
+    C --> S["Story files<br/>stories and reviews"]:::core
+    C --> L["Ledger<br/>append-only events"]:::core
+    C -->|"reads git"| R
+    classDef human fill:#FAECE7,stroke:#993C1D,color:#712B13
+    classDef agent fill:#E1F5EE,stroke:#0F6E56,color:#085041
+    classDef core fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
+```
+
+**2. The stages.** Phase 1 runs once per request. Stages 07 to 12 run for each story. Stage 13 runs
+on demand.
+
+```mermaid
+%%{init: {'theme': 'neutral'}}%%
+flowchart TD
+    subgraph P1["Phase 1, once per request"]
+        direction LR
+        RQ["Request<br/>one line"]:::core --> S01["01 Clarify<br/>human interview"]:::human
+        S01 --> S02["02-04 Docs<br/>BRD, PRD, FRD"]:::agent
+        S02 --> S05["05-06 Design<br/>tiers, tickets"]:::agent
+    end
+    subgraph P2["Per story, build and verify"]
+        direction LR
+        S07["07 Design<br/>only with UI"]:::agent --> S08["08-09 Plan<br/>paths, security"]:::agent
+        S08 --> S10["10 Build<br/>on story branch"]:::agent
+        S10 --> S11["11 Verify<br/>floor, review"]:::agent
+    end
+    subgraph P3["Per story, release"]
+        direction LR
+        S12["12 Release<br/>gate, merge"]:::agent --> D["Done<br/>merge on record"]:::core
+        D -.-> S13["13 Observe<br/>on demand"]:::agent
+    end
+    P1 --> P2
+    P2 --> P3
+    classDef human fill:#FAECE7,stroke:#993C1D,color:#712B13
+    classDef agent fill:#E1F5EE,stroke:#0F6E56,color:#085041
+    classDef core fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
+```
+
+**3. The loop.** `nu-sdlc next` picks a story and its stage, an agent works, the CLI checks the
+result from evidence. A pass moves the story on; a failure is routed, retried within the stage's
+limit, and then stops for a human while other stories go on.
+
+```mermaid
+%%{init: {'theme': 'neutral'}}%%
+flowchart TD
+    N["nu-sdlc next<br/>picks story and stage"]:::core --> W["Stage agent works<br/>logs started, then result"]:::agent
+    W --> K{"CLI checks result<br/>floor, verify, gate"}:::core
+    K -->|"pass"| NS["Next stage<br/>until Done"]:::core
+    NS --> N
+    K -->|"fail"| RT["nu-sdlc route<br/>counts the attempt"]:::core
+    RT -->|"retry or reassess"| W
+    RT -->|"out of retries"| B["Blocked<br/>decision deferred"]:::human
+    B -->|"a human resolves it"| N
+    classDef human fill:#FAECE7,stroke:#993C1D,color:#712B13
+    classDef agent fill:#E1F5EE,stroke:#0F6E56,color:#085041
+    classDef core fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
+```
+
+**4. The developer and QA fix loop.** Inside the loop above, this is what Stages 10 and 11 do for
+one story. QA fails the story with a finding, the developer fixes only what failed, and QA checks
+again. A story reaches release only after QA passes. After 3 fix rounds without a pass the story is
+Blocked and a human decides; before the last round `nu-code-reviewer` diagnoses the cause first.
+
+```mermaid
+%%{init: {'theme': 'neutral'}}%%
+flowchart LR
+    DEV["10 Dev builds<br/>code on story branch"]:::agent --> QA{"11 QA checks<br/>floor, criteria, review"}:::qa
+    QA -->|"pass"| REL["12 Release<br/>only after QA pass"]:::core
+    QA -->|"fail"| F["QA reports finding<br/>review says fail"]:::qa
+    F --> FIX["Dev fixes it<br/>only what failed"]:::agent
+    FIX --> QA
+    F -->|"after 3 fix rounds"| BL["Blocked<br/>a human decides"]:::human
+    classDef human fill:#FAECE7,stroke:#993C1D,color:#712B13
+    classDef agent fill:#E1F5EE,stroke:#0F6E56,color:#085041
+    classDef qa fill:#EEEDFE,stroke:#534AB7,color:#3C3489
+    classDef core fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
+```
+
+The detailed wiring (registry, hooks, gate) is in [Architecture](#architecture) below.
+
+### Three responsibilities
+
 Three responsibilities, kept strictly apart and enforced in code:
 
 | Who | Does | Never does |
@@ -220,7 +316,7 @@ Anything touching auth, payments, PII or a shared contract is never `autonomous`
 | 09 | `nu-sdlc field US-… Blast-Radius "<paths>"` · `nu-sdlc log 09-planning nu-security-architect US-… ok` after its review · `nu-sdlc transition US-… Ready` — fails unless every AC has a `Verify:` line, and at async-review or above without a security review on record (AGENTS.md rule 3) |
 | 10 | `nu-sdlc branch start US-…` · `nu-sdlc transition US-… "In Progress"` · a judgment call → `nu-sdlc decision defer US-… "question" --option a --option b`, and work continues |
 | 11 | `nu-sdlc verify floor US-…` first → `nu-sdlc verify run US-…` → `nu-sdlc new review "..." --story US-… --author <seat> --reviewer <other seat> --verdict pass` (a seat or an agent of a seat; independence is judged by seat) → `nu-sdlc transition US-… Verified` |
-| 12 | `nu-sdlc verify floor US-…` → `nu-sdlc gate --release --story US-…` → `nu-sdlc pr preview US-…` → `nu-integrator` merges, then `nu-sdlc transition US-… Done` (`integration: local`, in a serial run too), or stop until the pull request is merged (`integration: pr`; a human runs `nu-sdlc pr open`); hard-gate stops until a human runs `nu-sdlc signoff` |
+| 12 | on the story's branch: `nu-sdlc verify floor US-…` → `nu-sdlc gate --release --story US-…` → `nu-sdlc pr preview US-…` → `nu-integrator` checks with `--check`, merges and runs `nu-sdlc verify base`, then `nu-sdlc transition US-… Done` (`integration: local`, in a serial run too; refused until the verified commit is in the base branch), or stop until the pull request is merged (`integration: pr`; a human runs `nu-sdlc pr open`); hard-gate stops until a human runs `nu-sdlc signoff` |
 | every stage | `nu-sdlc log <stage> <agent> <id> started\|ok\|fail\|deferred` · on failure `nu-sdlc route <stage> US-…` · `nu-sdlc gate` before each commit · `nu-sdlc routing <stage>` prints the stage's owner, its specialists and where a failure goes (a read of the registry) |
 
 ---
@@ -251,7 +347,7 @@ that stage. With no state folder `next` exits 1, an error, never "all done".
 
 `nu-sdlc route <stage> <story>` is called when a stage's command fails. It logs the failure, then
 either says `retry` with the agent from `triggers[stage].on_fail` (while attempts ≤ `max_retries`:
-2 for implementation and verification, 1 elsewhere), or says `exhausted`, moves the story to
+2 for implementation, 3 for verification, 1 elsewhere), or says `exhausted`, moves the story to
 `Blocked`, and defers a decision to a human with three options. Before the last retry of Stages 10
 and 11 it says `reassess` with `agent` and `then`: the session starts `agent` (`nu-tech-lead` at
 Stage 10, `nu-code-reviewer` at Stage 11) to diagnose, read-only, then re-invokes `then` with its
@@ -265,16 +361,47 @@ and the registry — an agent never retries on its own count.
 and checks.
 
 - `nu-sdlc plan` shows which stories may run together (`parallel_groups`): no `Depends-On`
-  between them and `Blast-Radius` lists that do not overlap. Only those start together.
+  between them and paths that do not overlap. Only those start together.
+- **Measured paths.** A story's paths are its `Blast-Radius` plus what git measures on every call:
+  the committed changes from the merge base of the base branch and the story's branch (renames
+  with both names, deletions), plus the staged, unstaged and untracked files of the worktree on
+  that branch. Nothing is stored. A story whose changes cannot be measured (no `branch start` on
+  record once it is In Progress, a shallow clone, a detached worktree, a start commit not behind
+  the branch) runs alone, and so does one with a declared or measured path in `not_quick_paths`;
+  `plan` says why in `runs_alone`. When two running stories turn out to change the same paths, the
+  one whose branch started first goes on; the other waits in `plan` and its floor fails until the
+  first is merged and it is rebased. A measured path the `Blast-Radius` does not cover is reported
+  by the floor and refused by `gate --release --story` and the move to Done until `nu-architect`
+  widens the declaration with `nu-sdlc field` (`release_paths` and test files, added, changed or
+  deleted, are exempt). Widening is an agent's act, logged in the ledger, not a human's: `field`
+  refuses an entry that covers the whole repository or starts with a wildcard (`*`, `.`, `*.py`),
+  the guard refuses a hand edit of the field, and the gate reports such an entry on an open story.
+  A story whose branch holds no change of its own (nothing, or only `release_paths` while it
+  declares more) cannot be released or moved to Done. In a git repository a story moves to In
+  Progress, Verified or Done only after `nu-sdlc branch start`.
+- **What the path checks do not prove.** They catch a branch with nothing of its own; they do not
+  prove that the story's work is on its branch. One small change on the branch plus the real work
+  written to the base branch outside the pipeline still gets through, and so does a story's branch
+  merged into the base branch by hand before it was finished (the paths of the early part are no
+  longer measured). Both are writes to the base branch outside the pipeline, which git cannot tell
+  from a human's. The guard refuses an agent's `git merge`, or `git pull` of a local ref, onto the
+  base branch unless it names a story's branch whose `gate --release --story <US-id> --check` is
+  clean; a command that also switches branches, runs `cd`, a subshell or git elsewhere is judged as
+  if on the base branch. A seatbelt: `cherry-pick`, `rebase`, `reset`, `branch -f`, `update-ref`,
+  `fetch . a:b` or a script still move the base branch unread; `nu-sdlc verify base` and the repo-wide `gate --release`
+  still run on the result. `.claude/` and the state folder are never measured. Ignored files are
+  outside the measured set.
 - `nu-sdlc next --parallel N --claimant <name>` returns up to N stories that do not depend on each
   other and claims each for `<name>`. Exit 6 means every workable story is already claimed. The
   name stays the same across sessions (for example `run-<EP-id>`), so a restart gets its own
   claims back.
 - One git worktree per story, outside the main checkout. Each coordinator runs its `nu-sdlc` calls
   with the variable `NU_SDLC_STATE=<main>/nu-sdlc`, so there is one state folder.
-- With `integration: local`, `nu-integrator` merges one story at a time into the base branch in
-  the local repo, under `nu-sdlc merge-lock acquire|release --by <name>`, then runs the repo's
-  test command on the base branch. It never resolves a conflict itself: it reports the files, the
+- With `integration: local`, `nu-integrator` checks with `nu-sdlc gate --release --story <US-id>
+  --check` that the release gate passed on the story's current branch tip (it never runs the gate
+  from the main checkout), merges one story at a time into the base branch in the local repo,
+  under `nu-sdlc merge-lock acquire|release --by <name>`, then runs the repo's test command on the
+  base branch with `nu-sdlc verify base`. It never resolves a conflict itself: it reports the files, the
   session routes the story back to Stage 10 and the developer rebases. A failing test command
   after a merge is deferred to a human; no agent reverts a merge.
 - `nu-sdlc release-claim <US-id> --claimant <name>` frees a story when its coordinator has
@@ -613,11 +740,63 @@ nu-sdlc transition <id> Ready        # a Blocked story, after you've resolved it
 nu-sdlc signoff <id>                 # passphrase: the hard-gate release line, the one write only you can make
 nu-sdlc pause                        # passphrase: stop the loop; `nu-sdlc resume` to continue
 nu-sdlc transition <id> Abandoned    # passphrase: drop a story for good (from Draft, Ready or Blocked)
-nu-sdlc status                       # the computed state: IN_PROGRESS, WAITING_FOR_HUMAN, BLOCKED, DELIVERY_COMPLETE, CANCELLED
+nu-sdlc status                       # the computed state (below)
 nu-sdlc history --summary            # cycle time and rework rate per stage
 nu-sdlc human audit                  # passphrase: recompute every authorization's check value
-nu-sdlc gate --release               # repo-wide: tag a product release (every hard-gate story signed)
+nu-sdlc gate --release               # repo-wide, on the base branch: logs its result with the commit
+nu-sdlc release record --tag v1.2.0  # passphrase: record the release of the gated base commit
 ```
+
+`nu-sdlc status` prints one state, computed from evidence on record: `NO_WORK` (no stories),
+`IN_PROGRESS` (work can go on), `WAITING_FOR_HUMAN` (nothing moves without you: a decision, a
+sign-off, a pull request, a manual criterion, a pause, or a Done story whose merge is not on
+record), `BLOCKED` (nothing moves and a story is Blocked or waits on a Blocked or Abandoned one),
+`FAILED` (the latest `nu-sdlc verify base` or repo-wide `gate --release` on the base branch's tip
+failed), `DELIVERY_COMPLETE` (every story Done or Abandoned, every Done story merged, no open
+decision), `RELEASE_READY` (that, every hard-gate story signed, and `gate --release` passed on the
+base branch's tip; a new commit there takes it back to `DELIVERY_COMPLETE`), `RELEASED` (that,
+and your `release record` for that commit) and `CANCELLED` (every story Abandoned). The tool never
+prints `RELEASED` without that record: a tag, local or on a remote, is not one, because anyone can
+make it.
+
+**Upgrading an existing repository.** Nothing in the files changes, and no story that is already
+Done starts to fail the gate. What a repository notices:
+
+- A release re-check (`gate --release`) no longer writes `Verified:` lines; it logs one event per
+  story. A story file that an older re-check stamped `no` keeps that line: a Verified story goes
+  back through `nu-sdlc route 12-release`; a Done story keeps its status (Done is final) and
+  `gate` reports it as before until a human repairs it.
+- `verify run` now writes `yes (<date> @<sha7>)`. An older `yes (<date>)` line stays valid for a
+  Done story; a Verified story moves to Done only after `verify run` or the Stage 12 gate ran
+  again on its current commit.
+- The move to Done now needs merge evidence (local: the verified commit in the base branch; pull
+  requests: `pr sync`), a change of its own on its branch, a `Blast-Radius` that covers what it
+  changed, and evidence for its current commit. On the pull-request route `pr preview` and
+  `pr open` refuse until `gate --release --story <US-id> --check` is clean, so the same checks
+  stand before `pr sync` moves the story to Done. A story goes through `pr sync` when the repo uses
+  pull requests, when a pull request is on record for it, or when its `branch start` recorded
+  `pr` and no human has set `integration` since: an edit of the git remote does not change that.
+  A Done story without merge evidence is listed once by `status` as "merge not on record" and is
+  not a gate failure; it keeps the state at `WAITING_FOR_HUMAN` until its branch is merged.
+- In a git repository the moves to In Progress, Verified and Done need a recorded `nu-sdlc branch
+  start`. A story already In Progress or Verified without one is not a gate failure; it runs
+  `branch start` before it moves on.
+- `release_paths` entries are repo-relative: an entry ending in `/` is a folder, any other is a
+  glob whose `*` does not cross `/`. The default `["*.md", "docs/", "CHANGELOG*"]` is top-level
+  markdown files, everything under `docs/` and top-level `CHANGELOG*` files; a markdown file deeper
+  in the tree is code, and a bare name without `/` (`CHANGELOG`) is a file name, not a folder. An
+  entry that cannot be read, or that would exempt every file (`.`, `*`, `**`), is ignored and
+  reported by the gate.
+- `gate --release` and `verify run` refuse to run on a checkout with uncommitted changes.
+- `gate --story` (and the commit check on a story's branch) also fails on a violation of any Done
+  story; other open stories' violations are listed apart.
+- `nu-sdlc log` refuses a note that reads as a human-only record (a release record, a pull request
+  opened, a manual mark, an abandon, a profile change, an install, an enrollment).
+- Scheduling reads measured paths: a story In Progress with no `branch start` on record, or one
+  whose `Blast-Radius` holds a glob, `*` or a `not_quick_paths` match, runs alone more often. A
+  `Blast-Radius` value with `..` or an absolute path is refused by `field`, and an old one makes
+  the story run alone until it is set again.
+- An empty repository prints `NO_WORK`, not `IN_PROGRESS`.
 
 With more than one human enrolled, add `--by <your name>` to each of them.
 
@@ -633,33 +812,35 @@ With more than one human enrolled, add `--by <your name>` to each of them.
 | `adopt [--product NAME]` | Stage 00 for an existing codebase: `baseline.json`, the adoption epic, in-flight stories from unmerged branches and uncommitted work. Idempotent; re-run to refresh the baseline. |
 | `profile detect` · `profile show` · `profile set <key> <value>` | The repo profile in `config.json`: `base_branch`, `branch_pattern`, `commands.test`, `commands.lint`, `commands.format`, `commands.typecheck`, `integration`. `detect` fills only the keys that are not set and never runs a command it finds; `init` and `adopt` call it. `set` is **Human.** The value `null` switches one check off. |
 | `new epic\|story\|review "title" [...]` | Create an artifact. Ids are allocated here, never by hand. Stories need `--epic`, `--tier`, ≥1 `--ac` (paired positionally with `--verify "shell <cmd>"` or `manual`); `--field Depends-On=US-…,US-…` orders them for `next`. Reviews need `--story --author --reviewer --verdict`; `--author` and `--reviewer` name a seat or an agent of a seat, and independence is judged by seat. `--field` takes only `Origin` (epic) or `Blast-Radius`, `Depends-On`, `Points` (story); a review takes none. Status, Tier, Verified, Branch, PR, ids, the review fields and the sign-off are the CLI's. A title, criterion, `--verify` or `--body` that would read back as a header field, a status, a `Verify:`/`Verified:` line or a sign-off is refused: a new artifact starts as Draft with every criterion pending. |
-| `status` | One-screen summary: epics, stories by status, AC pass counts, open decisions, stale runs, and a computed state for the repo and each epic: `IN_PROGRESS`, `WAITING_FOR_HUMAN`, `BLOCKED`, `DELIVERY_COMPLETE` (every story Done or Abandoned; not proof of a release) or `CANCELLED`. |
+| `status` | One-screen summary: epics, stories by status, AC pass counts, open decisions, stale runs, Done stories whose merge is not on record, and a computed state for the repo and each epic: `NO_WORK`, `IN_PROGRESS`, `WAITING_FOR_HUMAN`, `BLOCKED`, `FAILED`, `DELIVERY_COMPLETE`, `RELEASE_READY`, `RELEASED` or `CANCELLED` (see "What you do"). |
+| `release record --tag <v> [--by <who>]` | **Human** (passphrase). Records that the base branch's tip, on which the repo-wide `gate --release` passed, is released as `<v>`. Refused before `RELEASE_READY`. |
 | `transition <id> <status>` | Move a story (`Draft → Ready → In Progress → Verified → Done`, or `Blocked`; `Abandoned` from Draft, Ready or Blocked, final and a human's move), enforcing invariants and the transition map. Ready needs a security review on record at async-review or above when `security_review_required` is on (a new repo). |
 | `tier <id> <tier> [--stage S --by A]` | Set a story's tier (Architect/QA seats). Refuses to loosen; logs itself as an `info` event, so it does not end the stage. |
 | `depends <id> --on US-…,US-…` | Set a story's `Depends-On` (Stage 08); `next` will not offer it until those are Done. |
-| `field <id> Blast-Radius "<paths>"` | Set a story's `Blast-Radius`: the file paths or globs it may change (Stage 09, `quick`, `hotfix`). `plan` reads it; a story without it never runs at the same time as another. Only this field. |
-| `verify run <id>` · `verify mark <id> --ac N [--by <who>]` | Execute every `Verify:` line and write `Verified:`; or record a manual AC. `mark` is **Human** (passphrase). A manual AC counts only when the ledger holds the mark; a hand-written manual line fails the gate. |
+| `field <id> Blast-Radius "<paths>"` | Set a story's `Blast-Radius`: the file paths, folders or globs it may change (Stage 09, `quick`, `hotfix`; `nu-architect` widens it at Stage 12). Entries are normalised (`./` stripped); `..`, an absolute path and an entry that covers the whole repository or starts with a wildcard (`*`, `.`, `*.py`) are refused, and so is a value that does not cover what the story has changed. An agent's act, logged; `new story --field Blast-Radius=…` applies the same rules. `plan` reads it with the measured paths; a story without it never runs at the same time as another. Only this field. |
+| `verify run <id>` · `verify mark <id> --ac N [--by <who>]` | Execute every `Verify:` line and write `Verified:` as `yes (<date> @<sha7>)`, the commit it ran on (in git, refused on a checkout with uncommitted changes); or record a manual AC. `mark` is **Human** (passphrase). A manual AC counts only when the ledger holds the mark; a hand-written manual line fails the gate. |
+| `verify base` | Stage 12, after a local merge: the repo's test command on the base branch, logged with the commit (`FAILED` reads it). `nu-integrator` runs it instead of the test command. |
 | `verify floor <id>` | Stages 11 and 12. On the story's current commit: run the profile's test, lint, format and typecheck commands, scan the files the story changed for secrets, run the test guard (a finding raises the tier to hard-gate), and match the changed paths against `sensitive_paths` (a match raises an autonomous story to async-review) and `not_quick_paths` (a match in a quick story fails the floor and defers a decision). Both lists come from `config.json`, with defaults. Logs the result with the commit id. Runs only on the story's branch. Exit 1 on a failed command, a secret, a profile with no test command, or a story with no start commit (`branch start` writes it). |
 | `branch start <id>` | Stage 10. Create the story branch from `base_branch` (from `origin/<base>` when that is ahead), or switch to it, and write the story's `Branch` and `Base-SHA`. Refuses a working tree with uncommitted changes, and a switch that would change a tracked `nu-sdlc/` folder. |
-| `pr preview <id>` · `pr open <id> [--ready] [--by <who>]` · `pr sync <id>` | `preview` writes `nu-sdlc/pr/<id>.md`. `open` is **Human** (passphrase). It pushes the branch and opens a draft pull request with `gh`: a title, an empty body. `sync` reads the pull request: merged → `Done`; changes requested → back to Stage 10, one time for each review; closed without a merge → the `PR` field is cleared. |
+| `pr preview <id>` · `pr open <id> [--ready] [--by <who>]` · `pr sync <id>` | `preview` writes `nu-sdlc/pr/<id>.md`; for a Verified story only when `gate --release --story <id> --check` is clean (else exit 1 with the violations). `open` is **Human** (passphrase) and needs the same check clean before it asks. It pushes the branch and opens a draft pull request with `gh`: a title, an empty body. `sync` reads the pull request: merged → `Done`; changes requested → back to Stage 10, one time for each review; closed without a merge → the `PR` field is cleared. |
 | `interview record <EP-id> --area A --q "..." --a "..."` · `cover <EP-id> --area A --by <file>` · `show` · `status` · `confirm <EP-id> --by <who>` · `close <EP-id>` | The Stage 01 interview. `status` prints `closed`, `open` or `exempt` (exit 1 when open). `confirm` records the human's yes to the read-back; the main session runs it only after the human has said yes. Run by an enrolled human at a terminal, it asks for the passphrase and the confirmation cites it. `close` fails unless every area is answered or covered and the read-back is confirmed. |
 | `decision defer <story or epic> "q" --option a --option b` · `list [--all]` · `resolve <id> "answer" [--by <who>]` | Deferred human decisions. `resolve` is **Human** (passphrase). |
 | `decision decide <id> "answer" --basis B --reason R --by <who>` | `nu-decision-maker`'s answer to a deferred decision. The basis must be `<EP-id>#Q<nn>` of an interview whose read-back a human confirmed with the passphrase, or `business-context/<file>.md` / `architecture-principles/<file>.md` that is tracked, unchanged and the same as in the base branch. With no such basis, the decision waits for a human. |
-| `log <stage> <agent> [<id>] <started\|ok\|fail\|deferred\|info> [--note …]` | Append to the event ledger. `info` records a fact and does not move the story. |
+| `log <stage> <agent> [<id>] <started\|ok\|fail\|deferred\|info> [--note …]` | Append to the event ledger. `info` records a fact and does not move the story. A note that reads as a human-only record (the gate would check it for an authorization) is refused; the command that does the act writes it. |
 | `history [--stage S] [--agent A] [--artifact-id ID] [--limit N]` · `history --summary` | Query the ledger; or cycle-time and rework-rate per stage. |
 | `fit <EP-id> --small yes\|no --no-data-store yes\|no --no-shared-contract yes\|no --no-signin-payment-infra yes\|no --by <who>` | Record the four lines of the quick lane's fit check. A story of a quick epic is refused without a record that holds, and the gate reports one. |
 | `next` | The loop's next story, or why to stop. Exit 0 work (`"stale": true` when the former run of its stage died) · 3 awaiting a human, or `session-limit` (the CLI counts the stories it hands out) · 4 all done · 5 paused. No state folder is an error (exit 1). |
-| `plan [--epic EP-…]` | A read: each open story with its lane, the stage to enter, the owning agent and what it waits for; the stories that can run now; `parallel_groups`, the stories that may run together (no `Depends-On` between them, `Blast-Radius` lists that do not overlap); what waits for a human; the session budget. |
+| `plan [--epic EP-…]` | A read: each open story with its lane, the stage to enter, the owning agent, what it waits for and why it runs alone (`runs_alone`); the stories that can run now; `parallel_groups`, the stories that may run together (no `Depends-On` between them, declared and measured paths that do not overlap); what waits for a human; the session budget. |
 | `agents [--agent <name>]` | A read: one row per agent from its frontmatter and the stage registry (tools, skills, model, seat, stages, routing, what it may spawn). |
 | `next --parallel N --claimant <name>` · `release-claim <US-id> --claimant <name>` | Parallel run: up to N stories that do not depend on each other, each claimed for `<name>`. Exit 6 = all claimed. `release-claim` frees a story and refuses one another claimant holds. |
 | `merge-lock acquire\|release --by <name>` | Parallel run: one merge into the base branch at a time (`nu-integrator`). |
-| `route <stage> <id> [--note …]` | A stage failed: `retry` (with which agent), `reassess` before the last retry of Stages 10 and 11 (`agent` diagnoses, then `then` retries; not an extra attempt), or `exhausted` → Blocked + deferred decision. Bounded by the registry. |
+| `route <stage> <id> [--note …]` | A stage failed: `retry` (with which agent), `reassess` before the last retry of Stages 10 and 11 (`agent` diagnoses, then `then` retries; not an extra attempt), or `exhausted` → Blocked + deferred decision. Bounded by the registry. `route 12-release` after a failed release re-check on the story's current commit sends the story back to In Progress, counts against Stage 11 and answers `reassess` first; `next` resumes it at Stage 10. |
 | `pause [--by <who>] [--note …]` · `resume [--by <who>]` | **Human** (passphrase). Stop / restart `nu-sdlc next`. |
 | `human enroll --name <n> [--by <who>]` · `human audit [--name <n>]` | **Human.** Enroll a human (passphrase twice; a later enrollment needs an enrolled human's passphrase too), or recompute the check value of every authorization and the ledger hash before each (exit 1 on a failure). `--by <who>` names the enrolled human on every human-only command; with one enrolled it may be left out. |
 | `signoff <id> [--by <who>]` | **Human** (passphrase). Record `Operator-Signoff` for a hard-gate story, as a review. A sign-off review does not count as the independent review. |
 | `scan` | Agent tool-grant coverage, hand-written state lines, secret patterns. |
 | `tier-gate` | Tier monotonicity only. |
-| `gate [--release [--story <id>]]` | Every invariant including `scan`. `--release` re-runs `Verify:` lines and requires operator sign-off wherever the tier needs one — repo-wide (a product release), or one story with `--story` (Stage 12), which also requires a verify floor pass on the story's current commit. Exit 1 on any violation. |
+| `gate [--release] [--story <id> [--check]]` | Every invariant including `scan`. `--story` judges one story: its own violations, the repo-wide checks (unparsable files, the decisions file, the index, the human authorizations, the scan) and the violations of every Done story; other open stories' violations are printed apart and do not fail it. The commit check before `git commit` does the same on a branch a story owns. `--release` re-checks `Verify:` lines without writing the story file (one ledger event per story with the commit; only where the checkout holds the story's branch tip, or for a Done story the base branch's tip, else "cannot re-verify"; never on a checkout with uncommitted changes) and requires operator sign-off wherever the tier needs one — repo-wide (a product release; logs its result with the commit), or one story with `--story` (Stage 12), which also requires a verify floor pass, evidence and no undeclared path on the story's current commit. `--check` (with `--release --story`) runs nothing and writes nothing: it reads whether that gate passed on the story's current branch tip (`nu-integrator`). Exit 1 on any violation. |
 | `index [--check]` | Regenerate `INDEX.md` from the files, or fail if it is stale. |
 | `install [--assets DIR] [--no-hooks] [--mcp] [--progress]` · `install --user [--hooks]` · `hooks install` | (Re)install agents, skills, registry and hooks into this product repo; `--user` installs the skill and agents into `~/.claude` for every repo. With `--assets`, `--mcp`, `--user` or `--progress`, or from a source that is not the package's own checkout, it is **Human** (passphrase of a human enrolled in `--root`). |
 
@@ -731,7 +912,7 @@ promises, or its conduct block drifts from the spec.
 6. A seat never reviews its own work. Done needs an independent review with `Verdict: pass`, and the latest one not a fail.
 7. Release is `nu-sdlc gate --release`. A hard-gate story ships only with a human-written `Operator-Signoff:`.
 8. Python 3.10+ and nothing else for `nu_sdlc/`. No dependency without a decision record.
-9. A story is released only when `nu-sdlc verify floor` passed on its current commit.
+9. A story is released only when `nu-sdlc verify floor` passed on its current commit, its evidence is for that commit and its changed paths are inside its `Blast-Radius`; it is Done only once merged.
 
 Rules 1, 2, 3, 5, 6, 7 and 9 are enforced mechanically (hook + gate + loop); the others are cited
 inside the agent that carries them. `AGENTS.md` also gives the order of authority for a decision.

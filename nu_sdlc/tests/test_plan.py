@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from nu_sdlc import artifacts, claims, cli, decisions, index, interview, loop, memory, status, verify  # noqa: E402
+from nu_sdlc import artifacts, branch, claims, cli, decisions, index, interview, loop, memory, status, verify  # noqa: E402
 from conftest import enroll_if_requested  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
@@ -116,7 +116,9 @@ def test_done_stories_have_no_row(root):
     assert p["stories"] == [] and p["ready"] == [] and p["state"] == "DELIVERY_COMPLETE"
 
 
-def test_each_reason_a_story_waits_for(root):
+def test_each_reason_a_story_waits_for(root, git):
+    git(root, "init", "-q", "-b", "main")                    # the started stories start their branches,
+    git(root, "commit", "-q", "--allow-empty", "-m", "init")  # as Stage 10 does, so their paths are measured
     ep = epic(root)
     br = lambda n: {"Blast-Radius": f"src/{n}"}   # paths apart: the claim on `held` holds no other story
     dep = story(root, ep, "dep", **br("dep"))
@@ -128,13 +130,17 @@ def test_each_reason_a_story_waits_for(root):
     d = decisions.defer(root, asked.id, "which?", ["a", "b"])
     hard = story(root, ep, "hard", **br("hard"), tier="hard-gate")
     memory.log_event(root, "05-architecture", "nu-security-architect", ep.id, "ok")   # rule 3, when the config asks
-    move(root, hard, "Ready", "In Progress")
+    move(root, hard, "Ready")
+    branch.start(root, hard.id)
+    move(root, hard, "In Progress")
     assert verify.run_story(root, artifacts.find(root, hard.id))["all_pass"]
     move(root, hard, "Verified")
     artifacts.new_artifact(root, "review", "r", fields={"Story": hard.id, "Author": "Engineering", "Reviewer": "QA",
                                                         "Verdict": "pass"})
     manual = story(root, ep, "manual", **br("manual"), acs=[("looks right", "manual")])
-    move(root, manual, "Ready", "In Progress")
+    move(root, manual, "Ready")
+    branch.start(root, manual.id)
+    move(root, manual, "In Progress")
     memory.log_event(root, "11-verification", "nu-qa-reviewer", manual.id, "deferred", note="AC1 manual")
     held = story(root, ep, "held", **br("held"))
     claims.add(root, [held.id], "w1")

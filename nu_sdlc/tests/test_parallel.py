@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from nu_sdlc import artifacts, claims, index, loop, memory, status  # noqa: E402
+from nu_sdlc import artifacts, branch, claims, index, loop, memory, status  # noqa: E402
 from test_loop import epic, root, story  # noqa: E402,F401  (fixtures and the story helper)
 
 # fork: the children inherit sys.path and the imported modules, whatever the platform default is
@@ -194,7 +194,7 @@ def test_claimed_story_is_not_handed_out_again_until_released(root, epic):
     assert _ids(loop.next_stories(root, 5, "w3")[1]) == [a.id]
 
 
-def test_dependent_pair_is_never_returned_together(root, epic):
+def test_dependent_pair_is_never_returned_together(root, epic, git):
     a = story(root, epic, "A", fields=_br("src/a"))
     b = story(root, epic, "B", fields={"Depends-On": a.id})
     c = story(root, epic, "C", fields={"Depends-On": b.id})
@@ -202,8 +202,11 @@ def test_dependent_pair_is_never_returned_together(root, epic):
     assert _ids(loop.next_stories(root, 4, "w1")[1]) == [a.id, d.id]
     claims.release(root, a.id, "w1")
     claims.release(root, d.id, "w1")
-    for st in ("Ready", "In Progress"):
-        assert status.transition(root, a.id, st) == []
+    git(root, "init", "-q", "-b", "main")                          # A starts its branch, as Stage 10 does,
+    git(root, "commit", "-q", "--allow-empty", "-m", "init")       # so its changed paths can be measured
+    assert status.transition(root, a.id, "Ready") == []
+    branch.start(root, a.id)
+    assert status.transition(root, a.id, "In Progress") == []
     # A is unfinished: B and C still wait, whoever asks
     assert set(_ids(loop.next_stories(root, 4, "w2")[1])) == {a.id, d.id}
     assert c.id not in claims.active(root) and b.id not in claims.active(root)

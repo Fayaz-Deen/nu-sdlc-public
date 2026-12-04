@@ -58,7 +58,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from . import artifacts, claims, decisions, gitio, human, index, memory, profile, scan, status
+from . import artifacts, claims, decisions, gitio, human, index, memory, paths, profile, scan, status
 from .artifacts import Artifact, load_all, load_config, state_root
 from .memory import Event
 
@@ -225,6 +225,9 @@ def _resume_at(s: Artifact, last: Event | None) -> str:
         return "12-release"
     if last and last["stage"] == "11-verification" and last["outcome"] == "deferred" and s.status == "In Progress":
         return "11-verification"                         # manual AC now marked: review and transition, not re-implement
+    if (last and last["stage"] == "11-verification" and last["outcome"] == "fail" and s.status == "In Progress"
+            and last["note"].startswith(REVERIFY_ROUTE)):
+        return "10-implementation"                       # a failed release re-check: the code changes first
     if last and last["stage"] in _PER_TICKET_ORDER:
         st = last["stage"]
         if last["outcome"] in ("started", "fail"):
@@ -243,7 +246,12 @@ def _depends_on(s: Artifact) -> list[str]:
 
 def _blast_radius(s: Artifact) -> list[str]:
     """The story's `Blast-Radius` field: the files and folders the change may touch."""
-    return [x.strip() for x in s.fields.get("Blast-Radius", "").replace(";", ",").split(",") if x.strip()]
+    return paths.declared(s)
+
+
+def _radius(root: Path, f: dict[str, Any], s: Artifact) -> tuple[list[str] | None, str]:
+    """Declared plus measured paths, or None and why the story runs alone (paths.effective)."""
+    return paths.effective(root, s, f.setdefault("paths", {}))
 
 
 def _paused_stop(root: Path) -> tuple[int, dict[str, Any]] | None:
@@ -329,21 +337,22 @@ def _dependency(by_id: dict[str, Artifact], s: Artifact) -> Iterator[dict[str, A
         yield _why("dependency", f"waiting on {', '.join(unmet)}", False, ids=unmet)
 
 
-def _claimed_paths(f: dict[str, Any], s: Artifact, claimed: dict[str, dict[str, str]]) -> Iterator[dict[str, Any]]:
+def _claimed_paths(root: Path, f: dict[str, Any], s: Artifact,
+                   claimed: dict[str, dict[str, str]]) -> Iterator[dict[str, Any]]:
     """`s` waits for each open story another claimant holds that it could not share a `plan` group
-    with: unknown paths on either side, overlapping paths, or a dependency between them."""
-    mine = _blast_radius(s)
+    with: unknown paths on either side, overlapping declared or measured paths, or a dependency."""
+    mine, why_mine = _radius(root, f, s)
     for oid, lease in claimed.items():
         o = f["by_id"].get(oid)
         if o is None or o.status in artifacts.CLOSED:
             continue
-        theirs = _blast_radius(o)
-        if not mine:
-            why = f"{s.id} has no Blast-Radius"
-        elif not theirs:
-            why = f"{oid} has no Blast-Radius"
-        elif _overlap(mine, theirs):
-            why = "their Blast-Radius lists overlap"
+        theirs, why_theirs = _radius(root, f, o)
+        if mine is None:
+            why = why_mine
+        elif theirs is None:
+            why = why_theirs
+        elif paths.overlap(mine, theirs):
+            why = "their paths overlap (Blast-Radius or changed files)"
         elif oid in _reach(f["by_id"], s.id) or s.id in _reach(f["by_id"], oid):
             why = "a Depends-On links them"
         else:
@@ -391,12 +400,15 @@ def _waits_for(root: Path, f: dict[str, Any], s: Artifact, claimed: dict[str, di
         if pending:
             yield _why("manual-criterion", f"manual AC{', AC'.join(map(str, pending))} pending -- a human runs "
                                            f"`nu-sdlc verify mark {s.id} --ac <n> --by <name>`", acs=pending)
+    for oid in paths.late_overlaps(root, s, f["stories"], f.setdefault("paths", {})):
+        yield _why("overlap", f"overlap with {oid}, whose branch started first: it waits until {oid} is merged, "
+                              "then rebases on the base branch", False, waits_for=oid)
     if s.id in claimed:
         lease = claimed[s.id]
         yield _why("claimed", f"claimed by {lease.get('claimant')} until {lease.get('expires')}", False,
                    holder=lease.get("claimant"), expires=lease.get("expires"))
     else:
-        yield from _claimed_paths(f, s, claimed)
+        yield from _claimed_paths(root, f, s, claimed)
     if (stale := _stale(f, s)) is not None:
         yield _why("stale-run", f"{stale['stage']} started {stale['age_minutes']} min ago by {stale['agent']} and "
                                 "nothing came after: the run died; `next` hands the story out to resume it", False, **stale)
@@ -475,12 +487,12 @@ def _fresh(f: dict[str, Any], work: list[dict[str, Any]]) -> list[str]:
     return [w["story"] for w in work if w["story"] not in f["handed"]]
 
 
-def _one_group(f: dict[str, Any], work: list[dict[str, Any]], mine: set[str], n: int) -> list[dict[str, Any]]:
+def _one_group(root: Path, f: dict[str, Any], work: list[dict[str, Any]], mine: set[str], n: int) -> list[dict[str, Any]]:
     """At most n of `work` that `plan` would put in one `parallel_groups` entry. The seed is the
     claimant's own claimed stories (a restart gets them back, grouped or not), else the first story;
     others join only when every seed is in one group, and then only from that group."""
     seed = [w["story"] for w in work if w["story"] in mine][:n] or [work[0]["story"]]
-    group = next(g for g in _parallel_groups(f["by_id"], [w["story"] for w in work]) if seed[0] in g)
+    group = next(g for g in _parallel_groups(root, f, [w["story"] for w in work]) if seed[0] in g)
     extra = [sid for sid in group if sid not in seed] if set(seed) <= set(group) else []
     keep = set(seed) | set(extra[: n - len(seed)])
     return [w for w in work if w["story"] in keep]
@@ -505,7 +517,7 @@ def next_stories(root: Path, n: int, claimant: str) -> tuple[int, dict[str, Any]
         work, stop, f = _scan(root, None, others)
         if not work:
             return stop
-        work = _one_group(f, work, set(live) - set(others), n)
+        work = _one_group(root, f, work, set(live) - set(others), n)
         leases = claims.add(root, [w["story"] for w in work], claimant)
     _hand_out(root, _fresh(f, work))
     return EXIT_WORK, {"action": "work", "claimant": claimant,
@@ -538,8 +550,9 @@ def _scan(root: Path, limit: int | None, claimed: dict[str, dict[str, str]]) -> 
                 break
         elif hold["kind"] == "claimed":
             held[s.id] = claimed[s.id]
-        elif hold["kind"] == "claimed-paths":
-            on_paths.append({"story": s.id, "why": hold["detail"], "waits_for": hold["waits_for"], "holder": hold["holder"]})
+        elif hold["kind"] in ("claimed-paths", "overlap"):
+            on_paths.append({"story": s.id, "why": hold["detail"], "waits_for": hold["waits_for"],
+                             "holder": hold.get("holder")})
         elif hold["kind"] == "session-limit":
             limited.append(s.id)
         elif not hold["human"]:
@@ -580,24 +593,18 @@ def _reach(by_id: dict[str, Artifact], sid: str) -> set[str]:
     return seen
 
 
-def _overlap(a: list[str], b: list[str]) -> bool:
-    """Two blast radii overlap on a shared path, or on a folder and a path inside it."""
-    def inside(x: str, y: str) -> bool:
-        return x == y or y.startswith(x.rstrip("/") + "/")
-    return any(inside(x, y) or inside(y, x) for x in a for y in b)
-
-
-def _parallel_groups(by_id: dict[str, Artifact], ready: list[str]) -> list[list[str]]:
+def _parallel_groups(root: Path, f: dict[str, Any], ready: list[str]) -> list[list[str]]:
     """Greedy first-fit in `ready` order: a story joins the first group where no member depends on it
-    or it on them, and no blast radius overlaps. Unknown is not safe: a story with no blast radius
-    runs alone."""
-    radius = {sid: _blast_radius(by_id[sid]) for sid in ready}
+    or it on them, and no effective paths overlap (declared plus measured, `paths.overlap`). Unknown
+    is not safe: a story with no Blast-Radius, paths that cannot be measured or a shared path runs alone."""
+    by_id = f["by_id"]
+    radius = {sid: _radius(root, f, by_id[sid])[0] for sid in ready}
     reach = {sid: _reach(by_id, sid) for sid in ready}
     groups: list[list[str]] = []
     for sid in ready:
         home = None
-        if radius[sid]:
-            home = next((g for g in groups if all(radius[o] and not _overlap(radius[sid], radius[o])
+        if radius[sid] is not None:
+            home = next((g for g in groups if all(radius[o] is not None and not paths.overlap(radius[sid], radius[o])
                                                   and o not in reach[sid] and sid not in reach[o] for o in g)), None)
         if home is None:
             groups.append([sid])
@@ -644,10 +651,10 @@ def plan(root: Path, epic: str | None = None) -> dict[str, Any]:
         rows.append({"id": s.id, "title": s.title, "epic": ep, "lane": lanes.get(ep) if lanes.get(ep) in _LANES else "full",
                      "status": s.status, "tier": s.tier or f["cfg"]["tier_default"], "stage": stage,
                      "agent": owners.get(stage, ""), "depends_on": _depends_on(s), "blast_radius": _blast_radius(s),
-                     "waits_for": reasons})
+                     "runs_alone": _radius(root, f, s)[1] or None, "waits_for": reasons})
         if not _holds(reasons):
             ready.append(s.id)
-        holding_elsewhere |= any(r["kind"] in ("claimed", "claimed-paths", "session-limit") for r in reasons)
+        holding_elsewhere |= any(r["kind"] in ("claimed", "claimed-paths", "overlap", "session-limit") for r in reasons)
         waiting |= any(r["kind"] == "dependency" and not r["human"] for r in reasons)
         humans += [(ep, h) for r in reasons for h in _human_entries(s, r)]
     if waiting and not ready and not holding_elsewhere:     # as `next`: nothing can move, so a cycle
@@ -666,9 +673,34 @@ def plan(root: Path, epic: str | None = None) -> dict[str, Any]:
         rows = [r for r in rows if r["epic"] == epic]
         ready = [sid for sid in ready if by_id[sid].fields.get("Epic") == epic]
         humans = [(e, h) for e, h in humans if e in (epic, "")]
-    return {"state": status.completion(root, epic), "stories": rows, "ready": ready,
-            "parallel_groups": _parallel_groups(by_id, ready), "humans": [h for _, h in humans],
+    return {"state": status.completion(root, epic, paths_cache=f.setdefault("paths", {})), "stories": rows, "ready": ready,
+            "parallel_groups": _parallel_groups(root, f, ready), "humans": [h for _, h in humans],
             "budget": f["budget"]}
+
+
+def movable(root: Path, ids: set[str], paths_cache: dict | None = None) -> dict[str, bool]:
+    """What `status.completion` asks of the open stories `ids`, from the same facts as `plan`: is one
+    ready, one held by a live claim, one Blocked or waiting on a Blocked or Abandoned story, one
+    waiting for a human. A story with a pull request open waits for a human. A read. `paths_cache`
+    shares the measured paths across the calls of one command (`status` asks once per epic)."""
+    f = _facts(root)
+    if paths_cache is not None:
+        f["paths"] = paths_cache
+    out = {"ready": False, "claimed": False, "blocked": False, "human": False}
+    reviews = status.reviews_by_story(root)
+    for s, reasons in _rows(root, f, f["live"], every_reason=True):
+        if s.id not in ids:
+            continue
+        unsigned = (s.status == "Verified" and (s.tier or f["cfg"]["tier_default"]) in f["cfg"]["operator_signoff_for"]
+                    and not any(r.signoffs() for r in reviews.get(s.id, [])))
+        if s.fields.get("PR") or unsigned:
+            out["human"] = True                 # a human reviews and merges the pull request, or signs off
+            continue
+        out["ready"] |= not _holds(reasons)
+        out["claimed"] |= s.id in f["live"]
+        out["blocked"] |= any(r["kind"] == "blocked" or (r["kind"] == "dependency" and r["human"]) for r in reasons)
+        out["human"] |= any(r["human"] for r in reasons)
+    return out
 
 
 def stale_runs(root: Path) -> list[dict[str, Any]]:
@@ -719,29 +751,53 @@ def agents(root: Path) -> list[dict[str, Any]]:
 
 # ---------- route ----------
 
+REVERIFY_ROUTE = "release re-verify failed"   # the note prefix of a release re-check sent back to Stage 10
+
+
 def route_failure(root: Path, stage: str, story_id: str, note: str = "") -> dict[str, Any]:
     """Records the failure, then: retry with triggers[stage].on_fail while
     attempts <= max_retries; otherwise Blocked + a deferred decision. Before the last retry of a
     stage with 2 or more, a trigger's `reassess` agent diagnoses first, then `then` retries; a
-    reassess is not an extra attempt."""
+    reassess is not an extra attempt.
+
+    `12-release` after a failed release re-check on the story's current commit (a Verified story)
+    is one route: the story goes back to In Progress (its shell `Verified:` lines cleared), the
+    attempt counts against the `11-verification` budget, its `reassess` agent diagnoses first, and
+    `next` resumes the story at Stage 10. A floor or sign-off failure keeps the 12-release routing."""
+    from . import release
     story = artifacts.find(root, story_id)
+    if (stage == "12-release" and story.kind == "story" and story.status == "Verified"
+            and release.reverify_failed_on_tip(root, story)):
+        tip = (release.story_tip(root, story) or "")[:7]
+        out = _route(root, "11-verification", story, f"{REVERIFY_ROUTE} on {tip}" + (f": {note}" if note else ""),
+                     send_back=True, reassess_first=True)
+        return {**out, "routed_from": "12-release"}
+    return _route(root, stage, story, note, send_back=stage == "10-implementation")
+
+
+def _route(root: Path, stage: str, story: Artifact, note: str, *, send_back: bool,
+           reassess_first: bool = False) -> dict[str, Any]:
+    story_id = story.id
     trig = trigger_for(load_registry(root), stage)
     events = memory.read_events(root, stage=stage, artifact_id=story_id)
     # count from the last exhaustion: a human has acted since, so the retries start again. The
-    # exhaustion event is written under the reserved name, so an agent cannot log a reset.
+    # exhaustion event is written under the reserved name, so an agent cannot log a reset; a `fail`
+    # under that name is a check's own record (a release re-check), not a routed attempt.
     since = max((i + 1 for i, e in enumerate(events) if e["agent"] == _ROUTE_AGENT and e["outcome"] == "deferred"
                  and e["note"].startswith(_EXHAUSTED)), default=0)
-    attempt = sum(1 for e in events[since:] if e["outcome"] == "fail") + 1
+    attempt = sum(1 for e in events[since:] if e["outcome"] == "fail" and e["agent"] != _ROUTE_AGENT) + 1
     memory.log_event(root, stage, trig.get("on_fail", "orchestrator"), story_id, "fail", note=note)
     max_retries = int(trig.get("max_retries", DEFAULT_MAX_RETRIES))
     if attempt <= max_retries:
         out = {"action": "retry", "stage": stage, "story": story_id, "agent": trig.get("on_fail"),
                "attempt": attempt, "max_retries": trig.get("max_retries", DEFAULT_MAX_RETRIES)}
-        if attempt == max_retries >= 2 and trig.get("reassess"):
+        # before the last retry; for a release re-check that fails what Stage 11 passed, on every attempt
+        if trig.get("reassess") and max_retries >= 2 and (attempt == max_retries or reassess_first):
             out = {**out, "action": "reassess", "agent": trig["reassess"], "then": trig.get("on_fail")}
         errs = []
-        if stage == "10-implementation" and story.kind == "story" and story.status == "Verified":
-            # back to Stage 10 (a merge conflict at 12): `next` resumes there and 11 and 12 run again
+        if send_back and story.kind == "story" and story.status == "Verified":
+            # back to Stage 10 (a merge conflict or a failed release re-check at 12): `next` resumes
+            # there and 11 and 12 run again
             errs = status.transition(root, story_id, "In Progress")
         state = artifacts.find(root, story_id).status if story.kind == "story" else story.kind
         return {**out, "status": state, **({"transition_errors": errs} if errs else {})}

@@ -104,7 +104,7 @@ the questions of `quick` and `hotfix`), because a subagent cannot ask a user.
 | 08, 09 | none | `nu-architect`; at 09 `nu-tech-lead`, then `nu-security-architect` when they apply; `nu-architect` logs the security review before Ready |
 | 10 Implementation | the coordinators of a parallel run, one per story and worktree | inside one story, `nu-developer`'s specialists one after another (one working tree); `nu-database-engineer` first |
 | 11 Verification | the specialists whose triggers fired (started by `nu-qa-reviewer`) | `nu-environment-engineer` before them; `nu-pentest-engineer` after `nu-appsec-engineer`; `nu-code-reviewer` after `nu-sdlc verify run` |
-| 12 Release | `nu-technical-writer`, `nu-release-manager`, `nu-finops-engineer` when they apply (started by `nu-release-agent`) | `nu-integrator`, one story at a time, after the gate, when `integration` is `local`, in a serial run too |
+| 12 Release | `nu-technical-writer`, `nu-release-manager`, `nu-finops-engineer` when they apply (started by `nu-release-agent`) | `nu-integrator`, one story at a time, after the gate passed on the story's branch (it checks with `--check`, never runs the gate), when `integration` is `local`, in a serial run too |
 | 13 Observe | `nu-sre-engineer`, `nu-secops-analyst`, `nu-data-engineer`, `nu-performance-engineer`, `nu-finops-engineer` | `nu-incident-commander` after a watcher reports an incident |
 | `quick` | `nu-security-architect` per story and `nu-compliance-reviewer` when it applies (started by `nu-architect`) | `nu-prd-creator`, your questions, `nu-architect`, then you log each security review; then Stages 07 and 10 to 12 (below) |
 | `hotfix` | `nu-security-architect` always, and `nu-compliance-reviewer` when it applies (started by `nu-architect`) | `nu-incident-commander`, your questions (one per message), `nu-architect`, then you log the security review, Stages 10 to 12, `nu-incident-commander` |
@@ -155,10 +155,18 @@ stage. The CLI counts the stories it hands out in a session and stops with exit 
 Before the first `nu-sdlc next` of a session, `nu-sdlc status` and `nu-sdlc history --limit 20` give the
 overall picture.
 
-**The end of a run.** When the loop stops, run `nu-sdlc status` and report the state it prints
-(`IN_PROGRESS`, `WAITING_FOR_HUMAN`, `BLOCKED`, `DELIVERY_COMPLETE` or `CANCELLED`) and any stale run
-it lists. `DELIVERY_COMPLETE` means every story is Done or Abandoned; it does not mean a release
-happened. Never say a story was released or deployed unless a release command confirmed it.
+**The end of a run.** When the loop stops, run `nu-sdlc status` and report the state it prints and
+any stale run or "merge not on record" line it lists. The states, each computed from evidence on
+record: `NO_WORK` (no stories), `IN_PROGRESS` (work can go on), `WAITING_FOR_HUMAN` (nothing can
+move without a human: a decision, a sign-off, a pull request, a manual criterion, a pause, or a
+Done story whose merge is not on record), `BLOCKED` (nothing can move and a story is Blocked or
+waits on a Blocked or Abandoned one), `FAILED` (the latest `nu-sdlc verify base` or repo-wide
+release gate on the base branch's tip failed), `DELIVERY_COMPLETE` (every story Done or Abandoned,
+every Done story merged, no open decision), `RELEASE_READY` (that, every hard-gate story signed, and
+the repo-wide `nu-sdlc gate --release` passed on the base branch's tip), `RELEASED` (that, and a
+human's `nu-sdlc release record --tag <v>` for that commit) and `CANCELLED` (every story
+Abandoned). `DELIVERY_COMPLETE` and `RELEASE_READY` do not mean a release happened. Never say a
+story was released or deployed unless `nu-sdlc status` prints `RELEASED`.
 
 **Every stage** begins with `nu-sdlc log <stage> <owning-agent> <id> started` and ends with
 `nu-sdlc log <stage> <owning-agent> <id> ok` — `<id>` is the epic for Stages 00–06 and 13 and the story for
@@ -225,7 +233,7 @@ moves on:
 | 09 Planning | `nu-sdlc tier US-... <tier> --stage 09-planning --by nu-architect` if tightening; `nu-sdlc field US-... Blast-Radius "<paths>"`; `nu-sdlc log 09-planning nu-security-architect US-... ok` after its review; `nu-sdlc transition US-... Ready` (fails unless every AC has a `Verify:` line, and at async-review or above without the security review on record) |
 | 10 Implementation | `nu-sdlc branch start US-...`, then `nu-sdlc transition US-... "In Progress"`; a judgment call → `nu-sdlc decision defer US-... "question" --option a --option b` and keep going |
 | 11 Verification | `nu-sdlc verify floor US-...` first (FAIL → `nu-sdlc route`), then `nu-sdlc verify run US-...`, then `nu-sdlc new review "..." --story US-... --author Engineering --reviewer QA --verdict pass\|fail`, then `nu-sdlc transition US-... Verified` |
-| 12 Release | `nu-sdlc verify floor US-...`, `nu-sdlc gate --release --story US-...`, `nu-sdlc pr preview US-...`; then `integration: local` → `nu-integrator` merges, then `nu-sdlc transition US-... Done`, `integration: pr` → stop until the pull request is merged (a human runs `nu-sdlc pr open`; `nu-sdlc pr sync US-...` closes the story); unsigned hard-gate (the gate fails only with "cannot release") → no route, log `deferred`, report that a human must run `nu-sdlc signoff`, return to `nu-sdlc next` |
+| 12 Release | on the story's branch: `nu-sdlc verify floor US-...`, `nu-sdlc gate --release --story US-...` (a path outside the Blast-Radius → `nu-architect` widens it with `nu-sdlc field US-... Blast-Radius "<paths>"` when it belongs to the story, then the gate again), `nu-sdlc pr preview US-...`; then `integration: local` → `nu-integrator` checks with `nu-sdlc gate --release --story US-... --check`, merges and runs `nu-sdlc verify base`, then `nu-sdlc transition US-... Done` (refused until the verified commit is in the base branch), `integration: pr` → stop until the pull request is merged (a human runs `nu-sdlc pr open`; `nu-sdlc pr sync US-...` closes the story); unsigned hard-gate (the gate fails only with "cannot release") → no route, log `deferred`, report that a human must run `nu-sdlc signoff`, return to `nu-sdlc next` |
 | Discover | `nu-sdlc new epic "Discover: <idea>"`, then `nu-sdlc decision defer <EP-id> "..." --option ... --option none`; a human resolves it |
 | Hotfix | `nu-sdlc new epic "<problem>" --field Origin=hotfix`, `nu-sdlc interview record` (at most 4), `nu-sdlc new story ... --tier async-review`, `nu-sdlc tier US-... hard-gate --stage hotfix --by nu-architect` if tightening, `nu-sdlc field US-... Blast-Radius "<paths>"`, `nu-sdlc log hotfix nu-security-architect US-... ok`, `nu-sdlc transition US-... Ready` |
 | Quick | `nu-sdlc new epic "<request>" --field Origin=quick`, `nu-sdlc interview record` (at most 4), `nu-sdlc new story ... --tier async-review` or `--tier hard-gate` (at most 3), `nu-sdlc decision defer US-...` for an unanswered question about one story (`EP-...` for one about the whole request), `nu-sdlc tier US-... hard-gate --stage quick --by nu-architect` if tightening, `nu-sdlc field US-... Blast-Radius "<paths>"`, `nu-sdlc log quick nu-security-architect US-... ok`, `nu-sdlc transition US-... Ready` |
@@ -233,7 +241,7 @@ moves on:
 | Parallel run | `nu-sdlc plan` (`parallel_groups`), `nu-sdlc next --parallel N --claimant <name>` (exit 6: all claimed), `nu-sdlc release-claim US-... --claimant <name>`; `nu-integrator` takes `nu-sdlc merge-lock acquire --by <name>` and frees it with `release` |
 | open decision | `nu-decision-maker` runs `nu-sdlc decision decide <DC-id> "<answer>" --basis <ref> --reason "..." --by nu-decision-maker` |
 | any failure | `nu-sdlc route <stage> US-... --note "..."` |
-| any | `nu-sdlc log`, `nu-sdlc gate` before every commit, `nu-sdlc routing <stage>`, `nu-sdlc status`, `nu-sdlc plan`, `nu-sdlc agents`, `nu-sdlc profile show`, `nu-sdlc decision list`, `nu-sdlc history --summary` |
+| any | `nu-sdlc log`, `nu-sdlc gate` before every commit (on a story's branch it judges that story and the repo-wide checks), `nu-sdlc routing <stage>`, `nu-sdlc status` (the completion state), `nu-sdlc plan` (`runs_alone` says why a story runs alone), `nu-sdlc agents`, `nu-sdlc profile show`, `nu-sdlc decision list`, `nu-sdlc history --summary`; a human only: `nu-sdlc release record --tag <v>` |
 
 Never write an id, a `Verified:` line, a `Status:` value or an `Operator-Signoff:` line by hand.
 The hook blocks it at write time; the gate catches it after.

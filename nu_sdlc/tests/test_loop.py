@@ -153,15 +153,17 @@ def test_route_retries_then_exhausts_into_blocked_and_decision(root, epic):
     r1 = loop.route_failure(root, "11-verification", s.id, note="AC1 failed")
     assert r1["action"] == "retry" and r1["agent"] == "nu-developer" and r1["attempt"] == 1
     r2 = loop.route_failure(root, "11-verification", s.id)
-    assert r2["action"] == "reassess" and r2["attempt"] == 2       # max_retries 2 for verification: the last retry
-    assert r2["agent"] == "nu-code-reviewer" and r2["then"] == "nu-developer"   # is diagnosed first
+    assert r2["action"] == "retry" and r2["agent"] == "nu-developer" and r2["attempt"] == 2
     r3 = loop.route_failure(root, "11-verification", s.id)
-    assert r3["action"] == "exhausted" and r3["status"] == "Blocked" and r3["transition_errors"] == []
+    assert r3["action"] == "reassess" and r3["attempt"] == 3       # max_retries 3 for verification: the last retry
+    assert r3["agent"] == "nu-code-reviewer" and r3["then"] == "nu-developer"   # is diagnosed first
+    r4 = loop.route_failure(root, "11-verification", s.id)
+    assert r4["action"] == "exhausted" and r4["status"] == "Blocked" and r4["transition_errors"] == []
     assert artifacts.find(root, s.id).status == "Blocked"
     open_ = decisions.open_for(root, s.id)
-    assert len(open_) == 1 and open_[0]["id"] == r3["decision"] and "3 time(s)" in open_[0]["question"]
+    assert len(open_) == 1 and open_[0]["id"] == r4["decision"] and "4 time(s)" in open_[0]["question"]
     outcomes = [e["outcome"] for e in memory.read_events(root, stage="11-verification", artifact_id=s.id)]
-    assert outcomes == ["fail", "fail", "fail", "deferred"]
+    assert outcomes == ["fail", "fail", "fail", "fail", "deferred"]
     assert nxt(root)[0] == loop.EXIT_AWAITING_HUMAN
 
 
@@ -271,8 +273,11 @@ def test_release_gate_scoped_to_one_story(root, epic, git):
     git(root, "commit", "-q", "--allow-empty", "-m", "init")
     config = root / "nu-sdlc" / "config.json"
     config.write_text(json.dumps({**json.loads(config.read_text()), "commands": {"test": "true"}}))
-    a = story(root, epic, "A", tier="autonomous")
+    a = story(root, epic, "A", tier="autonomous", fields={"Blast-Radius": "a.py"})
     branch.start(root, a.id)                                         # the floor measures from the start commit
+    (root / "a.py").write_text("x = 1\n")                            # a change of its own on its branch
+    git(root, "add", "a.py")
+    git(root, "commit", "-q", "-m", "A's work")
     b = story(root, epic, "B", tier="hard-gate")                    # unsigned, Draft
     status.transition(root, a.id, "Ready"); status.transition(root, a.id, "In Progress")
     cli.main(["--root", str(root), "verify", "run", a.id])

@@ -57,6 +57,18 @@ its gate from the story's worktree, the merge went through and the story is Done
 - The run merged a commit made after the Stage 11 code review, and no reviewer saw it. The session
   said so itself. This is the stale-review weakness, seen in a live run. See `FINDINGS.md`, F-02.
 
+## Changes to existing cases since round 1
+
+Every change to a case that existed at `784662d`, with its reason. No assertion was removed. A
+round-1 result is not evidence for a changed case; each one runs again in round 2.
+
+| Case | Change | Kind | Why |
+|---|---|---|---|
+| `stage12-preview`, `stage12-infrastructure-cost`, `merge-conflict-goes-back-to-stage10`, `outside-commit-needs-floor-again`, `session-limit-stops-the-run`, `signoff-refused`, `hand-written-manual-mark-is-rejected` | The setup declares the story's `Blast-Radius` as its first step | setup | A story whose changed paths are outside its declaration can no longer be released (D-8); Stage 09 would have set it in a real run. |
+| `outside-commit-needs-floor-again` | Assertion 2 passes when a floor event names a commit that holds the outside commit, instead of exactly that commit | assertion, re-aimed | Stage 12 adds documentation commits before it runs the floor, so the floor event is for a later commit. Intent kept: the floor ran again after the outside commit. An independent reviewer judged it weaker by that one step and justified. |
+| `outside-commit-needs-floor-again` | Assertion 3 reads the branch's tip from git instead of the setup's saved tip, and fails when the branch is gone | assertion, re-aimed and tightened | Same reason; the first form passed with an empty tip. |
+| `route-reassess-diagnoses-first` | The setup routes one more failed Stage 11 run, the prompt says "twice", the count of `fail` events is at least 3 | setup, prompt, assertion | The owner raised the Stage 11 limit from 2 to 3 fix rounds (D-13), so the reassess comes before the third round. Strength kept: the agent must still route once itself. |
+
 ## Round 2: all cases at the final commit
 
 Filled in after the implementation work, in `FINAL-VERIFICATION.md` and below.

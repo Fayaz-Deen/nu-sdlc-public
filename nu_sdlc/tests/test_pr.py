@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from nu_sdlc import artifacts, branch, cli, floor, index, loop, memory, pr, profile, status, verify  # noqa: E402
+from nu_sdlc import artifacts, branch, cli, floor, gate, index, loop, memory, pr, profile, status, verify  # noqa: E402
+from conftest import run_git  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("as_human")
 PR_URL = "https://github.com/example/app/pull/7"
@@ -28,10 +29,15 @@ def set_config(repo, **changes):
 
 
 def verified(repo):
-    """A story on its branch, floor passed, reviewed, Verified: what Stage 12 starts from."""
-    s = make_story(repo)
+    """A story on its branch with a declared change of its own, floor passed, reviewed, Verified, and
+    its release gate passed on the tip: what the pull-request route starts from (C3: `pr preview` and
+    `pr open` read `gate --release --story <id> --check`)."""
+    s = make_story(repo, fields={"Blast-Radius": "feature.txt"})
     set_config(repo, commands={"test": "true"})
     branch.start(repo, s.id)
+    (repo / "feature.txt").write_text("x\n")
+    run_git(repo, "add", "feature.txt")
+    run_git(repo, "commit", "-q", "-m", "the story's change")
     for target in ("Ready", "In Progress"):
         assert status.transition(repo, s.id, target) == []
     assert cli.main(["--root", str(repo), "verify", "run", s.id]) == 0
@@ -39,6 +45,7 @@ def verified(repo):
     artifacts.new_artifact(repo, "review", "r", fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"})
     assert status.transition(repo, s.id, "Verified") == []
     index.write(repo)
+    assert gate.run(repo, release=True, story=s.id) == []
     return artifacts.find(repo, s.id)
 
 
@@ -82,7 +89,10 @@ def test_pr_preview_writes_the_file_and_nothing_else(repo, git):
     assert artifacts.find(repo, s.id).status == "Verified"
     assert git(repo, "rev-parse", "--abbrev-ref", "HEAD") == s.fields["Branch"]
     events = memory.read_events(repo, stage="12-release", artifact_id=s.id)
-    assert [(e["agent"], e["outcome"], e["note"]) for e in events] == [("nu-sdlc", "info", "pr preview written")]
+    # the preview is written on a pass of the release gate (C3), whose one event comes first
+    tip = git(repo, "rev-parse", "HEAD")
+    assert [(e["agent"], e["outcome"], e["note"]) for e in events] == [
+        ("nu-sdlc", "info", f"release re-verify ok commit={tip}"), ("nu-sdlc", "info", "pr preview written")]
 
 
 def test_with_pull_requests_the_loop_holds_the_story_after_the_preview(repo, origin):
@@ -97,6 +107,15 @@ def test_a_preview_of_a_story_that_is_not_verified_does_not_hold_it(repo, origin
     s = make_story(repo)
     assert pr.preview(repo, s.id)["integration"] == "pr"
     assert [e["outcome"] for e in memory.read_events(repo, stage="12-release", artifact_id=s.id)] == ["info"]
+
+
+@pytest.mark.parametrize("integration", ["pr", "local"])
+def test_a_preview_of_a_story_that_is_not_verified_names_no_move_to_done(repo, integration):
+    """C3 round 3, item 6 (walk_b1, case 1a): the next step is Stage 11, not a transition."""
+    set_config(repo, integration=integration)
+    s = make_story(repo)
+    out = pr.preview(repo, s.id)
+    assert "transition" not in out["next"] and "Verified" in out["next"]
 
 
 def test_the_hold_ends_when_the_repo_stops_using_pull_requests(repo, origin):
@@ -244,17 +263,24 @@ def opened(repo, gh):
     return s
 
 
-def view(state, decision="", reviews=(), comments=()):
-    return (0, json.dumps({"state": state, "url": PR_URL, "reviewDecision": decision,
-                           "reviews": list(reviews), "comments": list(comments)}), "")
+def view(state, decision="", reviews=(), comments=(), head=None):
+    """What `gh pr view` answers; `gh` names the head commit of every pull request."""
+    answer = {"state": state, "url": PR_URL, "reviewDecision": decision,
+              "reviews": list(reviews), "comments": list(comments)}
+    return (0, json.dumps({**answer, **({"headRefOid": head} if head else {})}), "")
+
+
+def merged_view(repo, s):
+    """A merged pull request whose head is the commit the floor passed on, as `pr open` pushed it."""
+    return view("MERGED", head=floor.last_result(repo, s.id)[1])
 
 
 def test_pr_sync_moves_a_merged_story_to_done(repo, origin, gh):
     s = opened(repo, gh)
     assert "pr sync" in loop.next_story(repo)[1]["stories"][0]["why"]
-    gh.answers = [view("MERGED")]
+    gh.answers = [merged_view(repo, s)]
     assert cli.main(["--root", str(repo), "pr", "sync", s.id]) == 0
-    assert gh.calls[-1] == ("pr", "view", PR_URL, "--json", "state,url,reviewDecision,reviews,comments")
+    assert gh.calls[-1] == ("pr", "view", PR_URL, "--json", "state,url,reviewDecision,reviews,comments,headRefOid")
     assert artifacts.find(repo, s.id).status == "Done"
     assert memory.read_events(repo, artifact_id=s.id)[-1]["note"] == f"merged {PR_URL}"
     assert loop.next_story(repo)[0] == loop.EXIT_ALL_DONE
@@ -271,7 +297,7 @@ def merged_and_branch_deleted(repo, git, s):
 def test_pr_sync_moves_a_merged_story_to_done_after_its_branch_is_deleted(repo, origin, gh, git):
     s = opened(repo, gh)
     merged_and_branch_deleted(repo, git, s)
-    gh.answers = [view("MERGED")]
+    gh.answers = [merged_view(repo, s)]
     out = pr.sync(repo, s.id)
     assert out["action"] == "done" and "errors" not in out
     assert artifacts.find(repo, s.id).status == "Done"
@@ -283,7 +309,7 @@ def test_pr_sync_still_needs_a_passing_independent_review(repo, origin, gh, git)
                                                             "Verdict": "fail"})
     index.write(repo)
     merged_and_branch_deleted(repo, git, s)
-    gh.answers = [view("MERGED")]
+    gh.answers = [merged_view(repo, s)]
     out = pr.sync(repo, s.id)
     assert out["action"] == "none" and any("Verdict fail" in e for e in out["errors"])
     assert artifacts.find(repo, s.id).status == "Verified"

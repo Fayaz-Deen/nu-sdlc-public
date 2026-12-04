@@ -13,7 +13,13 @@
      defaults in artifacts.load_config). A sensitive path raises an autonomous story to
      async-review. For a story of an `Origin: quick` epic a not-quick path fails the floor and
      defers one decision, until a human resolves it as "a human accepts it as quick".
-  5. logs the result with the commit id.
+  5. logs the measured paths the story's Blast-Radius does not cover (`undeclared: ...`), and fails
+     on a late overlap: a running story whose branch started first changes the same paths, or a
+     merged one this branch is not rebased on.
+  6. logs the result with the commit id.
+
+The diff of steps 2 to 4 starts at the merge base of the base branch and the story's commit, the
+point gitio.measure measures from, so after a rebase other stories' merged work is not counted.
 
 The floor runs only on the story's branch, and only after `nu-sdlc branch start` logged the start
 commit: without it there is no diff to check. The ledger event is the record; the story's
@@ -33,7 +39,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from . import artifacts, decisions, gitio, index, memory, profile, scan, tier
+from . import artifacts, decisions, gitio, index, memory, paths, profile, scan, tier
 from .branch import recorded_start
 
 STAGE = "11-verification"
@@ -176,6 +182,23 @@ def _diff_problem(root: Path, base: str | None) -> str | None:
     return None
 
 
+def _path_problems(root: Path, story: artifacts.Artifact, base_branch: str | None) -> list[str]:
+    """Logs the measured paths the Blast-Radius does not cover (a fact, not a failure: the release
+    gate refuses them), and fails on a late overlap: a running story that started first changes the
+    same paths, or a merged one that this branch is not rebased on."""
+    from . import release
+    out, _ = release.undeclared(root, story)
+    if out:
+        memory.log_event(root, STAGE, AGENT, story.id, "info", note="undeclared: " + ", ".join(out))
+    stories = artifacts.load_all(root, "story")
+    cache: dict = {}
+    reasons = [f"overlap with {oid}, whose branch started first: wait until {oid} is merged, then rebase on "
+               f"{base_branch or 'the base branch'}" for oid in paths.late_overlaps(root, story, stories, cache)]
+    reasons += [f"rebase on {base_branch}: {oid} changed the same paths and is merged, and this branch does not hold it"
+                for oid in paths.unrebased_overlaps(root, story, stories, cache)]
+    return reasons
+
+
 def run(root: Path, story_id: str) -> dict[str, Any]:
     root = Path(root)
     story = artifacts.find(root, story_id)
@@ -205,23 +228,30 @@ def run(root: Path, story_id: str) -> dict[str, Any]:
     sensitive: list[str] = []
     not_quick: list[str] = []
     cfg = artifacts.load_config(root)
+    fork = None
     if base and gitio.is_ancestor(root, base):
-        changed = gitio.changed_files(root, base)
+        # the story's own changes: from the merge base with the base branch, so a rebase or a merge of
+        # the base never counts other stories' work (gitio.measure measures from the same commit)
+        b = prof["base_branch"]
+        fork = gitio.fork_point(root, f"refs/heads/{b}", "HEAD", base) if b and gitio.branch_exists(root, b) else base
+        changed = gitio.changed_files(root, fork) if fork else None
         if changed is None:
             problem = problem or f"cannot read the diff from start commit {base[:7]}"
         else:
             secrets = scan.secrets_in(root, [root / path for status, path in changed if status != "D"])
-            findings = guard(root, base, changed, prof["commands"])
-            paths = [path for _, path in changed]
-            sensitive = matching(paths, cfg["sensitive_paths"])
+            findings = guard(root, fork, changed, prof["commands"])
+            changed_paths = [path for _, path in changed]
+            sensitive = matching(changed_paths, cfg["sensitive_paths"])
             epic = next((e for e in artifacts.load_all(root, "epic") if e.id == story.fields.get("Epic")), None)
             if epic is not None and epic.fields.get("Origin") == "quick":
-                not_quick = matching(paths, cfg["not_quick_paths"])
+                not_quick = matching(changed_paths, cfg["not_quick_paths"])
 
     reasons = [f"{c['check']} failed" for c in checks if c["state"] == "fail"]
     if "test" not in prof["commands"]:
         reasons.append("no test command; a human sets `commands.test` in the profile to a command, or to null to switch the check off")
     reasons += secrets + ([problem] if problem else [])
+    if start:
+        reasons += _path_problems(root, story, prof["base_branch"])
     if not_quick and not _accepted_as_quick(root, story_id):
         reasons.append("not quick: " + ", ".join(not_quick))
         decisions.defer(root, story_id, NOT_QUICK_QUESTION, NOT_QUICK_OPTIONS, asked_by="nu-sdlc verify floor")

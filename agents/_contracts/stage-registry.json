@@ -43,7 +43,7 @@
     "08-dependencies": {"on_fail": "nu-architect", "max_retries": 1},
     "09-planning": {"on_fail": "nu-architect", "max_retries": 1},
     "10-implementation": {"on_fail": "nu-developer", "max_retries": 2, "reassess": "nu-tech-lead"},
-    "11-verification": {"on_fail": "nu-developer", "max_retries": 2, "reassess": "nu-code-reviewer"},
+    "11-verification": {"on_fail": "nu-developer", "max_retries": 3, "reassess": "nu-code-reviewer"},
     "12-release": {"on_fail": "nu-release-agent", "max_retries": 1},
     "13-observe": {"on_new_work_item": "nu-prd-creator"},
     "discover": {"on_fail": "nu-product-manager", "max_retries": 1},

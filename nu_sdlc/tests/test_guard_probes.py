@@ -42,6 +42,59 @@ def test_push_and_merge_by_another_spelling_are_outward(cmd):
 
 
 @pytest.mark.parametrize("cmd", [
+    "git remote add origin git@github.com:o/r.git",            # C3 review, probe p6: a remote flips `integration`
+    "git remote remove origin",
+    "git remote rm origin",
+    "git remote rename origin upstream",
+    "git remote set-url origin /tmp/elsewhere.git",
+    "git remote set-head origin main",
+    "git -C /tmp/product remote remove origin",
+    "git remote -v add up x",
+])
+def test_changing_a_git_remote_is_refused(cmd):
+    rc, reason = verdict("Bash", {"command": cmd})
+    assert rc == 2 and "remote" in reason
+
+
+@pytest.mark.parametrize("cmd", ["git remote", "git remote -v", "git remote show origin", "git remote get-url origin"])
+def test_reading_the_git_remotes_stays_allowed(cmd):
+    assert verdict("Bash", {"command": cmd}) == (0, "")
+
+
+@pytest.mark.parametrize("cmd", [                               # C3 round 2, item 2 (attack c6)
+    "git config remote.origin.url /tmp/x.git",
+    "git config --add remote.origin.url /tmp/x.git",
+    "git config --unset remote.origin.url",
+    "git config --unset-all remote.origin.url",
+    "git config --local --replace-all remote.origin.url ../x",
+    "git config --rename-section remote.origin remote.old",
+    "git config --remove-section remote.origin",
+    "git config set remote.origin.url /tmp/x.git",
+    "git config --file .git/../.git/conf remote.origin.url x",
+    "git -C /tmp/product config remote.origin.pushurl x",
+    'git "remote" add origin x',
+    "git 'config' remote.origin.url x",
+])
+def test_writing_a_remote_by_git_config_or_a_quoted_verb_is_refused(cmd):
+    rc, reason = verdict("Bash", {"command": cmd})
+    assert rc == 2 and "remote" in reason
+
+
+@pytest.mark.parametrize("cmd", ["git config remote.origin.url", "git config --get remote.origin.url",
+                                 "git config --get-regexp remote", "git config user.name t", "git -c remote.x.url=y status"])
+def test_reading_a_remote_from_git_config_stays_allowed(cmd):
+    assert verdict("Bash", {"command": cmd}) == (0, "")
+
+
+def test_a_hand_edit_of_the_blast_radius_is_refused():
+    """Item 4 (attack b4): the field changes only through `nu-sdlc field`, which logs it."""
+    story = f"{PRODUCT}/nu-sdlc/stories/US-0000000000AB-x.md"
+    rc, reason = verdict("Edit", {"file_path": story, "old_string": "> **Blast-Radius:** a/",
+                                  "new_string": "> **Blast-Radius:** *"})
+    assert rc == 2 and "Blast-Radius" in reason
+
+
+@pytest.mark.parametrize("cmd", [
     # a commit or a merge on the host without a push (security review, 2026-12-04)
     "gh api -X PUT repos/o/r/contents/src/app.py -f message=m -f content=eA== -f branch=main",
     "gh api --method PATCH repos/o/r/git/refs/heads/main -f sha=abc -F force=true",

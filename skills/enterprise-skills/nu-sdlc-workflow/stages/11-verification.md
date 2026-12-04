@@ -21,6 +21,12 @@ branch: run `nu-sdlc branch start <US-id>` and try again.
   then go back to `nu-sdlc next`.
 - **FAIL with the reason `not quick`** is not routed: the floor has already deferred one decision on
   the story; go back to `nu-sdlc next`, which holds the story for the human.
+- **FAIL with the reason `overlap with <US-id>`** is not routed: a story whose branch started first
+  changes the same paths. `nu-sdlc log 11-verification nu-qa-reviewer <US-id> deferred --note
+  "<reason>"` and go back to `nu-sdlc next`, which holds this story until the other is merged.
+  **FAIL with the reason `rebase on <base>`** (the other story is merged now):
+  `nu-sdlc route 10-implementation <US-id> --note "<reason>"`; the developer rebases the branch on
+  the base branch, and Stage 11 runs again.
 - **A test guard finding** (a deleted test file, a skip marker added in a test file, a changed
   file under `.github/workflows/`, a changed `Makefile` or changed `scripts` in `package.json` when a
   check command runs them) does not fail the floor. The command has already raised the

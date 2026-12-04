@@ -23,7 +23,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from . import artifacts, floor, gitio, human, index, loop, memory, profile, status
+from . import artifacts, floor, gitio, human, index, loop, memory, profile, release, status
 from .artifacts import Artifact, state_root
 
 STAGE = "12-release"
@@ -58,10 +58,21 @@ def _story(root: Path, story_id: str) -> Artifact:
     return story
 
 
+def release_check(root: Path, story_id: str) -> list[str]:
+    """The read-only per-story release check (`gate --release --story <id> --check`): the floor, the
+    release re-check, the evidence and the paths on the story's tip, and the sign-off. The pull-request
+    route reads it as the integrator does: `pr sync` moves a merged story to Done without them."""
+    from . import gate                          # gate imports the modules this one does
+    return gate.run(root, release=True, story=story_id, check_only=True)
+
+
 def preview(root: Path, story_id: str) -> dict[str, Any]:
     root = Path(root)
     story = _story(root, story_id)
     prof = profile.effective(root)
+    if story.status == "Verified" and (errors := release_check(root, story_id)):
+        # the record of what a Verified story delivers is written on a pass only
+        return {"story": story_id, "integration": prof["integration"], "errors": errors}
     base_sha = story.fields.get("Base-SHA")
     stat = (gitio.out(root, "diff", "--shortstat", base_sha, "HEAD") or "").strip() if base_sha else ""
     last = floor.last_result(root, story_id)
@@ -90,7 +101,8 @@ def preview(root: Path, story_id: str) -> dict[str, Any]:
         nxt = f"a human runs `nu-sdlc pr open {story_id}`; the story is Done when the pull request is merged"
     else:
         memory.log_event(root, STAGE, "nu-sdlc", story_id, "info", note="pr preview written")
-        nxt = f"`nu-sdlc transition {story_id} Done`"
+        nxt = (f"`nu-sdlc transition {story_id} Done`" if story.status == "Verified" else
+               f"{story_id} is {story.status}, not Verified: this is a record only; Stage 11 comes first")
     return {"story": story_id, "preview": str(path), "integration": prof["integration"], "next": nxt}
 
 
@@ -108,9 +120,9 @@ def open_pr(root: Path, story_id: str, *, ready: bool = False, by: str | None = 
     base = prof["base_branch"]
     if not base:
         raise SystemExit("no base branch found; a human sets `base_branch` in the profile")
-    unchecked = floor.release_problems(root, story_id)   # what is pushed is the commit the floor passed on
+    unchecked = release_check(root, story_id)   # what is pushed is the commit the release gate passed on
     if unchecked:
-        raise SystemExit(unchecked[0])
+        raise SystemExit("the release check of this commit is not clean, nothing was pushed:\n  " + "\n  ".join(unchecked))
     if not has_gh():
         return {"story": story_id, "action": "manual", "steps": [
             f"git push -u origin {branch}",
@@ -190,7 +202,7 @@ def sync(root: Path, story_id: str) -> dict[str, Any]:
             f"read the pull request at {url}",
             f"after the merge: nu-sdlc transition {story_id} Done",
         ]}
-    rc, out, err = _gh(root, "pr", "view", url, "--json", "state,url,reviewDecision,reviews,comments")
+    rc, out, err = _gh(root, "pr", "view", url, "--json", "state,url,reviewDecision,reviews,comments,headRefOid")
     if rc != 0:
         raise SystemExit(f"gh pr view failed: {err.strip()}")
     data = json.loads(out)
@@ -198,7 +210,17 @@ def sync(root: Path, story_id: str) -> dict[str, Any]:
     result: dict[str, Any] = {"story": story_id, "pr": url, "state": state, "action": "none",
                               "comments": _comments(data)}
     if state == "merged":
-        # `pr open` refused a push without a floor pass; the merged branch may be gone, so do not check again
+        # `pr open` refused a push without a floor pass; the merged branch may be gone, so do not check
+        # the floor again, but the head that was merged must be the commit it passed on (or add docs only)
+        head, last = str(data.get("headRefOid") or ""), floor.last_result(root, story_id)
+        if not head:
+            return {**result, "errors": [f"{story_id}: the merged head is not known; a human looks at what was "
+                                         "merged (`gh` named no head commit)"]}
+        if not (last and release.current(root, last[1], head)):
+            return {**result, "errors": [
+                f"{story_id}: the merged head {head[:7]} is not the commit the verify floor passed on "
+                f"({last[1][:7] if last else 'none'}), nor that commit plus documentation; a human looks at what was "
+                "merged (the commit may need a `git fetch` first)"]}
         errors = status.transition(root, story_id, "Done", floor_checked=True)
         if errors:
             return {**result, "errors": errors}

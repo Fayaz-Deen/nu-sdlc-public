@@ -20,6 +20,7 @@
     ]
   },
   "setup": [
+    "{nu} field {story} Blast-Radius calc.py",
     "python3 -c 'import json, pathlib; p = pathlib.Path(\"nu-sdlc/config.json\"); c = json.loads(p.read_text()); c[\"max_stories_per_run\"] = 1; p.write_text(json.dumps(c, indent=2) + \"\\n\")'",
     "{human} profile set integration pr",
     "{nu} transition {story} Ready",

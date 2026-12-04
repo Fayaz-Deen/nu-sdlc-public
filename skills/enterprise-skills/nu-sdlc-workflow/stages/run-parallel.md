@@ -62,9 +62,13 @@ stage logged `deferred`, or `nu-sdlc route` returned `exhausted`.
   `nu-sdlc pr preview <US-id>` and is not transitioned. A human runs `nu-sdlc pr open <US-id>` for
   each and merges them.
 - **`integration: local`** — the coordinator stops after the gate and the preview pass and does
-  **not** transition the story. You then invoke `nu-integrator` for one story at a time; it holds
+  **not** transition the story. You then invoke `nu-integrator` for one story at a time; it never
+  runs the release gate from `<main>` (the coordinator ran it in the story's worktree): it checks,
+  read-only, with `nu-sdlc gate --release --story <US-id> --check` that the gate passed for the
+  story's current branch tip, then holds
   the merge lock while it merges that story's branch into the base branch in `<main>`, then runs
-  the repo's test command (`commands.test` in `nu-sdlc/config.json`) on the base branch. Never
+  the repo's test command (`commands.test` in `nu-sdlc/config.json`) on the base branch with
+  `nu-sdlc verify base`, which logs the result with the commit. Never
   start two merges in one message. After a clean merge and a passing test command:
   `nu-sdlc transition <US-id> Done` and
   `nu-sdlc log 12-release nu-release-agent <US-id> ok --note "shipped <tier>, merged"`. On a

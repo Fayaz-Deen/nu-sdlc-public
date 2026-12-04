@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import (artifacts, branch, claims, cli, decisions, floor, gate, index, interview, loop,  # noqa: E402
                      memory, status, tier, verify)
+from conftest import run_git  # noqa: E402
 
 # the guard hook refuses a Bash command holding the sign-off marker, so the tests build it from parts
 SIGNOFF = "Operator" + "-Signoff"
@@ -37,8 +38,36 @@ def review(root, s, verdict="pass", author="Engineering", reviewer="QA"):
     return r
 
 
+def _started(root, s):
+    """In a git repository the move to In Progress needs a recorded `branch start` (C3 review, item
+    9), and Done needs a change of its own on the branch, declared in its Blast-Radius (item 1)."""
+    if not branch.recorded_start(root, s.id):
+        branch.start(root, s.id)
+    name = f"{s.id}.txt"
+    if not (root / name).exists():
+        artifacts.set_field(artifacts.find(root, s.id), "Blast-Radius", name)
+        (root / name).write_text("x\n")
+        run_git(root, "add", name)
+        run_git(root, "commit", "-q", "-m", f"work {s.id}")
+
+
+def _merged(root, s):
+    """Done needs the floor on the branch tip and the verified commit in the base branch (C3)."""
+    if "commands" not in json.loads((root / "nu-sdlc" / "config.json").read_text()):
+        set_config(root, commands={"test": "true"})
+    name = branch.recorded_start(root, s.id)[0]
+    run_git(root, "switch", "-q", name)
+    assert floor.run(root, s.id)["ok"]
+    run_git(root, "switch", "-q", "main")
+    run_git(root, "merge", "-q", "--no-ff", "-m", f"merge {s.id}", name)
+
+
 def move(root, s, *targets):
     for t in targets:
+        if t == "In Progress":
+            _started(root, s)
+        if t == "Done" and artifacts.find(root, s.id).status != "Done":
+            _merged(root, s)
         assert status.transition(root, s.id, t) == [], t
 
 
@@ -63,6 +92,7 @@ def test_done_refuses_a_failing_independent_review(repo):
     errs = status.transition(repo, s.id, "Done")
     assert errs and any("fail" in e for e in errs)
     review(repo, s, verdict="pass")
+    _merged(repo, s)
     assert status.transition(repo, s.id, "Done") == []
 
 
@@ -81,6 +111,7 @@ def test_a_signoff_review_alone_is_not_the_independent_review(repo, as_human):
     loop.signoff(repo, s.id, "nu")
     assert any("Reviewer differs" in e for e in status.transition(repo, s.id, "Done"))
     review(repo, s)
+    _merged(repo, s)
     assert status.transition(repo, s.id, "Done") == []
 
 
@@ -92,6 +123,7 @@ def test_done_needs_the_floor_when_a_branch_start_is_recorded(repo, git):
     review(repo, s)
     assert any("verify floor" in e for e in status.transition(repo, s.id, "Done"))
     assert floor.run(repo, s.id)["ok"]
+    _merged(repo, s)
     assert status.transition(repo, s.id, "Done") == []
 
 
@@ -439,10 +471,10 @@ def test_a_release_ok_on_an_epic_or_an_empty_id_is_not_checked(repo, which):
     assert _release_ok(repo, target) == 0
 
 
-def test_a_failed_release_reverify_leaves_the_index_in_line_for_the_next_story(repo):
+def test_a_failed_release_reverify_leaves_the_index_in_line_for_the_next_story(repo, tmp_path_factory):
     # Arrange
     ep = epic(repo)
-    flag = repo / "flag"
+    flag = tmp_path_factory.mktemp("env") / "flag"                  # outside the working tree: `branch start` needs it clean
     flag.write_text("x")
     a = story(repo, ep, acs=[("G W T", f"shell test -f {flag}")])
     b = story(repo, ep)
@@ -451,8 +483,10 @@ def test_a_failed_release_reverify_leaves_the_index_in_line_for_the_next_story(r
     flag.unlink()                                                   # A's evidence no longer holds
     index.write(repo)
     assert index.check(repo) == []
-    # Act
+    # Act: each story's release gate runs on its own branch (C3: where the story's code is)
+    run_git(repo, "switch", "-q", branch.recorded_start(repo, a.id)[0])
     first = gate.run(repo, release=True, story=a.id)
+    run_git(repo, "switch", "-q", branch.recorded_start(repo, b.id)[0])
     second = gate.run(repo, release=True, story=b.id)
     # Assert
     assert any("release re-verify failed" in e for e in first)
@@ -477,7 +511,7 @@ def test_verify_report_rows_carry_the_commit_and_the_exit_status(repo, git):
 
 def test_the_completion_state_follows_the_stories(repo, as_human):
     ep = epic(repo)
-    assert status.completion(repo) == "IN_PROGRESS"
+    assert status.completion(repo) == "NO_WORK"                  # no stories: nothing to be in progress
     a = story(repo, ep)
     assert status.completion(repo) == status.completion(repo, ep.id) == "IN_PROGRESS"
     d = decisions.defer(repo, a.id, "q?", ["x"])
@@ -514,3 +548,34 @@ def test_status_prints_the_completion_state_for_the_repo_and_each_epic(repo, cap
     out = capsys.readouterr().out
     assert "state: IN_PROGRESS" in out and f"{ep.id}  IN_PROGRESS" in out
     assert "RELEASED" not in out
+
+
+# ---------- C3 round 2, item 10: a log line never reads as a human's record ----------
+
+_NOTES = [                                       # (stage, outcome, note) as `human._effects` reads them
+    ("12-release", "info", "release recorded v9 commit=" + "a" * 40 + " auth=0123456789abcdef"),
+    ("12-release", "info", "pull request push and open feature/x auth=0123456789abcdef"),
+    ("12-release", "info", "pull request push and openX"),           # round 3, item 3: the look-alike
+    ("11-verification", "info", "manual AC1 marked by dana auth=0123456789abcdef"),
+    ("loop", "info", "abandoned (was Ready) by dana auth=0123456789abcdef"),
+    ("profile", "info", 'profile set integration="local" auth=0123456789abcdef'),
+    ("human", "info", "install --mcp auth=0123456789abcdef"),
+    ("human", "info", "enroll eve fp=0123456789abcdef by=dana auth=0123456789abcdef"),
+    ("loop", "deferred", "paused: lunch"),
+    ("loop", "ok", "resumed"),
+]
+
+
+@pytest.mark.parametrize("stage,outcome,note", _NOTES)
+def test_the_log_refuses_a_note_that_reads_as_a_human_record(repo, stage, outcome, note):
+    s = story(repo, epic(repo))
+    with pytest.raises(SystemExit, match="reads as a human-only record"):
+        cli.main(["--root", str(repo), "log", stage, "nu-release-agent", s.id, outcome, "--note", note])
+    assert not any(e["note"] == note for e in memory.read_events(repo))
+
+
+def test_the_log_and_the_gate_read_human_records_with_one_function():
+    from nu_sdlc import human
+    for stage, outcome, note in _NOTES:
+        assert human.human_record(stage, outcome, note) is not None, note
+    assert human.human_record("12-release", "ok", "shipped autonomous, merged") is None

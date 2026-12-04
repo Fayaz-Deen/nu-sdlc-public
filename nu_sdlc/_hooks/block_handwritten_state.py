@@ -28,7 +28,7 @@ Blocked, in order of precedence:
                  `nu-sdlc profile set`, `nu-sdlc pr open`,
                  `nu-sdlc transition <id> Abandoned`, `nu-sdlc human enroll`,
                  `nu-sdlc human audit`, `nu-sdlc install` with `--assets`,
-                 `--mcp`, `--user` or `--progress`, and any
+                 `--mcp`, `--user` or `--progress`, `nu-sdlc release record`, and any
                  text writing an `Operator-Signoff:` line -- including via
                  `nu-sdlc new review --body`. The human runs these in a
                  terminal, not through an agent. (AGENTS.md rules 5, 7.)
@@ -47,6 +47,30 @@ Blocked, in order of precedence:
                  and opens the pull request with `nu-sdlc pr open`; a human
                  merges it. Only branch protection on the host stops a push
                  by another route.
+  remote         `git remote` with add, remove, rm, rename, set-url or
+                 set-head, and a `git config` write to a `remote.*` key (a
+                 value, --add, --unset, --unset-all, --replace-all,
+                 --rename-section, --remove-section, `config set|unset`);
+                 the verb is read the shell's way, so `git "remote" add`
+                 counts. The remote decides `integration` and where a push
+                 goes. A seatbelt: a script or an edit of git's config by
+                 another route is not read here; the CLI keeps a story that
+                 started under `pr`, or has a pull request on record, on
+                 `pr sync` whatever the remote says now.
+  merge          `git merge`, or `git pull` of a local ref (`pull . <ref>`,
+                 `pull <path> <ref>`), while the checkout is on the base
+                 branch, unless every branch it names is a story's recorded
+                 branch whose read-only release check (`gate --release
+                 --story <id> --check`) is clean. Judged as if on the base
+                 branch when the same command also switches or checks out a
+                 branch, runs `cd`, a subshell, `sh -c`, `eval`, `-C`,
+                 `--git-dir` or `--work-tree`, or when the place it runs
+                 cannot be told. The base branch itself (or `origin/<base>`)
+                 passes in every form: that moves a story's branch. `--abort`,
+                 `--continue`, `--quit` and a plain merge on a story's branch
+                 pass. A seatbelt, not the boundary: `cherry-pick`, `rebase`,
+                 `reset`, `branch -f`, `update-ref`, `fetch . a:b`, a plain
+                 commit on the base branch or a script still move it unread.
   self-modify    Writes to .claude/settings*.json, .claude/agents/,
                  .claude/skills/, .claude/hooks/, .mcp.json, or an installed
                  nu_sdlc under site-packages -- an agent may not change its own
@@ -90,7 +114,8 @@ _TIER_ORDER = {"autonomous": 0, "async-review": 1, "hard-gate": 2}
 
 _PROTECTED = re.compile(r"(?:\*\*)?(Status|Verified|Operator-Signoff):(?:\*\*)?")
 _SIGNOFF = re.compile(r"Operator-Signoff:")
-_DELIVERY_FIELD = re.compile(r"\*\*(?:Branch|Base-SHA|PR|Origin):\*\*")   # bold only: a story body may say "PR:"
+# bold only: a story body may say "PR:". Blast-Radius changes through `nu-sdlc field`, which logs it
+_DELIVERY_FIELD = re.compile(r"\*\*(?:Branch|Base-SHA|PR|Origin|Blast-Radius):\*\*")
 # a python that runs the reply counter: the hook module itself, or a call in `-c` / a heredoc.
 # A test run or a grep that only names it passes.
 _REPLY_COUNT = re.compile(
@@ -114,6 +139,7 @@ _ARG = r"(?:'[^']*'|\"[^\"]*\"|\S+)"   # one shell word, quoted or not
 _HUMAN_ONLY_CLI = re.compile(   # any python, `nu_sdlc.cli`, and `--root <path>` before the verb
     r"(?:python[\d.]*\s+(?:-\w+\s+)*-m\s+nu_sdlc(?:\.cli)?|\bnu-sdlc)(?:\s+--root(?:=|\s+)" + _ARG + r")*"
     r"\s+(?:decision\s+resolve|verify\s+mark|signoff|pause|resume|profile\s+set|pr\s+open|human\s+(?:enroll|audit)"
+    r"|release\s+record"
     r"|install\b[^;&|\n]*?\s--(?:assets|mcp|user|progress)\b"
     r"|transition\s+" + _ARG + r"\s+[\"']?Abandoned\b)"
 )
@@ -130,6 +156,11 @@ _OUTWARD = re.compile(          # any git option may stand before `push`
     # the GraphQL API: a mutation that opens or merges a pull request, commits, or writes a ref
     r"|\bgh\s+api\s+graphql\b[^;&|\n]*\b(?:createPullRequest|mergePullRequest|enablePullRequestAutoMerge"
     r"|markPullRequestReadyForReview|createRef|updateRef|updateRefs|createCommitOnBranch|mergeBranch)\b"
+)
+# a change of a git remote: the remote decides `integration` (pr or local) and where a push goes
+_REMOTE_CHANGE = re.compile(
+    r"\bgit(?:\s+(?:-[cC]\s+" + _ARG + r"|--?[\w-]+(?:=" + _ARG + r")?))*\s+remote(?:\s+-\S+)*"
+    r"\s+(?:add|remove|rm|rename|set-url|set-head)\b"
 )
 # a command that is `git ... commit` (any git option before the verb, as for push)
 _COMMIT = re.compile(r"(?:\w+=\S*\s+)*git(?:\s+(?:-[cC]\s+" + _ARG + r"|--?[\w-]+(?:=" + _ARG + r")?))*\s+commit\b")
@@ -281,7 +312,7 @@ def _touches_protected_unsafely(cmd: str, path_re: re.Pattern) -> bool:
 
 R_HUMAN_ONLY = ("Human-only action: decision resolve, verify mark, signoff, pause, resume, profile set, pr open, "
                 "transition <id> Abandoned, human enroll, human audit, install with --assets, --mcp, --user or "
-                "--progress, and any "
+                "--progress, release record, and any "
                 "`Operator-Signoff:` line are done by a human in a terminal, never by an agent "
                 "(AGENTS.md rules 5 and 7): the CLI asks for the human's passphrase at a terminal. Defer with "
                 "`nu-sdlc decision defer` and continue on other work.")
@@ -290,9 +321,15 @@ R_DESTRUCTIVE = ("Destructive command blocked: force-push, hard reset, discardin
 R_OUTWARD = ("Outward action blocked: an agent does not push a branch and does not open, merge or mark ready a "
              "pull request. Write the record with `nu-sdlc pr preview <US-id>` and stop; a human runs "
              "`nu-sdlc pr open <US-id>` in a terminal.")
+R_REMOTE = ("An agent does not add, remove, rename or repoint a git remote: the remote decides whether "
+            "stories merge through pull requests (`integration`) and where a push goes. A human changes it.")
 R_DELIVERY = ("The Branch, Base-SHA and PR header fields are written only by `nu-sdlc branch start` and the "
-              "pull request commands, and Origin only by `nu-sdlc new --field` and `nu-sdlc adopt`, never by "
-              "hand. The verify floor, `nu-sdlc pr sync` and the interview gate trust them.")
+              "pull request commands, Origin only by `nu-sdlc new --field` and `nu-sdlc adopt`, and Blast-Radius "
+              "only by `nu-sdlc new --field` and `nu-sdlc field` (which logs the change), never by hand. The "
+              "verify floor, `nu-sdlc pr sync`, the interview gate and the release gate trust them.")
+R_MERGE = ("An agent merges into the base branch only as the integrator does: a story's recorded branch whose "
+           "release gate passed on its tip (`nu-sdlc gate --release --story <US-id> --check`). Any other merge "
+           "onto the base branch is a human's.")
 R_SESSION_MARKER = ("A nu-sdlc command does not run with CLAUDECODE or NU_SDLC_HUMAN_STORE set, cleared or changed "
                     "in the same command. Neither makes a process a human: a human-only command asks for the "
                     "human's passphrase at a terminal.")
@@ -319,19 +356,219 @@ R_GATE = ("The gate fails, so the commit is refused (AGENTS.md rule 1: the gate 
           "Run `nu-sdlc gate`, fix what it reports, and commit again. First violations:")
 
 
+_GIT_ARG_OPTS = ("-c", "-C", "--git-dir", "--work-tree", "--namespace")
+_WRAPPERS = ("sudo", "env", "time", "nice", "command", "exec")
+
+
+def _git_call(seg: str) -> tuple[str, list[str], str | None] | None:
+    """(verb, its arguments, the `-C` folder) when the segment runs git, words read the shell's way
+    (so `git "remote" add` is `remote`); else None."""
+    import shlex
+    try:
+        toks = shlex.split(seg)
+    except ValueError:
+        toks = seg.split()
+    i = 0
+    while i < len(toks) and (toks[i] in _WRAPPERS or re.match(r"^[A-Za-z_]\w*=", toks[i])):
+        i += 1
+    if i >= len(toks) or toks[i].rsplit("/", 1)[-1] != "git":
+        return None
+    i, cdir = i + 1, None
+    while i < len(toks) and toks[i].startswith("-"):
+        if toks[i] in _GIT_ARG_OPTS:
+            cdir = toks[i + 1] if toks[i] == "-C" and i + 1 < len(toks) else cdir
+            i += 2
+        else:
+            i += 1
+    return (toks[i], toks[i + 1:], cdir) if i < len(toks) else None
+
+
+_CONFIG_WRITES = ("--add", "--unset", "--unset-all", "--replace-all", "--rename-section", "--remove-section")
+_CONFIG_WRITE_VERBS = ("set", "unset", "rename-section", "remove-section")      # `git config set ...`, git 2.46+
+_CONFIG_ARG_OPTS = ("-f", "--file", "--blob", "--type", "--default", "--comment", "-t")
+
+
+def _changes_remote(verb: str, args: list[str]) -> bool:
+    """`git remote add|remove|rm|rename|set-url|set-head`, or a `git config` write to a `remote.*` key."""
+    if verb == "remote":
+        return next((a for a in args if not a.startswith("-")), "") in ("add", "remove", "rm", "rename",
+                                                                         "set-url", "set-head")
+    if verb != "config":
+        return False
+    write, words, skip = False, [], False
+    for a in args:
+        if skip:
+            skip = False
+        elif a in _CONFIG_WRITES:
+            write = True
+        elif a in _CONFIG_ARG_OPTS:
+            skip = True
+        elif not a.startswith("-"):
+            words.append(a)
+    if words and words[0] in _CONFIG_WRITE_VERBS:
+        write, words = True, words[1:]
+    return bool(words) and words[0].lower().startswith("remote.") and (write or len(words) >= 2)
+
+
+def _remote_change(cmd: str) -> bool:
+    return any((call := _git_call(seg)) and _changes_remote(call[0], call[1]) for seg in _segments(cmd))
+
+
+_MERGE_ARG_OPTS = ("-m", "-F", "-s", "-X", "--strategy", "--strategy-option", "--file", "--message", "--into-name",
+                   "--cleanup")
+
+
+# a `git merge` or `git pull` anywhere in the text, with what follows it up to a quote or a separator:
+# what the word-by-word reading below cannot reach (inside `$(..)`, backticks, `eval`) is read from here
+_MERGE_TEXT = re.compile(r"\bgit(?:\s+(?:-[cC]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+(merge|pull)(?=[\s;&|)'\"`]|$)"
+                         r"([^;&|\n)'\"`]*)")
+# words that move the checkout, or run git elsewhere, in the same command: the merge is then judged
+# as if the checkout were on the base branch (where it may well be by the time it runs)
+_MOVE_CONTEXT = re.compile(
+    r"\bgit\b[^;&|\n]*?\s(?:switch|checkout)\b"
+    r"|(?:^|[\s;&|(])(?:cd|pushd|popd)(?=\s|$|;)"
+    r"|[()`]|\$\(|\beval\b|\b(?:sh|bash|zsh|dash|ksh)\s+-\w*c\b"
+    r"|\s-C(?=\s|$)|--git-dir|--work-tree|\bGIT_DIR=|\bGIT_WORK_TREE="
+)
+_SHELLS = ("sh", "bash", "zsh", "dash", "ksh")
+
+
+def _shell_inner(seg: str) -> str | None:
+    """The command string of `sh -c '...'` (any shell named in `_SHELLS`) or of `eval ...`."""
+    import shlex
+    try:
+        toks = shlex.split(seg)
+    except ValueError:
+        return None
+    if toks and toks[0] == "eval":
+        return " ".join(toks[1:])
+    if toks and toks[0].rsplit("/", 1)[-1] in _SHELLS:
+        for i, t in enumerate(toks[1:-1], 1):
+            if t.startswith("-") and "c" in t[1:]:
+                return toks[i + 1]
+    return None
+
+
+def _merge_calls(cmd: str) -> list[tuple[str, list[str], str | None]]:
+    """(merge or pull, its arguments, the `-C` folder) for each one in the command."""
+    import shlex
+    calls: list[tuple[str, list[str], str | None]] = []
+    for seg in _segments(cmd):
+        seg = seg.strip().lstrip("({").rstrip(")}").strip()
+        call = _git_call(seg)
+        if call and call[0] in ("merge", "pull"):
+            calls.append(call)
+        elif call is None and (inner := _shell_inner(seg)) is not None:
+            calls += _merge_calls(inner)
+    found = _MERGE_TEXT.findall(cmd)
+    if len(found) > len(calls):               # one the word-by-word reading missed: read them all from the text
+        calls = []
+        for verb, tail in found:
+            try:
+                calls.append((verb, shlex.split(tail), None))
+            except ValueError:
+                calls.append((verb, tail.split(), None))
+    return calls
+
+
+def _refs(args: list[str]) -> list[str]:
+    refs, skip = [], False
+    for a in args:
+        if skip:
+            skip = False
+        elif a in _MERGE_ARG_OPTS:
+            skip = True
+        elif not a.startswith("-"):
+            refs.append(a)
+    return refs
+
+
+def _local_source(source: str, cwd: str) -> bool:
+    """`git pull <source>` names this repository or a folder, not a remote on a host."""
+    from pathlib import Path
+    if source in (".", "..") or source.startswith(("/", "./", "../", "~", "file://")):
+        return True
+    try:
+        return (Path(cwd or ".") / source).is_dir()
+    except OSError:
+        return False
+
+
+def _merge_problem(cmd: str, cwd: str) -> str | None:
+    """Why an agent's `git merge`, or `git pull` of a local ref, onto the base branch is refused, or
+    None. Only a story's recorded branch whose read-only release check is clean may be merged there.
+    A command that also moves the checkout or runs git elsewhere (a switch, a checkout, `cd`, a
+    subshell, `-C`, `--git-dir`, `--work-tree`) is judged as if on the base branch. The base branch
+    itself (or `origin/<base>`) passes in every form: that moves a story's branch. `--abort`,
+    `--continue` and `--quit` pass. Fails open like the commit check: no state folder, or an error
+    inside the check."""
+    calls = _merge_calls(cmd)
+    as_base = bool(calls) and bool(_MOVE_CONTEXT.search(cmd))
+    for verb, args, cdir in calls:
+        if verb == "merge" and any(a in ("--abort", "--continue", "--quit") for a in args):
+            continue
+        refs = _refs(args)
+        if verb == "pull":
+            if not refs or not _local_source(refs[0], cwd):
+                continue                      # the upstream, or a remote on a host: what is there already
+            refs = refs[1:]
+        why = _merge_refused(cwd, cdir, refs, as_base or cdir is not None)
+        if why:
+            return why
+    return None
+
+
+def _merge_refused(cwd: str, cdir: str | None, refs: list[str], as_base: bool) -> str | None:
+    try:
+        import os
+        from pathlib import Path
+
+        from nu_sdlc import artifacts, branch, gate, gitio, profile
+        root = Path(os.environ.get("CLAUDE_PROJECT_DIR") or cwd or ".")
+        if not (artifacts.state_root(root) / "config.json").is_file():
+            return None
+        base = profile.effective(root)["base_branch"]
+        if not base:
+            return None
+        if refs and all(r in (base, f"origin/{base}", f"refs/heads/{base}", f"refs/remotes/origin/{base}") for r in refs):
+            return None                       # taking in the base branch moves a story's branch, not the base
+        if not as_base:
+            on = gitio.current_branch(Path(cwd or root))
+            if on is not None and on != base:
+                return None                   # a merge on another branch; a place that cannot be told counts as the base
+        owners = {name: sid for sid, (name, _) in branch.recorded_starts(root).items()}
+        if not refs:
+            return f"{R_MERGE} No branch was named."
+        for ref in refs:
+            sid = owners.get(ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref)
+            if sid is None:
+                return f"{R_MERGE} `{ref}` is no story's recorded branch."
+            errs = gate.run(root, release=True, story=sid, check_only=True)
+            if errs:
+                return f"{R_MERGE} `nu-sdlc gate --release --story {sid} --check` is not clean: {errs[0]}"
+        return None
+    except (Exception, SystemExit):
+        return None
+
+
 def _gate_problems(cwd: str) -> list[str]:
     """The plain gate's violations for the project root, or [] when the root has no state folder.
-    Fails open: any error inside the check allows the commit and never crashes the hook.
+    On a branch a story owns (its recorded `branch start`) while that story is In Progress or
+    Verified, the gate judges that story and the repo-wide checks; on any other branch, or one
+    whose story is Done, Abandoned, Blocked, Draft or Ready, the whole repo. Fails open: any error
+    inside the check allows the commit and never crashes the hook.
     The guard is not a git hook, so `git commit --no-verify` is checked like any other commit."""
     try:
         import os
         from pathlib import Path
 
-        from nu_sdlc import artifacts, gate
+        from nu_sdlc import artifacts, branch, gate, gitio
         root = Path(os.environ.get("CLAUDE_PROJECT_DIR") or cwd or ".")
         if not (artifacts.state_root(root) / "config.json").is_file():
             return []
-        return gate.run(root)
+        owner = branch.owner(root, gitio.current_branch(Path(cwd or root)))
+        running = owner is not None and artifacts.find(root, owner).status in ("In Progress", "Verified")
+        return gate.run(root, story=owner if running else None)
     except (Exception, SystemExit):
         return []
 
@@ -401,6 +638,10 @@ def _decide_bash(cmd: str, cwd: str = "") -> tuple[int, str]:
         return 2, R_DESTRUCTIVE
     if _OUTWARD.search(cmd):
         return 2, R_OUTWARD
+    if _REMOTE_CHANGE.search(cmd) or _remote_change(cmd):
+        return 2, R_REMOTE
+    if (why := _merge_problem(cmd, cwd)):
+        return 2, why
     if _touches_protected_unsafely(cmd, _SELF_MODIFY_PATH):
         return 2, R_SELF_MODIFY
     if _product_root(cwd) and _touches_protected_unsafely(cmd, _SHADOW_BASH):

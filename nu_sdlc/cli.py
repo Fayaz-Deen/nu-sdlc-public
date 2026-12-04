@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from . import (adopt, artifacts, branch, claims, decisions, floor, gate, hooks, human, index, install, interview, loop,
-               memory, pr, profile, scan, status, tier, verify)
+               memory, paths, pr, profile, release, scan, status, tier, verify)
 
 
 def _p(obj) -> None:
@@ -78,13 +78,28 @@ def cmd_pr(a) -> int:
     return 1 if out.get("errors") else 0
 
 
+def _blast_radius_value(value: str) -> str:
+    """The entries normalised; refused: a path that leaves the repo, and an entry that covers the
+    whole repository or has no literal first segment (`*`, `.`, `**`, `*/x`, `*.py`)."""
+    entries = [x.strip() for x in value.replace(";", ",").split(",") if x.strip()]
+    try:
+        wide = [x for x in entries if paths.too_wide(x)]
+        normal = [paths.normalise(x) for x in entries]
+    except ValueError as e:
+        raise SystemExit(f"Blast-Radius: {e}")
+    if wide:
+        raise SystemExit(f"Blast-Radius {', '.join(wide)!r} covers the whole repository or starts with a wildcard; "
+                         "name the folders or files the story changes (`src/auth/`, `src/*.py`, `README.md`)")
+    return ", ".join(normal)
+
+
 def cmd_new(a) -> int:
     fields = {}
     for kv in a.field or []:
         k, _, v = kv.partition("=")
         if (problem := artifacts.extra_field_problem(a.kind, k)):
             raise SystemExit(problem)
-        fields[k] = v
+        fields[k] = _blast_radius_value(v) if k == "Blast-Radius" else v
     if a.epic:
         fields["Epic"] = a.epic
     if a.tier:
@@ -127,7 +142,12 @@ def cmd_status(a) -> int:
     print(f"epics={len(artifacts.load_all(root, 'epic'))} stories={len(stories)} "
           f"{' '.join(f'{k}={v}' for k, v in sorted(by.items()))} reviews={len(artifacts.load_all(root, 'review'))} "
           f"open_decisions={len(open_dec)}")
-    print(f"state: {status.completion(root)}")   # computed from the files; never stored, never "released"
+    # computed from evidence on record, never stored; RELEASED only from a human's release record
+    shared: dict = {}                            # one measurement of the paths for the repo and every epic
+    print(f"state: {status.completion(root, paths_cache=shared)}")
+    if (unmerged := status.unmerged_done(root, stories)):
+        print(f"info: merge not on record for {len(unmerged)} Done story(ies) (Done before merge evidence was "
+              f"checked, or merged outside the pipeline; not a gate failure): {', '.join(unmerged)}")
     if not human.enrolled(root):
         strict = artifacts.load_config(root).get("human_auth_required")
         print("info: no human is enrolled; a human runs `nu-sdlc human enroll --name <name>` in a terminal. Until "
@@ -137,7 +157,7 @@ def cmd_status(a) -> int:
         print(f"info: {len(old)} human-only record(s) from before the first enrollment cite no authorization "
               f"(not a gate failure): {', '.join(old[:5])}{' ...' if len(old) > 5 else ''}")
     for e in artifacts.load_all(root, "epic"):
-        print(f"  {e.id}  {status.completion(root, e.id):<18} {e.title}")
+        print(f"  {e.id}  {status.completion(root, e.id, paths_cache=shared):<18} {e.title}")
     for s in stories:
         v = sum(1 for ac in s.acs if ac.passed)
         print(f"  {s.id}  {s.status:<12} {s.tier or '-':<13} ACs {v}/{len(s.acs)}  {s.title}")
@@ -163,6 +183,13 @@ def cmd_verify(a) -> int:
         index.write(root)
         print(f"{a.id} AC{a.ac} marked by {human.default_name(root, a.by)}")
         return 0
+    if a.sub == "base":
+        rep = verify.run_base(root)
+        print(f"  test: {'pass' if rep['ok'] else 'fail'}  {rep['cmd']}")
+        for line in rep["tail"]:
+            print(f"      {line}")
+        print(f"verify base: {'PASS' if rep['ok'] else 'FAIL'} ({rep['branch']} at {(rep['commit'] or '')[:7]})")
+        return 0 if rep["ok"] else 1
     if a.sub == "floor":
         rep = floor.run(root, a.id)
         for c in rep["checks"]:
@@ -190,6 +217,11 @@ def cmd_verify(a) -> int:
             print(f"      {line}")
     print(f"verify: {'PASS' if rep['all_pass'] else 'FAIL'} ({story.id})")
     return 0 if rep["all_pass"] else 1
+
+
+def cmd_release(a) -> int:
+    _p(release.record(Path(a.root), a.tag, by=a.by))
+    return 0
 
 
 def cmd_interview(a) -> int:
@@ -265,10 +297,17 @@ def cmd_tier_gate(a) -> int:
 
 
 def cmd_gate(a) -> int:
-    errs = gate.run(Path(a.root), release=a.release, story=a.story)
+    if a.check and not (a.release and a.story):
+        raise SystemExit("--check reads the recorded release result of one story: `gate --release --story <US-id> --check`")
+    errs, others = gate.check(Path(a.root), release=a.release, story=a.story, check_only=a.check)
     for e in errs:
         print(f"  [FAIL] {e}")
-    label = "gate" + (" --release" if a.release else "") + (f" --story {a.story}" if a.story else "")
+    if others:
+        print("other stories (they do not fail this one):")
+        for e in others:
+            print(f"  [OTHER] {e}")
+    label = ("gate" + (" --release" if a.release else "") + (f" --story {a.story}" if a.story else "")
+             + (" --check" if a.check else ""))
     print(f"{label}: {'PASS' if not errs else 'FAIL'} ({len(errs)} violation(s))")
     return 1 if errs else 0
 
@@ -300,15 +339,25 @@ def cmd_depends(a) -> int:
 def cmd_field(a) -> int:
     """Set a header field an agent owns. Only `Blast-Radius` (the paths or globs the story may change,
     read by `plan`); every other field has its own command or is a human's."""
-    s = artifacts.find(Path(a.root), a.id)
+    root = Path(a.root)
+    s = artifacts.find(root, a.id)
     if s.kind != "story":
         raise SystemExit(f"{a.id} is a {s.kind}")
     value = ", ".join(x.strip() for x in a.value.replace(";", ",").split(",") if x.strip())
     if not re.fullmatch(r"[\w./*,\- ]+", value):
         raise SystemExit(f"{a.key} needs one line of comma-separated paths or globs, made of letters, digits "
                          "and . / * , - _ and spaces only (no backslash, no `>`, no control character)")
+    value = _blast_radius_value(value)
+    if branch.recorded_start(root, s.id):
+        widened = artifacts.Artifact(s.kind, s.id, s.title, s.path, {**s.fields, a.key: value}, s.text, s.acs)
+        out, _ = release.undeclared(root, widened)
+        if out:
+            raise SystemExit(f"{a.key} {value!r} does not cover what {s.id} changed: {', '.join(out[:10])}; "
+                             "name those paths too, or the change goes back to the developer")
     artifacts.set_field(s, a.key, value)
-    index.write(Path(a.root))
+    index.write(root)
+    # a visible act on record; `loop`, not a numbered stage: a short-path story never enters Stage 09
+    memory.log_event(root, "loop", floor.AGENT, s.id, "info", note=f"{a.key} set to {value}")
     print(f"{s.id} {a.key}: {value}")
     return 0
 
@@ -320,6 +369,9 @@ def _refuse_reserved_agent(name: str) -> None:
 
 def cmd_log(a) -> int:
     _refuse_reserved_agent(a.agent)
+    if human.human_record(a.stage, a.outcome, a.note or "", a.artifact_id):
+        raise SystemExit("this note reads as a human-only record; the command that does it writes it "
+                         "(a human runs it at a terminal) - log a plain note instead")
     if (problem := loop.log_stage_problem(Path(a.root), a.stage)
             or loop.release_log_problem(Path(a.root), a.stage, a.artifact_id, a.outcome)):
         raise SystemExit(problem)
@@ -478,7 +530,7 @@ def build() -> argparse.ArgumentParser:
     p.set_defaults(f=cmd_new)
 
     p = sp.add_parser("index", help="regenerate INDEX.md from the files"); p.add_argument("--check", action="store_true"); p.set_defaults(f=cmd_index)
-    p = sp.add_parser("status", help="one-screen summary"); p.set_defaults(f=cmd_status)
+    p = sp.add_parser("status", help="one-screen summary and the completion state"); p.set_defaults(f=cmd_status)
     p = sp.add_parser("transition", help="change a story's status, enforcing invariants; to Abandoned is [human]")
     p.add_argument("id"); p.add_argument("status", choices=list(artifacts.STATUSES))
     p.add_argument("--by", help=_BY); p.set_defaults(f=cmd_transition)
@@ -489,7 +541,14 @@ def build() -> argparse.ArgumentParser:
     m = v.add_parser("mark"); m.add_argument("id"); m.add_argument("--ac", type=int, required=True); m.add_argument("--by", help=_BY)
     fl = v.add_parser("floor", help="tests, lint, format, typecheck, secrets and the test guard on the story's current commit")
     fl.add_argument("id")
+    v.add_parser("base", help="the repo's test command on the base branch after a merge, logged with the commit")
     p.set_defaults(f=cmd_verify)
+
+    p = sp.add_parser("release", help="record is [human]: a release of the gated base commit, with its tag")
+    q = p.add_subparsers(dest="sub", required=True)
+    x = q.add_parser("record", help="[human] record the tag of a release of the base tip; needs RELEASE_READY")
+    x.add_argument("--tag", required=True); x.add_argument("--by", help=_BY)
+    p.set_defaults(f=cmd_release)
 
     p = sp.add_parser("profile", help="the repo profile: detect / show; set is [human]")
     q = p.add_subparsers(dest="sub", required=True)
@@ -549,8 +608,11 @@ def build() -> argparse.ArgumentParser:
     p.set_defaults(f=cmd_decision)
 
     p = sp.add_parser("tier-gate", help="tier monotonicity check"); p.set_defaults(f=cmd_tier_gate)
-    p = sp.add_parser("gate", help="all invariants (incl. scan); --release adds re-verify and sign-off (repo-wide, or --story <id>)")
-    p.add_argument("--release", action="store_true"); p.add_argument("--story", help="with --release: scope re-verify and sign-off to one story")
+    p = sp.add_parser("gate", help="all invariants (incl. scan); --release adds the re-check and sign-off (repo-wide, or --story <id>)")
+    p.add_argument("--release", action="store_true")
+    p.add_argument("--story", help="judge one story: its violations and the repo-wide checks; others are listed apart")
+    p.add_argument("--check", action="store_true",
+                   help="with --release --story: read whether the release gate passed on the story's current commit; runs and writes nothing")
     p.set_defaults(f=cmd_gate)
 
     p = sp.add_parser("adopt", help="Stage 00: inventory an existing codebase into baseline.json, open the adoption epic, create in-flight stories")
