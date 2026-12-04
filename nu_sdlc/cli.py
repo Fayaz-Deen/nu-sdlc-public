@@ -338,10 +338,12 @@ def cmd_hooks(a) -> int:
 def cmd_install(a) -> int:
     if a.user and a.mcp:
         raise SystemExit("--mcp writes a product repo's .mcp.json; run `nu-sdlc install --mcp` in that repo, without --user")
+    if a.user and a.progress:
+        raise SystemExit("--progress writes a product repo's .claude/settings.json; run `nu-sdlc install --progress` in that repo, without --user")
     if a.user:
         _p(install.install_user(a.assets, with_hooks=a.hooks))
         return 0
-    _p(install.install(Path(a.root), a.assets, with_hooks=not a.no_hooks, with_mcp=a.mcp))
+    _p(install.install(Path(a.root), a.assets, with_hooks=not a.no_hooks, with_mcp=a.mcp, with_progress=a.progress))
     return 0
 
 
@@ -552,6 +554,7 @@ def build() -> argparse.ArgumentParser:
     p.add_argument("--user", action="store_true", help="install into ~/.claude (all repos) instead of this repo")
     p.add_argument("--hooks", action="store_true", help="with --user: also install the hooks user-wide (they then guard every repo)")
     p.add_argument("--mcp", action="store_true", help="also merge the MCP servers of mcp/*.json (Stitch) into .mcp.json; off by default, they send prompts to an outside service")
+    p.add_argument("--progress", action="store_true", help="also enable the third-party savvy-progress plugin in .claude/settings.json, pinned to a reviewed commit; off by default")
     p.set_defaults(f=cmd_install)
 
     p = sp.add_parser("next", help="next story to work, or why to stop (exit 0 work, 3 awaiting human or session limit, 4 all done, 5 paused, 6 all claimed)")

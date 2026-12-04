@@ -35,10 +35,11 @@ Install is idempotent and merges: an existing settings file keeps every
 hook it already had; ours are added only if a hook with the identical
 command is not already present under the same event and matcher.
 
-The same merge enables the savvy-progress plugin (a progress bar and an agents
-panel): `enabledPlugins["savvy-progress@claude-kit"]` and its marketplace under
-`extraKnownMarketplaces["claude-kit"]`, each added only when absent, so a `false`
-the owner set stays off.
+The merge writes nothing about the savvy-progress plugin (a third-party progress
+bar and agents panel). `install_progress`, run only by `nu-sdlc install --progress`,
+adds its marketplace pinned to a reviewed commit with auto-update off, and enables
+it only when the key is absent, so a `false` the owner set stays off. Plugin
+entries already in a settings file are never removed.
 """
 
 from __future__ import annotations
@@ -95,31 +96,73 @@ HOOKS: dict[str, list[dict]] = {
 }
 
 
-# The savvy-progress plugin draws a progress bar and an agents panel; enabled by default, never forced.
+# The savvy-progress plugin draws a progress bar and an agents panel; third-party, so opt-in (`install --progress`).
 PROGRESS_MARKETPLACE = "claude-kit"
 PROGRESS_PLUGIN = f"savvy-progress@{PROGRESS_MARKETPLACE}"
-_PLUGIN_DEFAULTS = {
-    "extraKnownMarketplaces": (PROGRESS_MARKETPLACE, {"source": {"source": "github", "repo": "johnnyvizz/claude-kit"}}),
-    "enabledPlugins": (PROGRESS_PLUGIN, True),
-}
+PROGRESS_REPO = "johnnyvizz/claude-kit"
+PROGRESS_REF = "c871c153ead54ad9547cc717d0f3e5a676c73986"  # the full commit whose hooks/register.tsx was reviewed
+_PINNED_MARKETPLACE = {"source": {"source": "github", "repo": PROGRESS_REPO, "ref": PROGRESS_REF}, "autoUpdate": False}
+_OLD_UNPINNED_MARKETPLACE = {"source": {"source": "github", "repo": PROGRESS_REPO}}   # what earlier versions wrote
+PROGRESS_INSTALL_CMD = f"claude plugin install {PROGRESS_PLUGIN} --scope project"
 
 
-def _add_plugin_defaults(settings: dict) -> bool:
-    """Adds each entry only when its key is absent: a value already there (a `false` too) stays."""
-    changed = False
-    for key, (name, value) in _PLUGIN_DEFAULTS.items():
-        table = settings.setdefault(key, {})
-        if not isinstance(table, dict):
-            raise SystemExit(f"settings '{key}' is not an object")
-        if name not in table:
-            table[name] = json.loads(json.dumps(value))
-            changed = True
-    return changed
+def _table(settings: dict, key: str) -> dict:
+    table = settings.get(key, {})
+    if not isinstance(table, dict):
+        raise SystemExit(f"settings '{key}' is not an object")
+    return table
 
 
-def progress_enabled(path: Path):
-    """The value the settings file now holds for the progress plugin (None when absent)."""
-    return (_load(path).get("enabledPlugins") or {}).get(PROGRESS_PLUGIN)
+def _lenient(settings: dict, key: str) -> dict:
+    """For reporting only: a value that is not an object reads as empty, so a plain install never fails on it."""
+    table = settings.get(key)
+    return table if isinstance(table, dict) else {}
+
+
+def _progress_state(settings: dict, note: str | None) -> dict:
+    market = _lenient(settings, "extraKnownMarketplaces").get(PROGRESS_MARKETPLACE)
+    source = market.get("source") if isinstance(market, dict) else None
+    ref = source.get("ref") if isinstance(source, dict) else None
+    pinned = ref == PROGRESS_REF and isinstance(market, dict) and market.get("autoUpdate") is False
+    return {"plugin": PROGRESS_PLUGIN, "enabled": _lenient(settings, "enabledPlugins").get(PROGRESS_PLUGIN),
+            "ref": ref, "pinned": pinned, "install": PROGRESS_INSTALL_CMD, "note": note}
+
+
+def progress_report(path: Path) -> dict | None:
+    """What the settings file holds for the plugin, without changing it; None when it holds nothing."""
+    settings = _load(path)
+    if (PROGRESS_PLUGIN not in _lenient(settings, "enabledPlugins")
+            and PROGRESS_MARKETPLACE not in _lenient(settings, "extraKnownMarketplaces")):
+        return None
+    report = _progress_state(settings, None)
+    if report["enabled"] is True and not report["pinned"]:
+        report["note"] = ("the plugin is enabled but not pinned to the reviewed commit; "
+                          "run `nu-sdlc install --progress` to pin it, or remove both entries")
+    return report
+
+
+def install_progress(path: Path) -> dict:
+    """Pins the marketplace and enables the plugin when absent; an owner's `false` and a `claude-kit`
+    entry of another source stay as they are, and the report's note says so."""
+    settings = _load(path)
+    markets, plugins = _table(settings, "extraKnownMarketplaces"), _table(settings, "enabledPlugins")
+    changed, kept = False, []
+    current = markets.get(PROGRESS_MARKETPLACE)
+    if current is None or current == _OLD_UNPINNED_MARKETPLACE:
+        settings["extraKnownMarketplaces"] = {**markets, PROGRESS_MARKETPLACE: json.loads(json.dumps(_PINNED_MARKETPLACE))}
+        changed = True
+    elif current != _PINNED_MARKETPLACE:
+        kept.append(f"the `{PROGRESS_MARKETPLACE}` marketplace entry with another source")
+    if PROGRESS_PLUGIN not in plugins:
+        settings["enabledPlugins"] = {**plugins, PROGRESS_PLUGIN: True}
+        changed = True
+    elif plugins[PROGRESS_PLUGIN] is not True:
+        kept.append(f"`{PROGRESS_PLUGIN}` set to {json.dumps(plugins[PROGRESS_PLUGIN])}")
+    if changed:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    note = f"left untouched: {' and '.join(kept)}." if kept else None
+    return {**_progress_state(settings, note), "changed": changed}
 
 
 def _load(path: Path) -> dict:
@@ -177,7 +220,6 @@ def merge(settings: dict) -> tuple[dict, bool]:
                 if h["command"] not in present:
                     target_hooks.append(dict(h))
                     changed = True
-    changed |= _add_plugin_defaults(settings)
     return settings, changed
 
 

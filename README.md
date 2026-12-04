@@ -478,11 +478,19 @@ That one command puts everything where Claude Code looks: the 42 agents in `.cla
 state, and the hooks in `.claude/settings.json` (merged, idempotent). Re-run `nu-sdlc install` after
 pulling a newer `nu-sdlc`.
 
-The same settings file also enables the savvy-progress plugin (a progress bar and an agents panel):
-`enabledPlugins["savvy-progress@claude-kit"]` and its marketplace `claude-kit` under
-`extraKnownMarketplaces`. If you do not have the plugin yet, install it once with
-`claude plugin install savvy-progress@claude-kit --scope project`; to switch it off, set
-`"savvy-progress@claude-kit": false` under `enabledPlugins` (install never changes a value that is there).
+The progress display is optional and off by default. `nu-sdlc install --progress` turns it on: it
+adds the `claude-kit` marketplace to the settings file, pinned to a reviewed commit with auto-update
+off, and enables `savvy-progress@claude-kit` unless a value is already there. A person then installs
+the plugin once with the command the report prints
+(`claude plugin install savvy-progress@claude-kit --scope project`). To switch it off, set
+`"savvy-progress@claude-kit": false` under `enabledPlugins`, or remove both entries; install never
+changes a value that is there.
+
+The plugin is third-party code from the `johnnyvizz/claude-kit` repo. A pattern scan of
+`hooks/register.tsx` at the pinned commit (not a full audit) found that it imports only the Claude
+Code hooks API, and no network, file or process call. It reads agent descriptions and token usage
+to draw a progress bar and an agents panel, and it adds one line to the brief of savvy-flow
+workers. nu-sdlc never calls it, so a failure of the plugin cannot change delivery state.
 
 Design through Google Stitch is opt-in, because it sends prompts to an outside service:
 `nu-sdlc install --mcp` merges the servers of `mcp/*.json` into the repo's `.mcp.json` and keeps

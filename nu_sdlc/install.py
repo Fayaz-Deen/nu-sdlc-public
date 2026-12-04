@@ -17,11 +17,13 @@ and .claude/settings*.json for that reason).
   skills/enterprise-skills/nu-skill-*/    -> .claude/skills/<name>/
   agents/_contracts/stage-registry.json      -> nu-sdlc/stage-registry.json
   hooks                                      -> .claude/settings.json (merged)
-  savvy-progress plugin (enabled, if absent) -> .claude/settings.json (merged)
+  savvy-progress plugin (pinned)             -> .claude/settings.json (merged; only with --progress)
   mcp/*.json                                 -> .mcp.json (merged; only with --mcp)
 
 MCP servers are opt-in: a design tool such as Stitch sends prompts to an outside
 service, so `nu-sdlc install` writes .mcp.json only when `--mcp` is given.
+The progress plugin is third-party code, so it is opt-in too and pinned to a
+reviewed commit; without `--progress` the report only describes an entry already there.
 """
 
 from __future__ import annotations
@@ -127,8 +129,12 @@ def install_user(assets: Path | None = None, *, with_hooks: bool = False) -> dic
     return report
 
 
-def install(root: Path, assets: Path | None = None, *, with_hooks: bool = True, with_mcp: bool = False) -> dict:
+def install(root: Path, assets: Path | None = None, *, with_hooks: bool = True, with_mcp: bool = False,
+            with_progress: bool = False) -> dict:
     root = Path(root)
+    settings_path = root / hooks.SETTINGS_REL
+    # first, so a settings file it refuses is left exactly as it was
+    progress = hooks.install_progress(settings_path) if with_progress else None
     if assets is not None:
         assets = Path(assets)
         if not _is_checkout(assets):
@@ -157,6 +163,7 @@ def install(root: Path, assets: Path | None = None, *, with_hooks: bool = True, 
     if with_hooks:
         path, changed = hooks.install(root)
         report["hooks"] = {"path": str(path), "changed": changed}
-        report["progress"] = {"plugin": hooks.PROGRESS_PLUGIN, "enabled": hooks.progress_enabled(path),
-                              "install": f"claude plugin install {hooks.PROGRESS_PLUGIN} --scope project"}
+    progress = progress or hooks.progress_report(settings_path)
+    if progress:
+        report["progress"] = progress
     return report

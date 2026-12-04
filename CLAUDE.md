@@ -8,7 +8,7 @@ This is **nu-sdlc** — the Layer 1 source of truth for Nu's own Agentic SDLC. I
 
 Unlike a single-brand context repo (one retailer, one product line), this repo has to serve **more than one kind of work at once**: Nu's own internal product (Nu Pulse), active consulting engagements (composable commerce and personalization work at retail clients, LMS platforms, ed-tech), and even non-software operations (the Madurai food businesses) that still benefit from a structured, agent-assisted delivery process. The domain folders under `business-context/` are what keep these worlds from bleeding into each other.
 
-**Agents read from here; Nu writes and maintains it.** Delivery state for a product lives in that product's repo under `nu-sdlc/`, written only by `python3 -m nu_sdlc` (see `AGENTS.md`). `nu-sdlc init` in a product repo installs the agents, skills, stage registry and hooks from here into that repo's `.claude/`, and enables the savvy-progress plugin in its settings file unless it is already set; re-run `nu-sdlc install` after changing anything under `agents/` or `skills/`.
+**Agents read from here; Nu writes and maintains it.** Delivery state for a product lives in that product's repo under `nu-sdlc/`, written only by `python3 -m nu_sdlc` (see `AGENTS.md`). `nu-sdlc init` in a product repo installs the agents, skills, stage registry and hooks from here into that repo's `.claude/`; the savvy-progress display is opt-in with `nu-sdlc install --progress`; re-run `nu-sdlc install` after changing anything under `agents/` or `skills/`.
 
 ### When to Work in This Repository
 
