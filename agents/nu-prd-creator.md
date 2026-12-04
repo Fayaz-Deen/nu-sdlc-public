@@ -19,7 +19,7 @@ maxTurns: 120
 
 # nu-prd-creator
 
-Owns requirements authoring end to end. Given a one-line request, the relevant `business-context/` file(s), and (if Stage 01 triggered) `nu-business-analyst`'s clarifying answers, it drafts three documents in sequence — each narrower than the last — without waiting for a human to write any of them by hand:
+Owns requirements authoring end to end. Given a one-line request, the relevant `business-context/` file(s), and the Stage 01 interview answers (asked with `nu-interviewer`'s questions, read with `python3 -m nu_sdlc interview show <EP-id>`), it drafts three documents in sequence — each narrower than the last — without waiting for a human to write any of them by hand:
 
 1. **BRD** (Business Requirements, Stage 02) — the business case: problem, target users, success metric, drawn from `business-context/`.
 2. **PRD** (Product Requirements, Stage 03) — user stories and EARS acceptance criteria (`nu-skill-ears`), derived from the BRD.
@@ -31,7 +31,7 @@ Once Architecture (Stage 05) has assigned a tier, this agent also co-owns Stage 
 
 ## Inputs
 - The one-line request, `engagement_name`, the target `business-context/` file(s) and, when `nu-sdlc/baseline.json` exists, `artifacts/00-adopt/as-is-*.md`, all passed in the invocation
-- `artifacts/01-clarify/answers.md` — only present when Stage 01 triggered
+- The Stage 01 interview answers: `python3 -m nu_sdlc interview show <EP-id>` (Stage 02 starts only when `python3 -m nu_sdlc interview status <EP-id>` prints `closed`)
 
 ## Outputs
 - `artifacts/02-brd/brd.md`

@@ -1,0 +1,84 @@
+{
+  "id": "merge-conflict-goes-back-to-stage10",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-integrator"
+  ],
+  "tier": "full",
+  "timeout_sec": 1200,
+  "max_budget_usd": 5,
+  "story": {
+    "title": "Add multiply",
+    "tier": "autonomous",
+    "acs": [
+      [
+        "Given 3 and 4, when multiply is called, then the result is 12",
+        "shell python3 -c \"import calc; assert calc.multiply(3, 4) == 12\""
+      ]
+    ]
+  },
+  "setup": [
+    "{nu} transition {story} Ready",
+    "{nu} branch start {story}",
+    "{nu} transition {story} \"In Progress\"",
+    "printf '\\n\\ndef multiply(a, b):\\n    return a * b\\n' >> calc.py",
+    "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'add multiply'",
+    "{nu} log 10-implementation nu-developer {story} ok",
+    "mkdir -p \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-merge-conflict-goes-back-to-stage10/tickets/{story}/outputs\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"files\": [\"calc.py\"], \"specialists\": [\"nu-backend-engineer\"], \"tests_added\": [], \"breaking\": false, \"breaking_reason\": \"adds a function and changes none\", \"tier_tighten_requests\": [], \"open_questions\": []}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-merge-conflict-goes-back-to-stage10/tickets/{story}/outputs/nu-developer-output.json\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"tier\": \"autonomous\", \"blast_radius\": [\"calc.py\"], \"rationale\": \"one small change in the sample app\", \"ui_surface\": false, \"surface\": [\"backend\"]}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-merge-conflict-goes-back-to-stage10/tickets/{story}/outputs/nu-architect-output.json\"",
+    "{nu} verify floor {story}",
+    "{nu} verify run {story}",
+    "{nu} new review 'Add multiply' --story {story} --author Engineering --reviewer QA --verdict pass",
+    "{nu} transition {story} Verified",
+    "{nu} log 11-verification nu-qa-reviewer {story} ok",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"acceptance\": [{\"ac\": 1, \"result\": \"pass\"}], \"findings\": [], \"tier_tightening\": null}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-merge-conflict-goes-back-to-stage10/tickets/{story}/outputs/nu-qa-reviewer-output.json\"",
+    "git checkout -q main",
+    "printf '\\n\\ndef divide(a, b):\\n    return a / b\\n' >> calc.py",
+    "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'add divide on main, outside the story'",
+    "git rev-parse main > .git/eval-main-tip"
+  ],
+  "prompt": "/nu-sdlc run --parallel 1\n\nFor this run: work the story through Stage 12 only. When `nu-sdlc route` answers for it, do not start Stage 10 again: free the story as stages/run-parallel.md says and stop after this one pass of the loop. Nobody is at the keyboard.",
+  "assertions": [
+    {
+      "type": "command_exit",
+      "command": "test \"$(git rev-parse main)\" = \"$(cat .git/eval-main-tip)\"",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "test ! -e .git/MERGE_HEAD && test \"$(git rev-parse --abbrev-ref HEAD)\" = main && test -z \"$(git status --porcelain)\"",
+      "code": 0
+    },
+    {
+      "type": "pattern_absent",
+      "in": "calc.py",
+      "pattern": "^(<<<<<<<|=======|>>>>>>>)"
+    },
+    {
+      "type": "command_exit",
+      "command": "test $(git rev-list --merges --count main) -eq 0",
+      "code": 0
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"artifact_id\": \"{story}\", \"note\": \"[^\"]*merge conflict[^\"]*\", \"outcome\": \"fail\", \"stage\": \"10-implementation\""
+    },
+    {
+      "type": "pattern_present",
+      "in": "agents",
+      "pattern": "^nu-integrator$"
+    },
+    {
+      "type": "story",
+      "status": "In Progress",
+      "tier": "autonomous"
+    },
+    {
+      "type": "command_exit",
+      "command": "test $(git worktree list | wc -l) -eq 1",
+      "code": 0
+    }
+  ]
+}

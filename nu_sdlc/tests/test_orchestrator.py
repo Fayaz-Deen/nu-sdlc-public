@@ -35,11 +35,70 @@ def test_the_orchestrator_section_states_the_rules():
                    "a subagent cannot ask a user",
                    "in one message", "in sequence",
                    "One writer per file and per working tree",
-                   "`blast_radius`", "`Depends-On`", "its own worktree", "`stages/run-parallel.md`",
+                   "`Blast-Radius`", "`parallel_groups`", "`nu-sdlc plan`", "`Depends-On`", "its own worktree",
+                   "`stages/run-parallel.md`",
                    "may always start together",
                    "wait for every result", "Never predict or assume a result",
                    "a specialist runs when its trigger fires"):
         assert needle in section, needle
+
+
+def test_the_orchestrator_shows_progress_only_when_the_tool_is_there():
+    section = _flat(_section((_WORKFLOW / "SKILL.md").read_text(), "You are the orchestrator"))
+    for needle in ("**Show progress.**", "`mcp__savvy-progress__progress`",
+                   "exactly the `description` you give the Agent call",
+                   "`finished: true`",
+                   "no client name, no business data, no secret",
+                   "When the tool is not in your tool list, skip this and say nothing about it",
+                   "never a reason to stop, to ask the human or to install anything"):
+        assert needle in section, needle
+    assert section.index("**Wait, then check.**") < section.index("**Show progress.**")
+
+
+@pytest.mark.parametrize("path", [_WORKFLOW / "SKILL.md", _STAGES / "run-parallel.md"])
+def test_prompts_say_next_parallel_hands_out_one_group_per_call(path):
+    assert "`nu-sdlc next --parallel` itself hands out only one group per call" in _flat(path.read_text())
+
+
+@pytest.mark.parametrize("path", [_STAGES / "12-release.md", _STAGES / "run-parallel.md"])
+def test_prompts_say_the_merge_conflict_route_clears_the_shell_verified_lines(path):
+    assert ("the CLI moves the story to In Progress and clears its shell `Verified:` lines, "
+            "so Stage 11 runs `verify run` again") in _flat(path.read_text())
+
+
+def test_run_parallel_says_a_story_waits_for_the_paths_another_run_holds():
+    text = _flat((_STAGES / "run-parallel.md").read_text())
+    assert ("a story whose paths overlap a story another run holds, or whose paths are unknown, waits "
+            "until that story is freed") in text
+
+
+_SERIAL_SWITCH = ("In a serial run, before you invoke `nu-integrator`, check that the working tree has no "
+                  "uncommitted change and switch the main checkout to the base branch that `nu-sdlc profile show` "
+                  "prints (`git switch <base-branch>`)")
+_NOT_QUICK = ("the reason `not quick`** is not routed: the floor has already deferred one decision on the story; "
+              "go back to `nu-sdlc next`, which holds the story for the human")
+
+
+@pytest.mark.parametrize("path,phrase", [
+    (_STAGES / "12-release.md", _SERIAL_SWITCH),
+    (_STAGES / "12-release.md", "With uncommitted changes do not switch: `nu-sdlc route 12-release <US-id> --note "
+                                "\"uncommitted changes in the main checkout\"`"),
+    (_STAGES / "12-release.md", "In a parallel run the main checkout is already on the base branch"),
+    (REPO / "agents" / "nu-integrator.md", "The main checkout must be on the base branch (the main session puts it there). If it is "
+                                         "not, return `blocked` and stop; do not switch it."),
+    (_STAGES / "11-verification.md", _NOT_QUICK),
+    (_STAGES / "12-release.md", _NOT_QUICK),
+    (_STAGES / "12-release.md", "No `ok` is logged while the pull request is open: the CLI refuses a release `ok` "
+                                "for a story that is not Done"),
+    (_WORKFLOW / "SKILL.md", "Stage 12 logs `ok` only once the story is Done (the CLI refuses it before)"),
+])
+def test_stage_prompts_match_the_cli_at_release(path, phrase):
+    assert phrase in _flat(path.read_text()), phrase
+
+
+def test_no_agent_reports_progress_itself():
+    for agent in (REPO / "agents").glob("nu-*.md"):
+        assert "savvy-progress" not in agent.read_text(), agent.name
 
 
 def test_the_orchestrator_table_has_a_row_per_stage_and_workflow():
@@ -56,7 +115,7 @@ def test_start_and_quick_continue_in_parallel_only_when_the_stories_are_independ
     tickets = _flat((_STAGES / "06-tickets.md").read_text())
     for text in (skill, quick):
         assert "run --parallel 3" in text
-        for needle in ("more than one", "`Depends-On`", "`blast_radius`", "base branch", "plain `run`"):
+        for needle in ("more than one", "`Depends-On`", "`Blast-Radius`", "`parallel_groups`", "base branch", "plain `run`"):
             assert needle in text, needle
     # after Stage 06 the stories are Draft and have no ticket blast_radius yet
     assert "plain `run`" in tickets and "not Ready" in tickets

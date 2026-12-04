@@ -21,8 +21,12 @@ def _ids(out):
 
 # ---------- next_stories ----------
 
+def _br(path):
+    return {"Blast-Radius": path}
+
+
 def test_next_stories_returns_up_to_n_in_id_order_and_claims_them(root, epic):
-    a, b, _c = (story(root, epic, t) for t in "ABC")
+    a, b, _c = (story(root, epic, t, fields=_br(f"src/{t}")) for t in "ABC")
     rc, out = loop.next_stories(root, 2, "w1")
     assert rc == loop.EXIT_WORK and _ids(out) == [a.id, b.id] and out["claimant"] == "w1"
     assert out["stories"][0]["resume_at"] == "08-dependencies"
@@ -30,8 +34,158 @@ def test_next_stories_returns_up_to_n_in_id_order_and_claims_them(root, epic):
     assert set(held) == {a.id, b.id} and held[a.id]["claimant"] == "w1"
 
 
+def test_next_parallel_hands_out_stories_with_disjoint_blast_radius_together(root, epic):
+    # Arrange
+    a = story(root, epic, "A", fields=_br("src/a"))
+    b = story(root, epic, "B", fields=_br("src/b"))
+    # Act
+    rc, out = loop.next_stories(root, 2, "w1")
+    # Assert
+    assert rc == loop.EXIT_WORK and _ids(out) == [a.id, b.id]
+
+
+def test_next_parallel_holds_a_story_that_overlaps_another_claimants_story(root, epic):
+    # Arrange
+    a = story(root, epic, "A", fields=_br("src"))
+    b = story(root, epic, "B", fields=_br("src/b.py"))
+    assert _ids(loop.next_stories(root, 2, "w1")[1]) == [a.id]
+    # Act
+    rc, held = loop.next_stories(root, 2, "w2")
+    not_claimed = b.id not in claims.active(root)
+    status.transition(root, a.id, "Blocked")                        # w1 is done with A (in a run: merged, Done)
+    claims.release(root, a.id, "w1")
+    after = _ids(loop.next_stories(root, 2, "w2")[1])
+    # Assert
+    assert rc == loop.EXIT_CLAIMED and held["reason"] == "claimed" and not_claimed
+    assert [w["story"] for w in held["waiting"]] == [b.id]
+    assert after == [b.id]
+
+
+def test_the_stop_result_names_the_claimed_story_and_its_claimant(root, epic):
+    # Arrange
+    a = story(root, epic, "A", fields=_br("src"))
+    b = story(root, epic, "B", fields=_br("src/b.py"))
+    loop.next_stories(root, 1, "w1")
+    # Act
+    out = loop.next_stories(root, 1, "w2")[1]
+    # Assert
+    w = out["waiting"][0]
+    assert w["story"] == b.id and w["waits_for"] == a.id and w["holder"] == "w1"
+    assert a.id in w["why"] and "w1" in w["why"] and "overlap" in w["why"]
+
+
+def test_disjoint_stories_go_to_two_claimants(root, epic):
+    # Arrange
+    a = story(root, epic, "A", fields=_br("src/a"))
+    b = story(root, epic, "B", fields=_br("src/b"))
+    # Act
+    first = _ids(loop.next_stories(root, 1, "w1")[1])
+    second = _ids(loop.next_stories(root, 1, "w2")[1])
+    # Assert
+    assert first == [a.id] and second == [b.id]
+
+
+@pytest.mark.parametrize("held_radius,next_radius", [("src/a", None), (None, "src/b")])
+def test_unknown_paths_wait_while_another_claimant_holds_a_story(root, epic, held_radius, next_radius):
+    # Arrange
+    a = story(root, epic, "A", fields=_br(held_radius) if held_radius else None)
+    b = story(root, epic, "B", fields=_br(next_radius) if next_radius else None)
+    assert _ids(loop.next_stories(root, 1, "w1")[1]) == [a.id]
+    # Act
+    rc, out = loop.next_stories(root, 1, "w2")
+    status.transition(root, a.id, "Blocked")                        # w1 is done with A (in a run: merged, Done)
+    claims.release(root, a.id, "w1")
+    after = _ids(loop.next_stories(root, 1, "w2")[1])
+    # Assert
+    assert rc == loop.EXIT_CLAIMED and "Blast-Radius" in out["waiting"][0]["why"]
+    assert after == [b.id]
+
+
+def test_an_expired_lease_holds_no_paths(root, epic):
+    # Arrange
+    a = story(root, epic, "A", fields=_br("src"))
+    b = story(root, epic, "B", fields=_br("src/b.py"))
+    claims.add(root, [a.id], "w1", now=time.time() - 3 * 3600)     # default lease is 2 hours
+    status.transition(root, a.id, "Blocked")                        # A is not workable itself
+    # Act
+    out = loop.next_stories(root, 1, "w2")[1]
+    # Assert
+    assert _ids(out) == [b.id]
+
+
+def test_plan_names_the_wait_for_another_claimants_paths(root, epic):
+    # Arrange
+    a = story(root, epic, "A", fields=_br("src"))
+    b = story(root, epic, "B", fields=_br("src/b.py"))
+    loop.next_stories(root, 1, "w1")
+    # Act
+    p = loop.plan(root)
+    # Assert
+    row = next(r for r in p["stories"] if r["id"] == b.id)
+    assert [w["kind"] for w in row["waits_for"]] == ["claimed-paths"] and row["waits_for"][0]["waits_for"] == a.id
+    assert b.id not in p["ready"]
+
+
+def test_plain_next_ignores_other_claimants_paths(root, epic):
+    # Arrange
+    a = story(root, epic, "A", fields=_br("src"))
+    story(root, epic, "B", fields=_br("src/b.py"))
+    loop.next_stories(root, 1, "w1")
+    # Act
+    rc, out = loop.next_story(root)
+    # Assert
+    assert rc == loop.EXIT_WORK and out["story"] == a.id
+
+
+def test_next_parallel_hands_out_a_story_without_blast_radius_alone(root, epic):
+    # Arrange
+    a = story(root, epic, "A")
+    b = story(root, epic, "B", fields=_br("src/b"))
+    c = story(root, epic, "C", fields=_br("src/c"))
+    # Act
+    first = _ids(loop.next_stories(root, 3, "w1")[1])
+    rc = loop.next_stories(root, 3, "w2")[0]                        # A's paths are unknown: B and C wait
+    status.transition(root, a.id, "Blocked")
+    claims.release(root, a.id, "w1")
+    second = _ids(loop.next_stories(root, 3, "w2")[1])
+    # Assert
+    assert first == [a.id] and rc == loop.EXIT_CLAIMED and second == [b.id, c.id]
+
+
+def test_next_parallel_skips_a_later_story_that_overlaps_the_first(root, epic):
+    # Arrange
+    a = story(root, epic, "A", fields=_br("src/a"))
+    story(root, epic, "B", fields=_br("src/a/x.py"))
+    c = story(root, epic, "C", fields=_br("src/c"))
+    # Act
+    out = loop.next_stories(root, 3, "w1")[1]
+    # Assert
+    assert _ids(out) == [a.id, c.id]
+
+
+def test_next_parallel_returns_a_claimants_own_stories_even_when_they_overlap(root, epic):
+    # Arrange
+    a = story(root, epic, "A", fields=_br("src"))
+    b = story(root, epic, "B", fields=_br("src"))
+    claims.add(root, [a.id, b.id], "w1")
+    # Act
+    out = loop.next_stories(root, 2, "w1")[1]
+    # Assert
+    assert _ids(out) == [a.id, b.id]
+
+
+def test_plain_next_ignores_blast_radius(root, epic):
+    # Arrange
+    a = story(root, epic, "A")
+    story(root, epic, "B", fields=_br("src/b"))
+    # Act
+    rc, out = loop.next_story(root)
+    # Assert
+    assert rc == loop.EXIT_WORK and out["story"] == a.id
+
+
 def test_claimed_story_is_not_handed_out_again_until_released(root, epic):
-    a, b = story(root, epic, "A"), story(root, epic, "B")
+    a, b = story(root, epic, "A", fields=_br("src/a")), story(root, epic, "B", fields=_br("src/b"))
     assert _ids(loop.next_stories(root, 1, "w1")[1]) == [a.id]
     assert _ids(loop.next_stories(root, 5, "w2")[1]) == [b.id]
     rc, out = loop.next_stories(root, 5, "w3")
@@ -41,10 +195,10 @@ def test_claimed_story_is_not_handed_out_again_until_released(root, epic):
 
 
 def test_dependent_pair_is_never_returned_together(root, epic):
-    a = story(root, epic, "A")
+    a = story(root, epic, "A", fields=_br("src/a"))
     b = story(root, epic, "B", fields={"Depends-On": a.id})
     c = story(root, epic, "C", fields={"Depends-On": b.id})
-    d = story(root, epic, "D")
+    d = story(root, epic, "D", fields=_br("src/d"))
     assert _ids(loop.next_stories(root, 4, "w1")[1]) == [a.id, d.id]
     claims.release(root, a.id, "w1")
     claims.release(root, d.id, "w1")
@@ -93,7 +247,7 @@ def _take(root, claimant, q):
 
 
 def test_concurrent_next_calls_never_return_the_same_story(root, epic):
-    made = {story(root, epic, f"S{i}").id for i in range(8)}
+    made = {story(root, epic, f"S{i}", fields=_br(f"src/s{i}")).id for i in range(8)}
     q = _MP.Queue()
     procs = [_MP.Process(target=_take, args=(root, f"w{i}", q)) for i in range(4)]
     for p in procs:

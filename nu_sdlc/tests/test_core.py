@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from nu_sdlc import artifacts, cli, decisions, gate, ids, index, status, tier, verify  # noqa: E402
+from nu_sdlc import artifacts, cli, decisions, gate, ids, index, memory, status, tier, verify  # noqa: E402
 
 
 # ---------- fixtures ----------
@@ -18,7 +18,9 @@ def root(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def epic(root):
-    return artifacts.new_artifact(root, "epic", "Export")
+    ep = artifacts.new_artifact(root, "epic", "Export")
+    memory.log_event(root, "05-architecture", "nu-security-architect", ep.id, "ok")   # AGENTS.md rule 3 record
+    return ep
 
 
 def story(root, epic, *, tier="async-review", acs=None, title="Do thing"):
@@ -253,6 +255,8 @@ def test_cli_end_to_end(root, capsys):
                      "--ac", "works", "--verify", "shell true"]) == 0
     us = json.loads(capsys.readouterr().out)["id"]
     assert cli.main(["--root", r, "verify", "run", us]) == 0
+    assert cli.main(["--root", r, "transition", us, "Ready"]) == 1      # no security review on record
+    assert cli.main(["--root", r, "log", "09-planning", "nu-security-architect", us, "ok"]) == 0
     assert cli.main(["--root", r, "transition", us, "Ready"]) == 0
     assert cli.main(["--root", r, "transition", us, "In Progress"]) == 0
     assert cli.main(["--root", r, "transition", us, "Verified"]) == 0

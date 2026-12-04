@@ -1,7 +1,10 @@
 # Hotfix — a production problem, fixed on the short path
 
-`/nu-sdlc hotfix "<problem>"` skips Stages 02 to 06. It does not skip the tier, the review, the
-verify floor, the release gate or the sign-off.
+`/nu-sdlc hotfix "<problem>"` skips Stages 02 to 09 for the fix story: the triage below replaces
+the Stage 01 interview, and the tier step below makes the story Ready, so `nu-sdlc next` hands it
+out at Stage 10. No design stage runs for it. The root-cause story opened at the end is a normal
+story: `nu-sdlc next` hands it out at Stage 08. A hotfix does not skip the tier, the security
+review, the code review, the verify floor, the release gate or the sign-off.
 
 `nu-sdlc new epic "<problem>" --field Origin=hotfix` and use the id it prints as `<EP-id>`. The
 command writes the epic's `Origin: hotfix` field; never write it by hand, and never use this
@@ -12,14 +15,16 @@ field for work that is not a production problem a human reported with this comma
 `business-context/` and returns what is broken, who is affected, the smallest fix, and **at most 4
 questions** that only a human can answer, each with options and the interview area it belongs to
 (`users`, `scope`, `data`, `security`, `quality`, `success`, `constraints`, `out-of-scope`). Ask
-the human those questions in one message and record each answer:
+the human those questions, one question per message, and record each answer:
 
 `nu-sdlc interview record <EP-id> --area <area> --q "<question>" --a "<answer>"`
 
 This replaces the Stage 01 interview. `nu-sdlc interview close` is not required for an epic with
-`Origin: hotfix`. A question the human does not answer is deferred with
-`nu-sdlc decision defer <EP-id> "<question>" --option ... --option ...`; the fix goes on with what
-does not depend on it.
+`Origin: hotfix`. A question the human does not answer is deferred: on the story when it is about
+the fix story alone, `nu-sdlc decision defer <US-id> "<question>" --option ... --option ...`; on the
+epic when it is about the whole problem or no story exists yet, `nu-sdlc decision defer <EP-id> ...`.
+An open decision on the epic holds every story of the epic. The fix goes on with what does not
+depend on it.
 
 **One story.** Open the fix under the epic, from the incident commander's reply:
 
@@ -36,11 +41,17 @@ Each `--verify` is a command that fails while the fault is there and passes when
 hotfix workflow. It writes the ticket's `outputs/nu-architect-output.json` (tier, `blast_radius`,
 rationale, `ui_surface`, `surface`, `personal_data`), as at Stage 08. A hotfix is never
 `autonomous`: the story starts at `async-review`, and the architect tightens it when the blast
-radius asks for it: `nu-sdlc tier <US-id> hard-gate --stage hotfix --by nu-architect`. The
-architect invokes `nu-security-architect` as at Stage 09 when the fix touches auth, payments, PII
-or a shared contract. For a fix that touches personal data it invokes `nu-compliance-reviewer`
-with the story and applies a `tier_tighten_to` it returns. When both apply, it starts them in one
-message: neither needs the other's result. Then `nu-sdlc transition <US-id> Ready`.
+radius asks for it: `nu-sdlc tier <US-id> hard-gate --stage hotfix --by nu-architect`. It writes the
+story's `Blast-Radius`, the same file paths or globs as `blast_radius`:
+`nu-sdlc field <US-id> Blast-Radius "<path>, <glob>"`. A hotfix story is never below async-review,
+so AGENTS.md rule 3 always applies: the architect invokes `nu-security-architect` for the story,
+as a short pass on the fix only. For a fix that touches personal data it also invokes
+`nu-compliance-reviewer` with the story and applies a `tier_tighten_to` it returns. When both run,
+it starts them in one message: neither needs the other's result.
+
+When the architect returns, record the security review (that agent has no Bash):
+`nu-sdlc log hotfix nu-security-architect <US-id> ok`. Then `nu-sdlc transition <US-id> Ready`.
+Ready is refused without that record.
 
 If a command above is refused, or the incident commander cannot name a fix:
 `nu-sdlc route hotfix <EP-id> --note "<what failed>"` and do what it says.

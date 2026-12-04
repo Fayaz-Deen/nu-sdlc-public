@@ -7,7 +7,8 @@ system, any other story this one must wait for — recorded with
 `nu-sdlc depends <US-id> --on <US-id>,<US-id>` so `nu-sdlc next` orders the work), flags the UI surface (decides whether Stage 07 runs) and the
 implementation `surface` (one or more of frontend, backend, fullstack-small, schema, mobile, pipeline, infrastructure, instrumentation; decides which specialists `nu-developer` invokes at Stage 10, per
 `specialist_routing` in `nu-sdlc/stage-registry.json`), and writes both to
-`outputs/nu-architect-output.json` for the ticket.
+`outputs/nu-architect-output.json` for the ticket, with `blast_radius`: the file paths or globs the
+story may change. Stage 09 writes the same list to the story's `Blast-Radius` field.
 
 If a dependency cannot be resolved by an agent (a missing contract, an unanswered business rule):
 `nu-sdlc decision defer <US-id> "<question>" --option ... --option ...` and

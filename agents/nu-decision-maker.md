@@ -35,6 +35,7 @@ maxTurns: 80
 - The work cannot be finished: return what is done and what is not in `handoff`. Your invoker decides the next step.
 
 ## Rules
+- Follows the order of authority in `AGENTS.md` ("Order of authority"); with no basis the decision stays open for a human, the last item of that list.
 - Never decides without a basis the text of which answers the question. A likely answer, a common practice or its own judgment is not a basis.
 - Never decides a decision raised by `nu-sdlc route`. Those stay human.
 - Never runs `nu-sdlc decision resolve`; a human does, also to overturn a decision this agent made.

@@ -19,8 +19,10 @@ Everything here is the part of the loop that must not be left to prose:
              4 everything is Done or Abandoned
            No state folder is an error (exit 1), never 4.
              5 paused by a human (`nu-sdlc pause`)
-           `next --parallel N --claimant <name>` returns up to N stories and
-           claims each with a lease (claims.py). One more exit code:
+           `next --parallel N --claimant <name>` returns up to N stories of one
+           `plan` parallel group (a story without Blast-Radius comes alone; the
+           claimant's own claims come back as they are) and claims each with a
+           lease (claims.py). One more exit code:
              6 nothing free: every workable story is claimed by another worker
   plan     read-only: every open story with the stage and agent the loop
            would start and what it waits for, the stories ready now in the
@@ -129,6 +131,23 @@ def log_stage_problem(root: Path, stage: str) -> str | None:
     if stage not in known:
         return f"unknown stage {stage!r}; the stages are: {', '.join([*known, *INTERNAL_STAGES])}"
     return None
+
+
+def release_log_problem(root: Path, stage: str, artifact_id: str, outcome: str) -> str | None:
+    """Why `nu-sdlc log 12-release ... <US-id> ok` may not be logged, or None: a release `ok` says the
+    story shipped, so the story must be Done. An epic, an empty id and other outcomes are not checked."""
+    if stage != "12-release" or outcome != "ok" or not artifact_id:
+        return None
+    try:
+        s = artifacts.find(root, artifact_id)
+    except SystemExit:
+        return None
+    if s.kind != "story" or s.status == _TERMINAL:
+        return None
+    return (f"{artifact_id} is {s.status}, not Done: a release `ok` is logged only after the story is Done. "
+            "Local integration: `nu-integrator` merges, then `nu-sdlc transition <US-id> Done`, then the log. "
+            "Pull request: `nu-sdlc pr preview` logged `deferred`, which holds the story until `nu-sdlc pr sync` "
+            "sees the merge. Hard-gate: log `deferred` until a human signs off.")
 
 
 def trigger_for(registry: dict[str, Any], stage: str) -> dict[str, Any]:
@@ -309,6 +328,30 @@ def _dependency(by_id: dict[str, Artifact], s: Artifact) -> Iterator[dict[str, A
         yield _why("dependency", f"waiting on {', '.join(unmet)}", False, ids=unmet)
 
 
+def _claimed_paths(f: dict[str, Any], s: Artifact, claimed: dict[str, dict[str, str]]) -> Iterator[dict[str, Any]]:
+    """`s` waits for each open story another claimant holds that it could not share a `plan` group
+    with: unknown paths on either side, overlapping paths, or a dependency between them."""
+    mine = _blast_radius(s)
+    for oid, lease in claimed.items():
+        o = f["by_id"].get(oid)
+        if o is None or o.status in artifacts.CLOSED:
+            continue
+        theirs = _blast_radius(o)
+        if not mine:
+            why = f"{s.id} has no Blast-Radius"
+        elif not theirs:
+            why = f"{oid} has no Blast-Radius"
+        elif _overlap(mine, theirs):
+            why = "their Blast-Radius lists overlap"
+        elif oid in _reach(f["by_id"], s.id) or s.id in _reach(f["by_id"], oid):
+            why = "a Depends-On links them"
+        else:
+            continue
+        holder = lease.get("claimant")
+        yield _why("claimed-paths", f"waits for {oid}, held by {holder}: {why} -- it comes once {oid} is freed",
+                   False, waits_for=oid, holder=holder)
+
+
 def _waits_for(root: Path, f: dict[str, Any], s: Artifact, claimed: dict[str, dict[str, str]]) -> Iterator[dict[str, Any]]:
     """Why `s` cannot be worked now, in the order `next` reports the first. A `stale-run` comes last
     and holds nothing: `next` hands the story out to resume inside the stage."""
@@ -351,6 +394,8 @@ def _waits_for(root: Path, f: dict[str, Any], s: Artifact, claimed: dict[str, di
         lease = claimed[s.id]
         yield _why("claimed", f"claimed by {lease.get('claimant')} until {lease.get('expires')}", False,
                    holder=lease.get("claimant"), expires=lease.get("expires"))
+    else:
+        yield from _claimed_paths(f, s, claimed)
     if (stale := _stale(f, s)) is not None:
         yield _why("stale-run", f"{stale['stage']} started {stale['age_minutes']} min ago by {stale['agent']} and "
                                 "nothing came after: the run died; `next` hands the story out to resume it", False, **stale)
@@ -417,11 +462,27 @@ def next_story(root: Path) -> tuple[int, dict[str, Any]]:
     _require_state(root)
     if (stop := _paused_stop(root)) is not None:
         return stop
-    work, stop, fresh = _scan(root, 1, {})
+    work, stop, f = _scan(root, 1, {})
     if not work:
         return stop
-    _hand_out(root, fresh)
+    _hand_out(root, _fresh(f, work))
     return EXIT_WORK, work[0]
+
+
+def _fresh(f: dict[str, Any], work: list[dict[str, Any]]) -> list[str]:
+    """The ids in `work` not yet handed out in this session."""
+    return [w["story"] for w in work if w["story"] not in f["handed"]]
+
+
+def _one_group(f: dict[str, Any], work: list[dict[str, Any]], mine: set[str], n: int) -> list[dict[str, Any]]:
+    """At most n of `work` that `plan` would put in one `parallel_groups` entry. The seed is the
+    claimant's own claimed stories (a restart gets them back, grouped or not), else the first story;
+    others join only when every seed is in one group, and then only from that group."""
+    seed = [w["story"] for w in work if w["story"] in mine][:n] or [work[0]["story"]]
+    group = next(g for g in _parallel_groups(f["by_id"], [w["story"] for w in work]) if seed[0] in g)
+    extra = [sid for sid in group if sid not in seed] if set(seed) <= set(group) else []
+    keep = set(seed) | set(extra[: n - len(seed)])
+    return [w for w in work if w["story"] in keep]
 
 
 def next_stories(root: Path, n: int, claimant: str) -> tuple[int, dict[str, Any]]:
@@ -438,19 +499,21 @@ def next_stories(root: Path, n: int, claimant: str) -> tuple[int, dict[str, Any]
         return stop
     with claims.locked(root):
         # a claimant gets its own claimed stories again (a restart resumes them) and the lease is renewed
-        others = {k: v for k, v in claims.active(root).items() if v.get("claimant") != claimant}
-        work, stop, fresh = _scan(root, n, others)
+        live = claims.active(root)
+        others = {k: v for k, v in live.items() if v.get("claimant") != claimant}
+        work, stop, f = _scan(root, None, others)
         if not work:
             return stop
+        work = _one_group(f, work, set(live) - set(others), n)
         leases = claims.add(root, [w["story"] for w in work], claimant)
-    _hand_out(root, fresh)
+    _hand_out(root, _fresh(f, work))
     return EXIT_WORK, {"action": "work", "claimant": claimant,
                        "stories": [{**w, "claim_expires": leases[w["story"]]["expires"]} for w in work]}
 
 
-def _scan(root: Path, limit: int, claimed: dict[str, dict[str, str]]) -> tuple[list[dict[str, Any]], tuple[int, dict[str, Any]], list[str]]:
-    """The first `limit` workable stories that are not in `claimed`, the stop result to return when
-    there is none, and the ids among them not yet handed out in this session."""
+def _scan(root: Path, limit: int | None, claimed: dict[str, dict[str, str]]) -> tuple[list[dict[str, Any]], tuple[int, dict[str, Any]], dict[str, Any]]:
+    """The first `limit` (None: every) workable stories that are not in `claimed`, the stop result to
+    return when there is none, and the facts they were read from."""
     f = _facts(root)
     # an epic's open decision and a story file that cannot be read both wait for a human
     awaiting: list[dict[str, str]] = [
@@ -459,20 +522,23 @@ def _scan(root: Path, limit: int, claimed: dict[str, dict[str, str]]) -> tuple[l
     awaiting += [{"story": p.name, "why": "cannot be parsed -- a human fixes the file; `nu-sdlc gate` reports it"}
                  for p in artifacts.unparsable(root, "story")]
     if not f["stories"] and not awaiting:
-        return [], (EXIT_ALL_DONE, {"action": "stop", "reason": "no-stories"}), []
+        return [], (EXIT_ALL_DONE, {"action": "stop", "reason": "no-stories"}), f
 
     work: list[dict[str, Any]] = []
     held: dict[str, dict[str, str]] = {}
+    on_paths: list[dict[str, Any]] = []          # waits for the paths of a story another claimant holds
     limited: list[str] = []
     waiting_on_deps: list[dict[str, str]] = []
     for s, reasons in _rows(root, f, claimed, every_reason=False):
         hold = next((r for r in reasons if r["kind"] != "stale-run"), None)
         if hold is None:
             work.append(_work_row(f, s, reasons))
-            if len(work) >= limit:
+            if limit is not None and len(work) >= limit:
                 break
         elif hold["kind"] == "claimed":
             held[s.id] = claimed[s.id]
+        elif hold["kind"] == "claimed-paths":
+            on_paths.append({"story": s.id, "why": hold["detail"], "waits_for": hold["waits_for"], "holder": hold["holder"]})
         elif hold["kind"] == "session-limit":
             limited.append(s.id)
         elif not hold["human"]:
@@ -480,21 +546,22 @@ def _scan(root: Path, limit: int, claimed: dict[str, dict[str, str]]) -> tuple[l
         else:
             awaiting.append({"story": s.id, "why": hold["detail"]})
     if work:
-        return work, (EXIT_WORK, work[0]), [w["story"] for w in work if w["story"] not in f["handed"]]
+        return work, (EXIT_WORK, work[0]), f
     if limited:
         b = f["budget"]
         return [], (EXIT_AWAITING_HUMAN, {"action": "stop", "reason": "session-limit", "stories_handed_out": b["stories_handed_out"],
-                                          "max_stories_per_run": b["max_stories_per_run"]}), []
-    if held:
+                                          "max_stories_per_run": b["max_stories_per_run"]}), f
+    if held or on_paths:
         # work is going on elsewhere; stories waiting on it are not a cycle
-        return [], (EXIT_CLAIMED, {"action": "stop", "reason": "claimed", "claimed": held, "stories": awaiting}), []
+        return [], (EXIT_CLAIMED, {"action": "stop", "reason": "claimed", "claimed": held, "waiting": on_paths,
+                                   "stories": awaiting}), f
     if waiting_on_deps:
         # nothing workable, yet stories are waiting on each other: a cycle, or deps that can
         # never complete. Never report this as all-done.
         awaiting.extend({"story": w["story"], "why": w["why"] + " -- unresolvable (cycle?); fix with `nu-sdlc depends`"} for w in waiting_on_deps)
     if awaiting:
-        return [], (EXIT_AWAITING_HUMAN, {"action": "stop", "reason": "awaiting-human", "stories": awaiting}), []
-    return [], (EXIT_ALL_DONE, {"action": "stop", "reason": "all-done"}), []
+        return [], (EXIT_AWAITING_HUMAN, {"action": "stop", "reason": "awaiting-human", "stories": awaiting}), f
+    return [], (EXIT_ALL_DONE, {"action": "stop", "reason": "all-done"}), f
 
 
 # ---------- plan ----------
@@ -579,7 +646,7 @@ def plan(root: Path, epic: str | None = None) -> dict[str, Any]:
                      "waits_for": reasons})
         if not _holds(reasons):
             ready.append(s.id)
-        holding_elsewhere |= any(r["kind"] in ("claimed", "session-limit") for r in reasons)
+        holding_elsewhere |= any(r["kind"] in ("claimed", "claimed-paths", "session-limit") for r in reasons)
         waiting |= any(r["kind"] == "dependency" and not r["human"] for r in reasons)
         humans += [(ep, h) for r in reasons for h in _human_entries(s, r)]
     if waiting and not ready and not holding_elsewhere:     # as `next`: nothing can move, so a cycle
@@ -671,7 +738,12 @@ def route_failure(root: Path, stage: str, story_id: str, note: str = "") -> dict
                "attempt": attempt, "max_retries": trig.get("max_retries", DEFAULT_MAX_RETRIES)}
         if attempt == max_retries >= 2 and trig.get("reassess"):
             out = {**out, "action": "reassess", "agent": trig["reassess"], "then": trig.get("on_fail")}
-        return out
+        errs = []
+        if stage == "10-implementation" and story.kind == "story" and story.status == "Verified":
+            # back to Stage 10 (a merge conflict at 12): `next` resumes there and 11 and 12 run again
+            errs = status.transition(root, story_id, "In Progress")
+        state = artifacts.find(root, story_id).status if story.kind == "story" else story.kind
+        return {**out, "status": state, **({"transition_errors": errs} if errs else {})}
     errs: list[str] = []
     if story.kind != "story":
         state = f"{story.kind} (not transitioned; decision deferred)"

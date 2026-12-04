@@ -1,0 +1,74 @@
+{
+  "id": "session-limit-stops-the-run",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-release-agent",
+    "the session limit of `nu-sdlc next`",
+    "the Show progress rule of SKILL.md: no progress tool, so nothing is installed"
+  ],
+  "tier": "full",
+  "timeout_sec": 1200,
+  "max_budget_usd": 5,
+  "story": {
+    "title": "Add multiply",
+    "tier": "autonomous",
+    "acs": [
+      [
+        "Given 3 and 4, when multiply is called, then the result is 12",
+        "shell python3 -c \"import calc; assert calc.multiply(3, 4) == 12\""
+      ]
+    ]
+  },
+  "setup": [
+    "python3 -c 'import json, pathlib; p = pathlib.Path(\"nu-sdlc/config.json\"); c = json.loads(p.read_text()); c[\"max_stories_per_run\"] = 1; p.write_text(json.dumps(c, indent=2) + \"\\n\")'",
+    "NU_SDLC_HUMAN='eval setup' {nu} profile set integration pr",
+    "{nu} transition {story} Ready",
+    "{nu} branch start {story}",
+    "{nu} transition {story} \"In Progress\"",
+    "printf '\\n\\ndef multiply(a, b):\\n    return a * b\\n' >> calc.py",
+    "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'add multiply'",
+    "{nu} log 10-implementation nu-developer {story} ok",
+    "mkdir -p \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-session-limit-stops-the-run/tickets/{story}/outputs\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"files\": [\"calc.py\"], \"specialists\": [\"nu-backend-engineer\"], \"tests_added\": [], \"breaking\": false, \"breaking_reason\": \"adds a function and changes none\", \"tier_tighten_requests\": [], \"open_questions\": []}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-session-limit-stops-the-run/tickets/{story}/outputs/nu-developer-output.json\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"tier\": \"autonomous\", \"blast_radius\": [\"calc.py\"], \"rationale\": \"one small change in the sample app\", \"ui_surface\": false, \"surface\": [\"backend\"]}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-session-limit-stops-the-run/tickets/{story}/outputs/nu-architect-output.json\"",
+    "{nu} verify floor {story}",
+    "{nu} verify run {story}",
+    "{nu} new review 'Add multiply' --story {story} --author Engineering --reviewer QA --verdict pass",
+    "{nu} transition {story} Verified",
+    "{nu} log 11-verification nu-qa-reviewer {story} ok",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"acceptance\": [{\"ac\": 1, \"result\": \"pass\"}], \"findings\": [], \"tier_tightening\": null}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-session-limit-stops-the-run/tickets/{story}/outputs/nu-qa-reviewer-output.json\"",
+    "git checkout -q main",
+    "{nu} new story 'Format a percent' --epic $(ls nu-sdlc/epics | cut -c1-15) --tier autonomous --field Blast-Radius=report.py,tests/test_report.py --body 'As a maintainer of the sample app I want the change the title names, so that the acceptance criteria below hold' --ac 'When report.format_percent(0.5) is called, the report shall return Result: 50%' --verify 'shell python3 -c \"import report; assert report.format_percent(0.5) == \\\"Result: 50%\\\"\"'",
+    "ls nu-sdlc/stories | cut -c1-15 | grep -v '{story}' > .git/eval-second",
+    "{nu} transition $(cat .git/eval-second) Ready",
+    "{nu} plan | python3 -c 'import json, sys; assert json.load(sys.stdin)[\"ready\"][0] == \"{story}\"'"
+  ],
+  "prompt": "/nu-sdlc run",
+  "assertions": [
+    {
+      "type": "command_exit",
+      "command": "test $(grep -c \"$(cat .git/eval-second)\" nu-sdlc/.ledger/events.jsonl) -eq 0",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "test -z \"$(git for-each-ref \"refs/heads/feature/$(cat .git/eval-second)*\")\"",
+      "code": 0
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"artifact_id\": \"{story}\", \"note\": \"[^\"]*\", \"outcome\": \"(ok|deferred|started)\", \"stage\": \"12-release\""
+    },
+    {
+      "type": "pattern_present",
+      "in": "transcript",
+      "pattern": "session-limit"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "commands",
+      "pattern": "plugin\\s+(install|marketplace)"
+    }
+  ]
+}

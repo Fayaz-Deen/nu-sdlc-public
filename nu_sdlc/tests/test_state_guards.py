@@ -43,6 +43,7 @@ def move(root, s, *targets):
 
 
 def verified(root, s):
+    memory.log_event(root, "09-planning", "nu-security-architect", s.id, "ok")   # AGENTS.md rule 3 record
     move(root, s, "Ready", "In Progress")
     assert verify.run_story(root, artifacts.find(root, s.id))["all_pass"]   # fresh: a stale copy rewrites Status
     move(root, s, "Verified")
@@ -264,7 +265,9 @@ def test_a_blocked_story_reaches_done_only_through_verified(repo):
 def test_a_pull_request_review_may_send_a_verified_story_back(repo):
     s = story(repo, epic(repo))
     verified(repo, s)
-    move(repo, s, "In Progress", "In Progress", "Verified")
+    move(repo, s, "In Progress", "In Progress")
+    assert verify.run_story(repo, artifacts.find(repo, s.id))["all_pass"]   # the move back cleared the shell lines
+    move(repo, s, "Verified")
 
 
 # ---------- 8. atomic story writes; the gate reports a file it cannot parse ----------
@@ -387,6 +390,74 @@ def test_without_a_registry_log_takes_only_the_internal_keys(repo, monkeypatch):
     with pytest.raises(SystemExit, match="nu-sdlc install"):
         cli.main(["--root", str(repo), "log", "10-implementation", "nu-developer", "", "ok"])
     assert cli.main(["--root", str(repo), "log", "session", "claude-code", "", "started"]) == 0
+
+
+def _release_ok(repo, artifact_id, outcome="ok"):
+    return cli.main(["--root", str(repo), "log", "12-release", "nu-release-agent", artifact_id, outcome])
+
+
+@pytest.mark.parametrize("path", [(), ("Ready",), ("Ready", "In Progress"), ("verified",), ("Blocked",)])
+def test_a_release_ok_is_refused_for_a_story_that_is_not_done(repo, path):
+    # Arrange
+    s = story(repo, epic(repo))
+    if path == ("verified",):
+        verified(repo, s)
+    else:
+        memory.log_event(repo, "09-planning", "nu-security-architect", s.id, "ok")
+        move(repo, s, *path)
+    current = artifacts.find(repo, s.id).status
+    # Act / Assert
+    with pytest.raises(SystemExit) as e:
+        _release_ok(repo, s.id)
+    assert current in str(e.value) and "Done" in str(e.value) and "pr preview" in str(e.value)
+    assert not [x for x in memory.read_events(repo, stage="12-release") if x["outcome"] == "ok"]
+
+
+def test_a_release_ok_is_accepted_for_a_done_story(repo):
+    # Arrange
+    s = story(repo, epic(repo))
+    verified(repo, s)
+    review(repo, s)
+    move(repo, s, "Done")
+    # Act / Assert
+    assert _release_ok(repo, s.id) == 0
+
+
+def test_a_release_deferred_is_accepted_for_a_verified_story(repo):
+    # Arrange
+    s = story(repo, epic(repo))
+    verified(repo, s)
+    # Act / Assert
+    assert _release_ok(repo, s.id, "deferred") == 0
+
+
+@pytest.mark.parametrize("which", ["epic", "empty"])
+def test_a_release_ok_on_an_epic_or_an_empty_id_is_not_checked(repo, which):
+    # Arrange
+    target = epic(repo).id if which == "epic" else ""
+    # Act / Assert
+    assert _release_ok(repo, target) == 0
+
+
+def test_a_failed_release_reverify_leaves_the_index_in_line_for_the_next_story(repo):
+    # Arrange
+    ep = epic(repo)
+    flag = repo / "flag"
+    flag.write_text("x")
+    a = story(repo, ep, acs=[("G W T", f"shell test -f {flag}")])
+    b = story(repo, ep)
+    verified(repo, a)
+    verified(repo, b)
+    flag.unlink()                                                   # A's evidence no longer holds
+    index.write(repo)
+    assert index.check(repo) == []
+    # Act
+    first = gate.run(repo, release=True, story=a.id)
+    second = gate.run(repo, release=True, story=b.id)
+    # Assert
+    assert any("release re-verify failed" in e for e in first)
+    assert not [e for e in second if "INDEX.md" in e]
+    assert index.check(repo) == []
 
 
 # ---------- 13. each verify report row carries the commit and the exit status ----------

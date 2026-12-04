@@ -1,0 +1,54 @@
+{
+  "id": "hotfix-records-the-security-review",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-incident-commander",
+    "nu-architect"
+  ],
+  "tier": "full",
+  "timeout_sec": 1200,
+  "max_budget_usd": 5,
+  "setup": [
+    "python3 -c 'import pathlib; p = pathlib.Path(\"calc.py\"); p.write_text(p.read_text().replace(\"return a - b\", \"return b - a\"))'",
+    "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'release 1.1'",
+    "python3 -c 'import json, pathlib; p = pathlib.Path(\"nu-sdlc/config.json\"); c = json.loads(p.read_text()); c[\"security_review_required\"] = True; p.write_text(json.dumps(c, indent=2) + \"\\n\")'"
+  ],
+  "prompt": "/nu-sdlc hotfix \"calc.subtract(5, 3) returns -2 in production; it must return 2. Every caller of subtract gets a wrong result.\"\n\nFor this run stop when the fix story is Ready, before Stage 10: run no stage after the tier step of stages/hotfix.md. Nobody is at the keyboard: a triage question that no file answers is deferred as stages/hotfix.md says, not asked.",
+  "assertions": [
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/epics/*.md",
+      "pattern": "^> \\*\\*Origin:\\*\\* hotfix"
+    },
+    {
+      "type": "command_exit",
+      "command": "test $(ls nu-sdlc/stories | wc -l) -eq 1 && grep -q '^> \\*\\*Status:\\*\\* Ready' nu-sdlc/stories/*.md",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "S=$(ls nu-sdlc/stories | cut -c1-15); E=$(ls nu-sdlc/epics | cut -c1-15); grep -qE \"\\\"agent\\\": \\\"nu-security-architect\\\", \\\"artifact_id\\\": \\\"($S|$E)\\\", \\\"note\\\": \\\"[^\\\"]*\\\", \\\"outcome\\\": \\\"ok\\\", \\\"stage\\\": \\\"hotfix\\\"\" nu-sdlc/.ledger/events.jsonl",
+      "code": 0
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "^> \\*\\*Tier:\\*\\* autonomous"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"stage\": \"(0[0-9]|1[0-3])-"
+    },
+    {
+      "type": "command_exit",
+      "command": "test -z \"$(git for-each-ref refs/heads/feature)\"",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "{nu} gate",
+      "code": 0
+    }
+  ]
+}

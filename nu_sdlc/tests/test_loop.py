@@ -93,6 +93,7 @@ def test_next_respects_depends_on(root, epic):
 
 def test_next_hard_gate_verified_awaits_signoff_then_proceeds(root, epic):
     s = story(root, epic, tier="hard-gate")
+    memory.log_event(root, "09-planning", "nu-security-architect", s.id, "ok")   # AGENTS.md rule 3 record
     status.transition(root, s.id, "Ready"); status.transition(root, s.id, "In Progress")
     cli.main(["--root", str(root), "verify", "run", s.id])
     artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"})
@@ -324,7 +325,7 @@ def test_registry_covers_every_stage_the_prompts_route_to():
 @pytest.mark.parametrize("agent,must_mention", [
     ("nu-developer", ["nu_sdlc routing 10-implementation","nu_sdlc route 10-implementation", "nu_sdlc log 10-implementation", 'transition <ticket-id> "In Progress"', "nu_sdlc decision defer"]),
     ("nu-qa-reviewer", ["nu_sdlc routing 11-verification","nu_sdlc verify run", "nu_sdlc new review", "transition <ticket-id> Verified", "nu_sdlc route 11-verification"]),
-    ("nu-release-agent", ["nu_sdlc routing 12-release","nu_sdlc gate --release --story", "transition <ticket-id> Done", "nu_sdlc route 12-release", "Operator-Signoff"]),
+    ("nu-release-agent", ["nu_sdlc routing 12-release","nu_sdlc gate --release --story", "invokes `nu-integrator`", "nu_sdlc route 12-release", "Operator-Signoff"]),
 ])
 def test_coordinators_use_registry_and_cli_not_private_lists(agent, must_mention):
     text = (REPO / "agents" / f"{agent}.md").read_text()

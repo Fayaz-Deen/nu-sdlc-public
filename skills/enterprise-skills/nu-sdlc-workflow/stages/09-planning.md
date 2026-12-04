@@ -8,7 +8,9 @@
 `nu-sdlc tier <US-id> <tier> --stage 09-planning --by nu-architect` (the Architect seat's call; the
 CLI refuses to loosen).
 
-When the tier is async-review or above, or the story touches auth, payments, PII or a shared contract, and no threat model covers it, `nu-architect` invokes `nu-security-architect` before the transition (AGENTS.md rule 3).
+When the tier is async-review or above, or the story touches auth, payments, PII or a shared contract, and no security review of the story or its epic is on record (no `nu-security-architect` `ok` in `nu-sdlc history --artifact-id <US-id>` or `--artifact-id <EP-id>`), `nu-architect` invokes `nu-security-architect` for the story before the transition (AGENTS.md rule 3). That agent has no Bash: when it returns, `nu-architect` records the review with `nu-sdlc log 09-planning nu-security-architect <US-id> ok`, before the transition. Ready is refused without that record.
+
+`nu-architect` also writes the story's `Blast-Radius`, the file paths or globs the story may change, the same list as `blast_radius` in the ticket's `outputs/nu-architect-output.json`: `nu-sdlc field <US-id> Blast-Radius "<path>, <glob>"`. `nu-sdlc plan` reads it: a story without it never runs at the same time as another.
 
 Then move the story: **`nu-sdlc transition <US-id> Ready`**. This fails if any AC lacks a `Verify:`
 line — `nu-architect` adds the missing `Verify:` command and re-runs; a criterion whose wording must change goes back to `nu-prd-creator`, which you invoke; if an AC genuinely cannot be

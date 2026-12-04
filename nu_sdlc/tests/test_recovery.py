@@ -74,7 +74,7 @@ def test_the_last_retry_is_preceded_by_a_reassess(root, stage, reassess):
     assert first["action"] == "retry" and first["agent"] == "nu-developer" and first["attempt"] == 1
     second = loop.route_failure(root, stage, s.id)
     assert second == {"action": "reassess", "stage": stage, "story": s.id, "agent": reassess,
-                      "then": "nu-developer", "attempt": 2, "max_retries": 2}
+                      "then": "nu-developer", "attempt": 2, "max_retries": 2, "status": "Draft"}
     assert loop.route_failure(root, stage, s.id)["action"] == "exhausted"
     assert [e["outcome"] for e in memory.read_events(root, stage=stage, artifact_id=s.id)] == ["fail"] * 3 + ["deferred"]
 
@@ -89,6 +89,127 @@ def test_no_reassess_without_the_key_or_with_a_single_retry(root):
     assert [loop.route_failure(root, "12-release", t.id)["action"] for _ in range(2)] == ["retry", "exhausted"]
     u = story(root, epic(root))
     assert [loop.route_failure(root, "09-planning", u.id)["action"] for _ in range(4)] == ["retry", "retry", "reassess", "exhausted"]
+
+
+def _verified(root):
+    s = story(root, epic(root))
+    move(root, s, "Ready", "In Progress")
+    assert verify.run_story(root, artifacts.find(root, s.id))["all_pass"]
+    move(root, s, "Verified")
+    return s
+
+
+def test_a_merge_conflict_route_moves_a_verified_story_back_to_stage_10(root):
+    # Arrange
+    s = _verified(root)
+    # Act
+    out = loop.route_failure(root, "10-implementation", s.id, note="merge conflict: calc.py")
+    # Assert
+    assert out["action"] == "retry" and out["status"] == "In Progress"
+    assert artifacts.find(root, s.id).status == "In Progress"
+    assert loop.next_story(root)[1]["resume_at"] == "10-implementation"
+
+
+def test_a_reassess_at_stage_10_also_moves_a_verified_story_back(root):
+    # Arrange
+    write_registry(root, {"10-implementation": {"on_fail": "nu-developer", "max_retries": 2, "reassess": "nu-tech-lead"}})
+    s = _verified(root)
+    loop.route_failure(root, "10-implementation", s.id)
+    assert verify.run_story(root, artifacts.find(root, s.id))["all_pass"]
+    move(root, s, "Verified")
+    # Act
+    out = loop.route_failure(root, "10-implementation", s.id)
+    # Assert
+    assert out["action"] == "reassess" and out["status"] == "In Progress"
+
+
+def test_a_story_sent_back_to_stage_10_needs_a_new_verify_run_before_verified(root):
+    # Arrange
+    s = _verified(root)
+    loop.route_failure(root, "10-implementation", s.id, note="merge conflict: calc.py")
+    # Act
+    refused = status.transition(root, s.id, "Verified")
+    assert verify.run_story(root, artifacts.find(root, s.id))["all_pass"]
+    accepted = status.transition(root, s.id, "Verified")
+    # Assert
+    assert refused and "AC1 not verified" in refused[0] and "sent back, run verify again" in refused[0]
+    assert accepted == []
+
+
+def test_the_move_back_keeps_a_manual_criterion_and_its_mark(root):
+    # Arrange
+    s = story(root, epic(root), acs=[("G W T", "shell true"), ("Looks right", None)])
+    move(root, s, "Ready", "In Progress")
+    verify.mark_manual(root, s.id, 2, "Nu", date="2026-12-01")
+    assert verify.run_story(root, artifacts.find(root, s.id))["all_pass"]
+    move(root, s, "Verified")
+    # Act
+    move(root, s, "In Progress")
+    # Assert
+    acs = artifacts.find(root, s.id).acs
+    assert acs[0].verified.startswith("no (") and acs[0].verified.endswith(") - sent back, run verify again")
+    assert not acs[0].passed
+    assert acs[1].verified == "manual: Nu 2026-12-01" and verify.manual_marks(root, s.id) == {2}
+
+
+def test_a_stop_during_the_move_back_leaves_a_verified_story_with_no_lines(root, monkeypatch):
+    # Arrange
+    s = _verified(root)
+
+    def stop(*_a, **_k):
+        raise OSError("stopped")
+    monkeypatch.setattr(status, "set_field", stop)
+    # Act
+    with pytest.raises(OSError):
+        status.transition(root, s.id, "In Progress")
+    # Assert
+    again = artifacts.find(root, s.id)
+    assert again.status == "Verified" and again.acs[0].verified.endswith("sent back, run verify again")
+    assert status.problems(root, again)                         # the gate refuses it
+
+
+def test_a_move_from_blocked_to_in_progress_changes_no_verified_line(root):
+    # Arrange
+    s = story(root, epic(root))
+    move(root, s, "Ready", "In Progress")
+    assert verify.run_story(root, artifacts.find(root, s.id))["all_pass"]
+    move(root, s, "Blocked")
+    before = artifacts.find(root, s.id).acs[0].verified
+    # Act
+    move(root, s, "In Progress")
+    # Assert
+    assert before.startswith("yes") and artifacts.find(root, s.id).acs[0].verified == before
+
+
+def test_the_gate_accepts_a_story_after_the_reset(root):
+    # Arrange
+    s = _verified(root)
+    # Act
+    loop.route_failure(root, "10-implementation", s.id, note="merge conflict: calc.py")
+    index.write(root)
+    # Assert
+    assert gate.run(root, story=s.id) == []
+    assert cli.main(["--root", str(root), "gate"]) == 0
+
+
+def test_a_route_at_stage_11_leaves_a_verified_story_verified(root):
+    # Arrange
+    s = _verified(root)
+    # Act
+    out = loop.route_failure(root, "11-verification", s.id)
+    # Assert
+    assert out["action"] in ("retry", "reassess") and out["status"] == "Verified"
+    assert artifacts.find(root, s.id).status == "Verified"
+
+
+def test_a_route_at_stage_10_leaves_an_in_progress_story_as_it_is(root):
+    # Arrange
+    s = story(root, epic(root))
+    move(root, s, "Ready", "In Progress")
+    # Act
+    out = loop.route_failure(root, "10-implementation", s.id)
+    # Assert
+    assert out["status"] == "In Progress" and artifacts.find(root, s.id).status == "In Progress"
 
 
 def test_the_registry_reassess_agents_exist_and_can_read_code():
@@ -173,8 +294,11 @@ def test_the_gate_and_the_index_accept_an_abandoned_story(root):
 
 # ---------- 7. the security review on record before Ready ----------
 
-def test_a_config_without_the_key_does_not_require_the_record(root):
-    assert "security_review_required" not in json.loads((root / "nu-sdlc" / "config.json").read_text())
+def test_init_writes_the_key_and_a_config_without_it_does_not_require_the_record(root):
+    p = root / "nu-sdlc" / "config.json"
+    cfg = json.loads(p.read_text())
+    assert cfg.pop("security_review_required") is True                   # a new repo has the check on
+    p.write_text(json.dumps(cfg))                                        # a config written before the key
     assert artifacts.load_config(root)["security_review_required"] is False
     s = story(root, epic(root), tier="async-review")
     move(root, s, "Ready")

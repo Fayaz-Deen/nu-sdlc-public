@@ -11,11 +11,16 @@ branch: run `nu-sdlc branch start <US-id>` and try again.
 - **FAIL** (a command failed, a secret was found, or the story has no usable start commit):
   `nu-sdlc route 11-verification <US-id> --note "floor: <reasons>"`.
   `retry` → hand back to `nu-developer` (Stage 10) for the failing checks only, then run the floor
-  again; `exhausted` → Blocked, back to `nu-sdlc next`. No specialist runs on a failing floor.
+  again; `reassess` → start the route's `agent` (`nu-code-reviewer`) to diagnose (it reads, changes
+  nothing, records no review and reports the cause), then hand back to the route's `then`
+  (`nu-developer`) with those findings; a reassess is not an extra attempt; `exhausted` → Blocked,
+  back to `nu-sdlc next`. No specialist runs on a failing floor.
 - **FAIL with the reason `no test command`** is not the story's fault and is not routed. Only a
   human sets it (`nu-sdlc profile set commands.test <command>`, or `null` to switch the check off).
   `nu-sdlc decision defer <US-id> "Which test command does this repo use?" --option "set a command" --option "switch the check off"`,
   then go back to `nu-sdlc next`.
+- **FAIL with the reason `not quick`** is not routed: the floor has already deferred one decision on
+  the story; go back to `nu-sdlc next`, which holds the story for the human.
 - **A test guard finding** (a deleted test file, a skip marker added in a test file, a changed
   file under `.github/workflows/`, a changed `Makefile` or changed `scripts` in `package.json` when a
   check command runs them) does not fail the floor. The command has already raised the
@@ -40,12 +45,16 @@ writes `Verified:`. A `manual` AC stays pending until a human runs `nu-sdlc veri
 
 On FAIL: `nu-sdlc route 11-verification <US-id> --note "AC<n>: <tail of output>"`. `retry` → hand
 back to `nu-developer` (Stage 10) for the failing ACs only, then re-run `verify run`;
-`exhausted` → Blocked, back to `nu-sdlc next`.
+`reassess` → `nu-code-reviewer` diagnoses first, as for the floor, then `nu-developer` gets its
+findings; `exhausted` → Blocked, back to `nu-sdlc next`.
 
 On PASS: the independent review — a seat other than the author. `nu-qa-reviewer` invokes
 `nu-code-reviewer` and names the test files this stage added or changed (`stage11_test_files`), so
 they are not held against the blast radius. It reads the diff and records exactly one review:
 `nu-sdlc new review "<title>" --story <US-id> --author Engineering --reviewer QA --verdict pass`
-(`--verdict fail` routes exactly like a verify FAIL). If a commit was made after the floor ran, run
+(`--verdict fail` routes exactly like a verify FAIL). `--author` and `--reviewer` name a seat or an
+agent of a seat; the CLI judges independence by seat. After a `fail` review the fix needs a new
+`pass` review: Done needs an independent review with `Verdict: pass`, and the latest independent
+review must not be a fail. A sign-off review does not count as the independent review. If a commit was made after the floor ran, run
 `nu-sdlc verify floor <US-id>` again. Then **`nu-sdlc transition <US-id> Verified`**,
 `nu-sdlc log 11-verification nu-qa-reviewer <US-id> ok`, proceed to Stage 12.

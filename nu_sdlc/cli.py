@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -29,6 +30,7 @@ def cmd_init(a) -> int:
             "verify_timeout_sec": 600,
             "operator_signoff_for": ["hard-gate"],
             "max_stories_per_run": loop.DEFAULT_MAX_STORIES_PER_RUN,
+            "security_review_required": True,
         }, indent=2) + "\n")
     index.write(root)
     found = [r["key"] for r in profile.detect(root) if r["source"].startswith("detected")]
@@ -282,6 +284,22 @@ def cmd_depends(a) -> int:
     return 0
 
 
+def cmd_field(a) -> int:
+    """Set a header field an agent owns. Only `Blast-Radius` (the paths or globs the story may change,
+    read by `plan`); every other field has its own command or is a human's."""
+    s = artifacts.find(Path(a.root), a.id)
+    if s.kind != "story":
+        raise SystemExit(f"{a.id} is a {s.kind}")
+    value = ", ".join(x.strip() for x in a.value.replace(";", ",").split(",") if x.strip())
+    if not re.fullmatch(r"[\w./*,\- ]+", value):
+        raise SystemExit(f"{a.key} needs one line of comma-separated paths or globs, made of letters, digits "
+                         "and . / * , - _ and spaces only (no backslash, no `>`, no control character)")
+    artifacts.set_field(s, a.key, value)
+    index.write(Path(a.root))
+    print(f"{s.id} {a.key}: {value}")
+    return 0
+
+
 def _refuse_reserved_agent(name: str) -> None:
     if name == floor.AGENT:
         raise SystemExit(f"the agent name {floor.AGENT!r} is kept for events the CLI writes itself")
@@ -289,7 +307,8 @@ def _refuse_reserved_agent(name: str) -> None:
 
 def cmd_log(a) -> int:
     _refuse_reserved_agent(a.agent)
-    if (problem := loop.log_stage_problem(Path(a.root), a.stage)):
+    if (problem := loop.log_stage_problem(Path(a.root), a.stage)
+            or loop.release_log_problem(Path(a.root), a.stage, a.artifact_id, a.outcome)):
         raise SystemExit(problem)
     if (problem := interview.log_problem(Path(a.root), a.stage, a.artifact_id, a.outcome)):
         raise SystemExit(problem)
@@ -506,6 +525,9 @@ def build() -> argparse.ArgumentParser:
     p = sp.add_parser("depends", help="set a story's Depends-On list (Stage 08)")
     p.add_argument("id"); p.add_argument("--on", required=True, help="comma-separated story ids; empty string clears")
     p.set_defaults(f=cmd_depends)
+    p = sp.add_parser("field", help="set a story's Blast-Radius: the paths or globs it may change (read by `plan`)")
+    p.add_argument("id"); p.add_argument("key", choices=["Blast-Radius"]); p.add_argument("value")
+    p.set_defaults(f=cmd_field)
 
     p = sp.add_parser("log", help="append a deterministic event to the ledger (stage/agent audit trail)")
     p.add_argument("stage"); p.add_argument("agent"); p.add_argument("artifact_id", nargs="?", default="")

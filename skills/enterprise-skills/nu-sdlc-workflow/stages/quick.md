@@ -94,9 +94,10 @@ nu-sdlc new story "<title>" --epic <EP-id> --tier async-review \
   record is its own story, opened with `--tier hard-gate`, so that its tier does not hold the rest.
 - The CLI refuses `--tier autonomous` under a quick epic, and a fourth story.
 - `manual` as a `--verify` only when no command can decide the criterion.
-- A question the human did not answer is deferred on each story it touches, on all of them when
-  unsure: `nu-sdlc decision defer <US-id> "<question>" --option ... --option ...`. Never defer it
-  on the epic: only a decision on a story holds that story.
+- A question the human did not answer is deferred on the story when it is about one story:
+  `nu-sdlc decision defer <US-id> "<question>" --option ... --option ...`. It is deferred on the
+  epic when it is about the whole request: `nu-sdlc decision defer <EP-id> ...`. An open decision
+  on the epic holds every story of the epic.
 
 ## Tier and security
 
@@ -104,9 +105,14 @@ Invoke `nu-architect` with the story ids and the answers, and say that this is t
 For each story it writes the ticket's `outputs/nu-architect-output.json` (tier, `blast_radius`,
 rationale, `ui_surface`, `surface`, `personal_data`), as at Stage 08, and tightens the tier from the table in
 `nu-skill-architecture` when the reach asks for it:
-`nu-sdlc tier <US-id> hard-gate --stage quick --by nu-architect`. It invokes
+`nu-sdlc tier <US-id> hard-gate --stage quick --by nu-architect`. It writes the story's
+`Blast-Radius`, the same file paths or globs as `blast_radius`:
+`nu-sdlc field <US-id> Blast-Radius "<path>, <glob>"`. It invokes
 `nu-security-architect` for every quick story, as at Stage 09: each one is async-review or above
 and no threat model covers it (AGENTS.md rule 3).
+
+When the architect returns, record each security review it reports (that agent has no Bash):
+`nu-sdlc log quick nu-security-architect <US-id> ok`. Ready is refused without that record.
 
 For a story that touches personal data, the architect invokes `nu-compliance-reviewer` with the
 story and applies a `tier_tighten_to` it returns with `nu-sdlc tier`. These reviews do not need
@@ -114,7 +120,7 @@ each other: the architect starts them in one message (each threat model goes to 
 folder; the compliance review writes no file).
 
 When the architect finds that a line of the fit check fails, do not make the stories Ready. Defer
-on each story: `nu-sdlc decision defer <US-id> "Not quick: <the line>. Go on here, or move to the
+on the epic, because the question is about the whole request: `nu-sdlc decision defer <EP-id> "Not quick: <the line>. Go on here, or move to the
 full pipeline?" --option "go on" --option "full pipeline"`, log
 `nu-sdlc log quick nu-prd-creator <EP-id> deferred --note "not quick: <the line>"`, and stop. A
 human answers.
@@ -133,10 +139,11 @@ says.
 
 ## Build, verify, release
 
-Continue as `/nu-sdlc run --parallel 3` (`stages/run-parallel.md`) when more than one story is
-Ready, no `Depends-On` links two of them, their tickets' `blast_radius` file lists do not overlap,
-and the main checkout is on the base branch with no uncommitted changes to tracked files (SKILL.md,
-"You are the orchestrator"). Otherwise continue as plain `run`. Either way `nu-sdlc next` returns
+Run `nu-sdlc plan --epic <EP-id>`. Continue as `/nu-sdlc run --parallel 3`
+(`stages/run-parallel.md`) when one `parallel_groups` entry holds more than one Ready story (the
+CLI puts stories in one group only when no `Depends-On` links them and their `Blast-Radius` lists
+do not overlap), and the main checkout is on the base branch with no uncommitted changes to
+tracked files (SKILL.md, "You are the orchestrator"). Otherwise continue as plain `run`. Either way `nu-sdlc next` returns
 each Ready story at Stage 10. When the
 ticket's `ui_surface` is true and `nu-sdlc history --artifact-id <US-id>` shows no `07-design` `ok`,
 run Stage 07 first (`stages/07-design.md`); `nu-sdlc next` then resumes inside Stage 07 and goes on

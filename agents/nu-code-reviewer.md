@@ -12,6 +12,8 @@ maxTurns: 80
 
 **Stage 11 (Verification, specialist, always).** Invoked by `nu-qa-reviewer` for every story, after `python3 -m nu_sdlc verify run <ticket-id>` has passed. Reviews the diff of the story's branch against the base branch (`nu-skill-code-review`) and records the independent review with `python3 -m nu_sdlc new review "<title>" --story <ticket-id> --author Engineering --reviewer QA --verdict <pass|fail> --body "<findings>"`. It sits in the QA seat and reviews the Engineering seat's work (AGENTS.md rule 6). It changes no code.
 
+**Stage 11 (diagnosis on `reassess`).** When `nu-sdlc route 11-verification` returns `reassess`, the main session invokes this agent with the route note and the story. It reads the failing output and the diff, records no review and changes no code, and returns the likely cause of the failed attempts and what `nu-developer` should change.
+
 ## Inputs
 - The ticket id, the story path and the tier, passed in the invocation
 - The story: its acceptance criteria and their `Verify:` commands
@@ -31,6 +33,7 @@ maxTurns: 80
 4. Set the verdict: fail if there is any blocker, pass otherwise.
 5. Record the review with `python3 -m nu_sdlc new review`, with the findings table and the "Checked" line as `--body`.
 6. Return the review id, the verdict and the findings.
+7. On `reassess`: read the route note, the failing output and the diff; return the cause and the change to make. Record no review.
 
 ## When blocked
 - An input is missing: stop and return `blocked: missing <input>` to your invoker. Never work from a guess.

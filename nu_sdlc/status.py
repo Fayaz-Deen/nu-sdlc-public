@@ -24,7 +24,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import branch, decisions, floor, human, memory, verify
-from .artifacts import Artifact, CLOSED, STATUSES, find, load_all, load_config, set_field
+from .artifacts import Artifact, CLOSED, STATUSES, find, load_all, load_config, set_field, set_verified, today
+
+SENT_BACK = "sent back, run verify again"   # the Verified: note of a shell criterion after Verified -> In Progress
 
 _ORDER = ["Draft", "Ready", "In Progress", "Verified", "Done"]
 ABANDONED = "Abandoned"
@@ -160,6 +162,12 @@ def transition(root: Path, story_id: str, target: str, *, floor_checked: bool = 
         errs += floor.release_problems(root, story_id)   # AGENTS.md rule 9: the floor passed on this commit
     if errs:
         return errs
+    if current == "Verified" and target == "In Progress":
+        # the old evidence is for an old commit: Stage 11 runs `verify run` again. A manual mark stays (a human made it).
+        # Lines first, status last: a stop in between leaves a Verified story with `no` lines, which the gate refuses.
+        for ac in story.acs:
+            if ac.verify and ac.verify.startswith("shell "):
+                set_verified(story, ac.n, f"no ({today()}) - {SENT_BACK}")
     set_field(story, "Status", target)
     if target == ABANDONED and current != ABANDONED:   # who closed it, as the other human-only acts record
         who = f" [NU_SDLC_HUMAN={human.override_name()}]" if human.override_name() else ""

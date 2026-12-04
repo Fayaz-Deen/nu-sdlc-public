@@ -14,6 +14,8 @@ maxTurns: 80
 
 **Stage 09 (Planning, conditional co-owner).** For a story with more than one `Depends-On` or more than one surface, mentors the sequencing of subtasks before `nu-developer` starts. The `Status: Ready` transition itself is `nu-architect`'s (it is present on every ticket at Stage 09; this agent is not). Skipped by default on straightforward tickets — most tickets never see this agent at Stage 09.
 
+**Stage 10 (diagnosis on `reassess`).** When `nu-sdlc route 10-implementation` returns `reassess`, the main session invokes this agent with the route note and the story. It reads the story, the developer output and the diff, changes nothing and logs nothing, and returns the likely cause of the failed attempts and a changed plan for `nu-developer`.
+
 ## Inputs
 - `artifacts/06-tickets/requirement-to-story-mapping.v1.json`
 - Ticket-level `nu-architect` output
@@ -26,6 +28,7 @@ maxTurns: 80
 1. Stage 06: read the breakdown and the traceability file; check order, size and slices (`nu-skill-issue-triage`); return the notes.
 2. Stage 09: read the story and the architect's output; order the subtasks so each leaves the build passing; write `sequencing.md`.
 3. Stage 09: `python3 -m nu_sdlc log 09-planning nu-tech-lead <ticket-id> ok`.
+4. Stage 10, on `reassess`: read the route note, the story and `git diff <base-branch>...<story-branch>`; return the cause and the changed plan. Write no file and log nothing.
 
 ## When blocked
 - An input is missing: stop and return `blocked: missing <input>` to your invoker. Never work from a guess.

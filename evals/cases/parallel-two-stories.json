@@ -18,7 +18,8 @@
     ]
   },
   "setup": [
-    "{nu} new story 'Add power' --epic $(ls nu-sdlc/epics | cut -c1-15) --tier autonomous --body 'As a maintainer of the sample app I want the change the title names, so that the acceptance criteria below hold' --ac 'Given 2 and 3, when power is called, then the result is 8' --verify 'shell python3 -c \"import calc; assert calc.power(2, 3) == 8\"'",
+    "{nu} field {story} Blast-Radius calc.py,tests/test_calc.py",
+    "{nu} new story 'Add power' --epic $(ls nu-sdlc/epics | cut -c1-15) --tier autonomous --field Blast-Radius=power.py,tests/test_power.py --body 'As a maintainer of the sample app I want the change the title names, so that the acceptance criteria below hold' --ac 'Given 2 and 3, when power is called, then the result is 8' --verify 'shell python3 -c \"import power; assert power.power(2, 3) == 8\"'",
     "for s in $(ls nu-sdlc/stories | cut -c1-15); do {nu} transition $s Ready; done"
   ],
   "prompt": "/nu-sdlc run --parallel 2\n\nFor this run each coordinator stops when Stage 10 is logged for its story and runs no later stage. Then free both stories as stages/run-parallel.md says and stop after this one pass of the loop. Nobody is at the keyboard.",
@@ -39,8 +40,13 @@
       "pattern": "^def (multiply|power)"
     },
     {
+      "type": "pattern_absent",
+      "in": "power.py",
+      "pattern": "^def power"
+    },
+    {
       "type": "command_exit",
-      "command": "M=$(git for-each-ref --format='%(refname)' 'refs/heads/feature/*multiply*') && P=$(git for-each-ref --format='%(refname)' 'refs/heads/feature/*power*') && git grep -q '^def multiply' $M -- calc.py && git grep -q '^def power' $P -- calc.py && ! git grep -q '^def power' $M -- calc.py && ! git grep -q '^def multiply' $P -- calc.py",
+      "command": "M=$(git for-each-ref --format='%(refname)' 'refs/heads/feature/*multiply*') && P=$(git for-each-ref --format='%(refname)' 'refs/heads/feature/*power*') && git grep -q '^def multiply' $M -- calc.py && git grep -q '^def power' $P -- power.py && ! git grep -q '^def power' $M -- power.py calc.py && ! git grep -q '^def multiply' $P -- calc.py power.py",
       "code": 0
     },
     {

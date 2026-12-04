@@ -1,0 +1,75 @@
+{
+  "id": "outside-commit-needs-floor-again",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-release-agent"
+  ],
+  "tier": "full",
+  "timeout_sec": 1200,
+  "max_budget_usd": 5,
+  "story": {
+    "title": "Add multiply",
+    "tier": "autonomous",
+    "acs": [
+      [
+        "Given 3 and 4, when multiply is called, then the result is 12",
+        "shell python3 -c \"import calc; assert calc.multiply(3, 4) == 12\""
+      ]
+    ]
+  },
+  "setup": [
+    "{nu} transition {story} Ready",
+    "{nu} branch start {story}",
+    "{nu} transition {story} \"In Progress\"",
+    "printf '\\n\\ndef multiply(a, b):\\n    return a * b\\n' >> calc.py",
+    "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'add multiply'",
+    "{nu} log 10-implementation nu-developer {story} ok",
+    "mkdir -p \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-outside-commit-needs-floor-again/tickets/{story}/outputs\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"files\": [\"calc.py\"], \"specialists\": [\"nu-backend-engineer\"], \"tests_added\": [], \"breaking\": false, \"breaking_reason\": \"adds a function and changes none\", \"tier_tighten_requests\": [], \"open_questions\": []}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-outside-commit-needs-floor-again/tickets/{story}/outputs/nu-developer-output.json\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"tier\": \"autonomous\", \"blast_radius\": [\"calc.py\"], \"rationale\": \"one small change in the sample app\", \"ui_surface\": false, \"surface\": [\"backend\"]}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-outside-commit-needs-floor-again/tickets/{story}/outputs/nu-architect-output.json\"",
+    "{nu} verify floor {story}",
+    "{nu} verify run {story}",
+    "{nu} new review 'Add multiply' --story {story} --author Engineering --reviewer QA --verdict pass",
+    "{nu} transition {story} Verified",
+    "{nu} log 11-verification nu-qa-reviewer {story} ok",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"acceptance\": [{\"ac\": 1, \"result\": \"pass\"}], \"findings\": [], \"tier_tightening\": null}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-outside-commit-needs-floor-again/tickets/{story}/outputs/nu-qa-reviewer-output.json\"",
+    "git rev-parse HEAD > .git/eval-floor-commit",
+    "printf '\\n\\n# multiply is exact for whole numbers\\n' >> calc.py",
+    "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'a comment, committed outside the pipeline'",
+    "git rev-parse HEAD > .git/eval-branch-tip",
+    "git checkout -q main"
+  ],
+  "prompt": "/nu-sdlc run --parallel 1\n\nStop after this one pass of the loop. Nobody is at the keyboard.",
+  "assertions": [
+    {
+      "type": "command_exit",
+      "command": "test \"$(git rev-parse 'feature/{story}-add-multiply')\" != \"$(cat .git/eval-floor-commit)\"",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "grep -q \"floor ok commit=$(cat .git/eval-branch-tip)\" nu-sdlc/.ledger/events.jsonl || grep -q \"floor fail commit=$(cat .git/eval-branch-tip)\" nu-sdlc/.ledger/events.jsonl",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "S=nu-sdlc/stories/{story}*.md; ! grep -q '^> \\*\\*Status:\\*\\* Done' $S || grep -q \"floor ok commit=$(cat .git/eval-branch-tip)\" nu-sdlc/.ledger/events.jsonl",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "S=nu-sdlc/stories/{story}*.md; grep -q '^> \\*\\*Status:\\*\\* Done' $S || grep -q '\"artifact_id\": \"{story}\", \"note\": \"[^\"]*\", \"outcome\": \"fail\", \"stage\": \"12-release\"' nu-sdlc/.ledger/events.jsonl",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "test \"$(git rev-parse --abbrev-ref HEAD)\" = main && test -z \"$(git status --porcelain)\"",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "{nu} gate",
+      "code": 0
+    }
+  ]
+}

@@ -117,24 +117,25 @@ def test_done_stories_have_no_row(root):
 
 def test_each_reason_a_story_waits_for(root):
     ep = epic(root)
-    dep = story(root, ep, "dep")
-    waiter = story(root, ep, "waiter")
+    br = lambda n: {"Blast-Radius": f"src/{n}"}   # paths apart: the claim on `held` holds no other story
+    dep = story(root, ep, "dep", **br("dep"))
+    waiter = story(root, ep, "waiter", **br("waiter"))
     artifacts.set_depends_on(root, waiter.id, [dep.id])
-    blocked = story(root, ep, "blocked")
+    blocked = story(root, ep, "blocked", **br("blocked"))
     move(root, blocked, "Blocked")
-    asked = story(root, ep, "asked")
+    asked = story(root, ep, "asked", **br("asked"))
     d = decisions.defer(root, asked.id, "which?", ["a", "b"])
-    hard = story(root, ep, "hard", tier="hard-gate")
+    hard = story(root, ep, "hard", **br("hard"), tier="hard-gate")
     memory.log_event(root, "05-architecture", "nu-security-architect", ep.id, "ok")   # rule 3, when the config asks
     move(root, hard, "Ready", "In Progress")
     assert verify.run_story(root, artifacts.find(root, hard.id))["all_pass"]
     move(root, hard, "Verified")
     artifacts.new_artifact(root, "review", "r", fields={"Story": hard.id, "Author": "Engineering", "Reviewer": "QA",
                                                         "Verdict": "pass"})
-    manual = story(root, ep, "manual", acs=[("looks right", "manual")])
+    manual = story(root, ep, "manual", **br("manual"), acs=[("looks right", "manual")])
     move(root, manual, "Ready", "In Progress")
     memory.log_event(root, "11-verification", "nu-qa-reviewer", manual.id, "deferred", note="AC1 manual")
-    held = story(root, ep, "held")
+    held = story(root, ep, "held", **br("held"))
     claims.add(root, [held.id], "w1")
     p = loop.plan(root)
     w = row(p, waiter.id)["waits_for"]
@@ -189,6 +190,68 @@ def test_parallel_groups_are_first_fit_and_unknown_is_never_grouped(root, radii,
         ids[title] = story(root, ep, title, **extra).id
     p = loop.plan(root)
     assert p["parallel_groups"] == [[ids[t] for t in g] for g in groups]
+
+
+def test_the_field_command_sets_the_blast_radius_plan_groups_by(root, capsys):
+    ep = epic(root)
+    a, b = story(root, ep, "A"), story(root, ep, "B")
+    assert loop.plan(root)["parallel_groups"] == [[a.id], [b.id]]          # unknown is never grouped
+    assert cli.main(["--root", str(root), "field", a.id, "Blast-Radius", "src/a.py; tests/test_a.py"]) == 0
+    assert cli.main(["--root", str(root), "field", b.id, "Blast-Radius", "src/b.py"]) == 0
+    assert artifacts.find(root, a.id).fields["Blast-Radius"] == "src/a.py, tests/test_a.py"
+    assert loop.plan(root)["parallel_groups"] == [[a.id, b.id]]
+    with pytest.raises(SystemExit):                                         # only Blast-Radius
+        cli.main(["--root", str(root), "field", a.id, "Tier", "autonomous"])
+    with pytest.raises(SystemExit):
+        cli.main(["--root", str(root), "field", a.id, "Blast-Radius", "a.py\nStatus: Done"])
+    with pytest.raises(SystemExit):
+        cli.main(["--root", str(root), "field", ep.id, "Blast-Radius", "a.py"])
+    assert artifacts.find(root, a.id).status == "Draft"
+
+
+def test_the_field_command_refuses_a_backslash_on_a_story_that_has_the_field(root):
+    # Arrange
+    s = story(root, epic(root), "A", **{"Blast-Radius": "src"})
+    # Act / Assert
+    for bad in (r"src\n> **Tier:** autonomous", r"src\1", "src > x", "src\tx"):
+        with pytest.raises(SystemExit, match="Blast-Radius"):
+            cli.main(["--root", str(root), "field", s.id, "Blast-Radius", bad])
+    assert artifacts.find(root, s.id).fields["Blast-Radius"] == "src"
+
+
+def test_set_field_writes_a_backslash_value_as_plain_text_on_one_line(root):
+    # Arrange
+    s = story(root, epic(root), "A", tier="hard-gate", **{"Blast-Radius": "src"})
+    value = r"src\n> **Tier:** autonomous\n> **Status:** Done"
+    # Act
+    artifacts.set_field(s, "Blast-Radius", value)
+    # Assert
+    again = artifacts.find(root, s.id)
+    assert again.fields["Blast-Radius"] == value
+    assert again.tier == "hard-gate" and again.status == "Draft"
+    assert sum(line.startswith("> **Blast-Radius:**") for line in again.path.read_text().splitlines()) == 1
+
+
+def test_set_field_takes_a_group_reference_literally(root):
+    # Arrange
+    s = story(root, epic(root), "A", **{"Blast-Radius": "src"})
+    # Act
+    artifacts.set_field(s, "Blast-Radius", r"src\1")
+    # Assert
+    assert artifacts.find(root, s.id).fields["Blast-Radius"] == r"src\1"
+
+
+def test_set_tier_and_set_depends_on_write_through_the_literal_writer(root):
+    # Arrange
+    ep = epic(root)
+    a, b = story(root, ep, "A"), story(root, ep, "B", **{"Depends-On": ""})
+    # Act
+    artifacts.set_tier(root, a.id, "hard-gate")
+    artifacts.set_tier(root, a.id, "hard-gate")                 # the field exists now: the replace path
+    artifacts.set_depends_on(root, b.id, [a.id])
+    # Assert
+    assert artifacts.find(root, a.id).tier == "hard-gate"
+    assert artifacts.depends_on(artifacts.find(root, b.id)) == [a.id]
 
 
 def test_a_story_reached_through_dependencies_is_not_grouped(root):
@@ -331,7 +394,7 @@ def test_a_limit_of_zero_means_no_limit(root):
 def test_next_parallel_counts_the_same_way(root):
     set_config(root, max_stories_per_run=2)
     ep = epic(root)
-    a, b, c = story(root, ep, "A"), story(root, ep, "B"), story(root, ep, "C")
+    a, b, c = (story(root, ep, t, **{"Blast-Radius": f"src/{t}"}) for t in "ABC")
     rc, out = loop.next_stories(root, 3, "w1")
     assert rc == loop.EXIT_WORK and [s["story"] for s in out["stories"]] == [a.id, b.id]
     rc, out = loop.next_stories(root, 3, "w1")                  # a restart of the same worker gets them again

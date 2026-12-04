@@ -39,6 +39,7 @@ FA="python3 -m nu_sdlc"; command -v nu-sdlc >/dev/null && FA="nu-sdlc"
 T=$(mktemp -d); ( cd "$T" && git init -q . && git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q --allow-empty -m init && env -u PYTHONPATH $FA init --product t >/dev/null ) || bad "init ($FA)"
 id(){ python3 -c "import json,sys;print(json.load(sys.stdin)['id'])"; }; fa(){ ( cd "$T" && env -u CLAUDECODE $FA "$@" ); }
 EP=$(fa new epic E | id); A=$(fa new story A --epic "$EP" --tier hard-gate --ac a --verify "shell true" | id)
+fa log 09-planning nu-security-architect "$A" ok >/dev/null   # AGENTS.md rule 3 record: init turns the check on
 fa transition "$A" Ready >/dev/null; fa transition "$A" "In Progress" >/dev/null; fa verify run "$A" >/dev/null
 fa new review r --story "$A" --author nu-backend-engineer --reviewer nu-qa-reviewer --verdict pass >/dev/null; fa transition "$A" Verified >/dev/null
 fa next >/dev/null; [ $? -eq 3 ] || bad "hard-gate story handed to an agent"

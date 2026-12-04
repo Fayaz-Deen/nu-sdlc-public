@@ -22,7 +22,7 @@ enforces the rest. Referenced from `CLAUDE.md`.
 then `## Inputs`, `## Outputs`, `## Steps`, `## When blocked`, `## Rules`, in that order. An agent
 that mutates state cites the AGENTS.md rule number and the `nu-sdlc` command that satisfies it. No
 agent instructs a human-only action (`decision resolve`, `verify mark`, `signoff`, `pause`,
-`resume`, `profile set`, `pr open`) except to say a human does it.
+`resume`, `profile set`, `pr open`, the transition to `Abandoned`) except to say a human does it.
 
 - `## Steps`: the ordered procedure, three to eight numbered steps per stage the agent serves,
   each naming the command or the file it touches. `nu-sdlc scan` fails on a file without it.
@@ -41,7 +41,8 @@ is `nu-sdlc/stories/<ticket-id>-<slug>.md` in the product repo.
 
 A story is on a short path when its epic carries `Origin: hotfix` or `Origin: quick`. An agent
 sees it in the `Origin` field of the epic file (`nu-sdlc/epics/<EP-id>-*.md`) that the story's
-`Epic` field names. The hotfix path skips Stages 02 to 09.
+`Epic` field names. The hotfix path skips Stages 02 to 09 for the fix story, which enters at
+Stage 10; the root-cause story of a hotfix epic enters at Stage 08 and runs Stages 08 and 09.
 The quick path skips Stages 02 to 06, 08 and 09; Stage 07 runs for a quick story whose ticket
 `ui_surface` is true, before Stage 10.
 
@@ -85,7 +86,11 @@ A specialist's reply to its invoker uses these fields, defined in `nu-skill-hand
 
 ### Seats
 
-`nu-sdlc new review --author <seat> --reviewer <seat>` names seats, never agents.
+`nu-sdlc new review --author <name> --reviewer <name>` takes a seat or an agent of a seat; the
+table below is data in the stage registry, and the CLI judges independence by seat. An unknown
+name in an old review counts as a seat of its own. Done needs an independent review (Author and
+Reviewer in different seats) with `Verdict: pass`, and the latest independent review must not be
+a fail. A sign-off review does not count as the independent review.
 
 | Seat | Agents |
 |---|---|

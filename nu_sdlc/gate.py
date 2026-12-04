@@ -68,11 +68,13 @@ def run(root: Path, *, release: bool = False, story: str | None = None) -> list[
             scope = [s for s in stories if s.id == story]
             if not scope:
                 errs.append(f"{story}: no such story")
+        reverified = False
         for s in scope:
             if s.status == status.ABANDONED:
                 continue                         # never ships: no re-verify, no sign-off
             if s.status in ("Verified", "Done"):
                 rep = verify.run_story(root, s)
+                reverified = True
                 if not rep["all_pass"]:
                     failed = [str(x["ac"]) for x in rep["results"] if not x["pass"]]
                     errs.append(f"{s.id}: release re-verify failed on AC {', '.join(failed)}")
@@ -82,4 +84,6 @@ def run(root: Path, *, release: bool = False, story: str | None = None) -> list[
             if t in cfg["operator_signoff_for"]:
                 if not any(r.signoffs() for r in reviews.get(s.id, [])):
                     errs.append(f"{s.id}: tier {t} ({s.status}) has no 'Operator-Signoff: <name> <date>' review - cannot release")
+        if reverified:
+            index.write(root)   # the re-verify rewrote `Verified:` lines; the index is derived from them
     return errs

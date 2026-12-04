@@ -8,7 +8,7 @@ This is **nu-sdlc** — the Layer 1 source of truth for Nu's own Agentic SDLC. I
 
 Unlike a single-brand context repo (one retailer, one product line), this repo has to serve **more than one kind of work at once**: Nu's own internal product (Nu Pulse), active consulting engagements (composable commerce and personalization work at retail clients, LMS platforms, ed-tech), and even non-software operations (the Madurai food businesses) that still benefit from a structured, agent-assisted delivery process. The domain folders under `business-context/` are what keep these worlds from bleeding into each other.
 
-**Agents read from here; Nu writes and maintains it.** Delivery state for a product lives in that product's repo under `nu-sdlc/`, written only by `python3 -m nu_sdlc` (see `AGENTS.md`). `nu-sdlc init` in a product repo installs the agents, skills, stage registry and hooks from here into that repo's `.claude/`; re-run `nu-sdlc install` after changing anything under `agents/` or `skills/`.
+**Agents read from here; Nu writes and maintains it.** Delivery state for a product lives in that product's repo under `nu-sdlc/`, written only by `python3 -m nu_sdlc` (see `AGENTS.md`). `nu-sdlc init` in a product repo installs the agents, skills, stage registry and hooks from here into that repo's `.claude/`, and enables the savvy-progress plugin in its settings file unless it is already set; re-run `nu-sdlc install` after changing anything under `agents/` or `skills/`.
 
 ### When to Work in This Repository
 
@@ -17,7 +17,7 @@ Unlike a single-brand context repo (one retailer, one product line), this repo h
 - Creating or updating business rules for a Nu product line or a specific client engagement
 - Defining or modifying architecture principles and technical constraints that should hold across engagements
 - Creating new agents or updating agent definitions/configurations
-- Updating agent I/O schemas or workflow contracts
+- Updating agent contracts or the stage registry
 
 **DO NOT work here when:**
 
@@ -32,7 +32,8 @@ Unlike a single-brand context repo (one retailer, one product line), this repo h
 ```
 nu-sdlc/
 ├── nu_sdlc/                   # nu-core: stdlib Python that decides state (ids, index, status, Verify:, tiers, decisions, gate)
-│                            #   plus the autonomy layer: memory.py (ledger), loop.py (next/route/pause/signoff),
+│                            #   plus the autonomy layer: memory.py (ledger), loop.py (next/plan/agents/route/pause/signoff),
+│                            #   interview.py (the interview and the quick lane's fit record), floor.py (verify floor),
 │                            #   scan.py (deterministic checks), hooks.py + _hooks/ (Claude Code hooks), install.py
 ├── seats/                   # Five seat cards: Engineering, QA, Product (build); Architect, Security (consult)
 ├── AGENTS.md                # The nine operating rules every agent follows here
@@ -45,7 +46,7 @@ nu-sdlc/
 ├── mcp/                     # MCP server configurations for agent dependencies
 ├── agents/                  # Agent definitions and orchestration
 │   ├── nu-*.md           # Flat subagent files (Claude Code native format) — 42 agents across 7 phases
-│   ├── _contracts/          # Stage registry, I/O specs, workflow mapping
+│   ├── _contracts/          # Stage registry, agent contract spec, workspace convention
 │   ├── _templates/          # Templates for creating new agents
 │   └── _docs/               # Agent directory documentation
 └── skills/                  # Skill definitions
@@ -72,9 +73,9 @@ nu-sdlc/
 **architecture-principles files:** Use normative language. No step-by-step tutorials or code examples. Keep to half-page limit.
 
 **agent definitions:**
-- Each agent is a single flat `.md` file at `agents/` root with YAML frontmatter (`name`, `description`, `tools`, optional `mcpServers`)
+- Each agent is a single flat `.md` file at `agents/` root with YAML frontmatter (`name`, `description`, `tools`, `skills`, `model`, `maxTurns`; optional `mcpServers`), as `agents/_contracts/AGENT-CONTRACT-SPEC.md` sets out
 - Include before/after test evidence for behavior changes
-- Validate schemas compile and examples pass validation
+- Run `python3 -m nu_sdlc scan` and the unit tests; both must pass
 
 ## Agent Pipeline
 
@@ -93,9 +94,9 @@ The pipeline spans 7 phases (Phase 0 is adoption of an existing codebase) and 14
 
 Stage 01 always runs in the full pipeline; a hotfix or quick epic is exempt. `nu-interviewer` proposes the questions and the human is asked one question per message, across 8 areas, 40 answers at most. The human confirms a read-back, then `nu-sdlc interview close` runs. Stage 02 starts only when `nu-sdlc interview status <EP-id>` prints `closed`; a hotfix or quick epic prints `exempt` and never enters Stages 02 to 06. `nu-business-analyst` no longer owns Stage 01. `nu-decision-maker` may answer a deferred decision with `nu-sdlc decision decide`, only with a written basis (an interview answer `<EP-id>#Q<nn>`, or a file under `business-context/` or `architecture-principles/`); otherwise the decision waits for a human.
 
-`/nu-sdlc quick "<request>"` is the short path for a small request (`nu-prd-creator`; an epic with `Origin: quick`, a fit check, at most 4 questions, at most 3 stories, tier never below async-review and enforced by the CLI, answers not a basis for `decision decide`, no BRD, PRD, FRD or architecture document; it skips Stages 02 to 06, 08 and 09, and Stage 07 runs for a story with a UI surface); `start` runs the same fit check first and takes the quick lane by itself when every line holds; `start --full` forces the full pipeline. Three more workflows sit beside `start`: `/nu-sdlc discover "<idea>"` (`nu-product-manager`, with `nu-market-researcher` and `nu-estimator`; ends in a decision a human resolves), `/nu-sdlc hotfix "<problem>"` (`nu-incident-commander`; an epic with `Origin: hotfix`, exempt from the interview, at most 4 triage questions, tier never below async-review) and `/nu-sdlc maintain` (`nu-dependency-engineer`; one upgrade story per dependency group). `/nu-sdlc run --parallel N` works up to N stories at once: one git worktree per story, coordinators set `NU_SDLC_STATE=<main>/nu-sdlc`, `nu-integrator` merges locally one at a time, and nobody pushes.
+`/nu-sdlc quick "<request>"` is the short path for a small request (`nu-prd-creator`; an epic with `Origin: quick`, a fit check, at most 4 questions, at most 3 stories, tier never below async-review and enforced by the CLI, answers not a basis for `decision decide`, no BRD, PRD, FRD or architecture document; it skips Stages 02 to 06, 08 and 09, and Stage 07 runs for a story with a UI surface); `start` runs the same fit check first and takes the quick lane by itself when every line holds; `start --full` forces the full pipeline. Three more workflows sit beside `start`: `/nu-sdlc discover "<idea>"` (`nu-product-manager`, with `nu-market-researcher` and `nu-estimator`; ends in a decision a human resolves), `/nu-sdlc hotfix "<problem>"` (`nu-incident-commander`; an epic with `Origin: hotfix`, exempt from the interview, at most 4 triage questions asked one per message, tier never below async-review, a security review of the fix every time; the fix story skips Stages 02 to 09 and enters at Stage 10, and the root-cause story opened after release enters at Stage 08) and `/nu-sdlc maintain` (`nu-dependency-engineer`; one upgrade story per dependency group). `/nu-sdlc run --parallel N` works up to N stories at once: one git worktree per story, coordinators set `NU_SDLC_STATE=<main>/nu-sdlc`, `nu-integrator` merges locally one at a time (also in a serial run when `integration: local`), and nobody pushes.
 
-The main session is an orchestrator: it starts the owning agents, independent ones in one message, checks their results and runs the `nu-sdlc` commands; it writes no document or code itself and only talks to the human. After `quick` (or `start` in the quick lane) it continues as `run --parallel 3` when more than one story is Ready and the stories are independent (no `Depends-On`, `blast_radius` lists that do not overlap); after Stage 06 of the full pipeline it continues as plain `run` (`SKILL.md`, "You are the orchestrator").
+The main session is an orchestrator: it starts the owning agents, independent ones in one message, checks their results and runs the `nu-sdlc` commands; it writes no document or code itself and only talks to the human. After `quick` (or `start` in the quick lane) it runs `nu-sdlc plan` and continues as `run --parallel 3` when `plan` puts more than one Ready story in one `parallel_groups` entry (the CLI checks: no `Depends-On`, `Blast-Radius` lists that do not overlap); after Stage 06 of the full pipeline it continues as plain `run` (`SKILL.md`, "You are the orchestrator").
 
 Stage 07 is the only conditional per-ticket stage: it runs only for tickets `nu-architect` flags with a UI surface, on the quick lane too. `nu-ui-designer` chooses a visual direction per page and explores it in Google Stitch when `nu-sdlc install --mcp` connected it; without Stitch it writes the spec from text. Stage 13 runs on demand — an incident, drift, or performance regression discovered there is deferred to a human, who may open a brand-new engagement at Stage 01, with no inherited tier assumption. Only the tier `nu-architect` assigned — not a blanket rule — decides whether a human touches any per-ticket stage. `nu-engineering-manager` and `nu-technical-writer` are advisory/cross-cutting and do not own a stage outright.
 

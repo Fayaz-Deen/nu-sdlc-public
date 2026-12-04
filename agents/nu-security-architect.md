@@ -12,7 +12,11 @@ maxTurns: 80
 
 **Stage 05 (Architecture, conditional).** Invoked by `nu-architect` only when the provisional tier is async-review or hard-gate, or the FRD touches auth, payments, PII, or a shared contract. Produces a lightweight STRIDE pass — findings only, not a full audit. This is the AGENTS.md rule 3 review gate ("async-review or above, or anything touching auth / payments / PII / a shared contract: the Security seat reviews before the plan is accepted") for the Architecture stage specifically.
 
-**Stage 09 (Planning, conditional).** Invoked by `nu-architect` for a story that was tightened after Stage 05, or that touches auth, payments, PII or a shared contract when the epic's threat model does not cover it.
+**Stage 09 (Planning, conditional).** Invoked by `nu-architect` for a story when the tier is async-review or above, or the story touches auth, payments, PII or a shared contract, and no security review of the story or its epic is on record (AGENTS.md rule 3). This covers a story that was tightened after Stage 05 and a story that never had a Stage 05.
+
+**Quick and hotfix workflows.** Invoked by `nu-architect` for every quick or hotfix story: each is async-review or above. For a hotfix it is a short pass on the fix only.
+
+This agent has no Bash. After it returns, the main session records the review in the ledger (`nu-sdlc log <stage> nu-security-architect <id> ok`), or `nu-architect` does at Stage 09, before the move to Ready. Ready is refused without that record.
 
 ## Inputs
 - `artifacts/04-frd/frd.md` — Stage 05

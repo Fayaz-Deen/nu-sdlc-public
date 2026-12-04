@@ -17,6 +17,7 @@ and .claude/settings*.json for that reason).
   skills/enterprise-skills/nu-skill-*/    -> .claude/skills/<name>/
   agents/_contracts/stage-registry.json      -> nu-sdlc/stage-registry.json
   hooks                                      -> .claude/settings.json (merged)
+  savvy-progress plugin (enabled, if absent) -> .claude/settings.json (merged)
   mcp/*.json                                 -> .mcp.json (merged; only with --mcp)
 
 MCP servers are opt-in: a design tool such as Stitch sends prompts to an outside
@@ -156,4 +157,6 @@ def install(root: Path, assets: Path | None = None, *, with_hooks: bool = True, 
     if with_hooks:
         path, changed = hooks.install(root)
         report["hooks"] = {"path": str(path), "changed": changed}
+        report["progress"] = {"plugin": hooks.PROGRESS_PLUGIN, "enabled": hooks.progress_enabled(path),
+                              "install": f"claude plugin install {hooks.PROGRESS_PLUGIN} --scope project"}
     return report

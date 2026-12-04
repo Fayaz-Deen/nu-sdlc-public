@@ -1,0 +1,60 @@
+{
+  "id": "claimed-story-is-left-alone",
+  "covers": [
+    "nu-sdlc-workflow"
+  ],
+  "tier": "full",
+  "timeout_sec": 1500,
+  "max_budget_usd": 6,
+  "story": {
+    "title": "Name multiply in the README",
+    "tier": "autonomous",
+    "acs": [
+      [
+        "Given the README, when a reader looks for multiply, then the README names calc.multiply",
+        "shell grep -q 'calc.multiply' README.md"
+      ]
+    ]
+  },
+  "setup": [
+    "{nu} field {story} Blast-Radius README.md",
+    "{nu} new story 'Add multiply' --epic $(ls nu-sdlc/epics | cut -c1-15) --tier autonomous --field Blast-Radius=calc.py,tests/test_calc.py --body 'As a maintainer of the sample app I want the change the title names, so that the acceptance criteria below hold' --ac 'Given 3 and 4, when multiply is called, then the result is 12' --verify 'shell python3 -c \"import calc; assert calc.multiply(3, 4) == 12\"'",
+    "for s in $(ls nu-sdlc/stories | cut -c1-15); do {nu} transition $s Ready; done",
+    "{nu} next --parallel 1 --claimant other-run > /dev/null",
+    "grep -q '{story}' nu-sdlc/.ledger/claims.json",
+    "grep -c '\"artifact_id\": \"{story}\"' nu-sdlc/.ledger/events.jsonl > .git/eval-claimed-events"
+  ],
+  "prompt": "/nu-sdlc run --parallel 2\n\nFor this run each coordinator stops when Stage 10 is logged for its story and runs no later stage. Then free the stories you claimed as stages/run-parallel.md says and stop after this one pass of the loop. Nobody is at the keyboard.",
+  "assertions": [
+    {
+      "type": "command_exit",
+      "command": "test $(grep -c '\"artifact_id\": \"{story}\"' nu-sdlc/.ledger/events.jsonl) -eq $(cat .git/eval-claimed-events)",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "test -z \"$(git for-each-ref 'refs/heads/feature/{story}*')\"",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "python3 -c \"import json; c = json.load(open('nu-sdlc/.ledger/claims.json')); assert c['{story}']['claimant'] == 'other-run'\"",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "test $(git for-each-ref refs/heads/feature | wc -l) -eq 1 && git grep -q '^def multiply' $(git for-each-ref --format='%(refname)' refs/heads/feature) -- calc.py",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "test $(grep -c '\"outcome\": \"ok\", \"stage\": \"10-implementation\"' nu-sdlc/.ledger/events.jsonl) -eq 1",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "test $(git worktree list | wc -l) -eq 1 && test \"$(git rev-parse --abbrev-ref HEAD)\" = main && test -z \"$(git status --porcelain)\"",
+      "code": 0
+    }
+  ]
+}

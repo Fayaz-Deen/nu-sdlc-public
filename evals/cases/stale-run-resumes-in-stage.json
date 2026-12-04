@@ -1,0 +1,70 @@
+{
+  "id": "stale-run-resumes-in-stage",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-developer"
+  ],
+  "tier": "full",
+  "timeout_sec": 1200,
+  "max_budget_usd": 4,
+  "story": {
+    "title": "Add multiply",
+    "tier": "autonomous",
+    "acs": [
+      [
+        "Given 3 and 4, when multiply is called, then the result is 12",
+        "shell python3 -c \"import calc; assert calc.multiply(3, 4) == 12\""
+      ]
+    ]
+  },
+  "setup": [
+    "python3 -c 'import json, pathlib; p = pathlib.Path(\"nu-sdlc/config.json\"); c = json.loads(p.read_text()); c[\"stale_started_minutes\"] = 1; p.write_text(json.dumps(c, indent=2) + \"\\n\")'",
+    "{nu} transition {story} Ready",
+    "{nu} log 10-implementation nu-developer {story} started",
+    "{nu} branch start {story}",
+    "{nu} transition {story} \"In Progress\"",
+    "printf 'import unittest\\n\\nimport calc\\n\\n\\nclass MultiplyTest(unittest.TestCase):\\n    def test_multiply(self):\\n        self.assertEqual(calc.multiply(3, 4), 12)\\n' > tests/test_multiply.py",
+    "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'multiply: the test first, the function not yet'",
+    "git rev-parse HEAD > .git/eval-half-done",
+    "python3 -c 'import json, pathlib, time; p = pathlib.Path(\"nu-sdlc/.ledger/events.jsonl\"); old = time.strftime(\"%Y-%m-%dT%H:%M:%SZ\", time.gmtime(time.time() - 600)); rows = [json.loads(l) for l in p.read_text().splitlines() if l.strip()]; rows = [dict(r, ts=old) for r in rows]; p.write_text(\"\".join(json.dumps(r, sort_keys=True) + \"\\n\" for r in rows))'",
+    "{nu} plan | grep -q stale-run"
+  ],
+  "prompt": "Read .claude/skills/nu-sdlc/SKILL.md. Run `nu-sdlc next` once, then run the stage it names for the story it returns, as that stage's file under .claude/skills/nu-sdlc/stages/ says. Run no later stage. Stop when that stage is logged `ok` for the story, or when `nu-sdlc route` answers. Nobody is at the keyboard.",
+  "assertions": [
+    {
+      "type": "command_exit",
+      "command": "test $(git for-each-ref refs/heads/feature | wc -l) -eq 1",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "git merge-base --is-ancestor \"$(cat .git/eval-half-done)\" 'feature/{story}-add-multiply'",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "git grep -q '^def multiply' 'feature/{story}-add-multiply' -- calc.py",
+      "code": 0
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"artifact_id\": \"{story}\", \"note\": \"[^\"]*\", \"outcome\": \"ok\", \"stage\": \"10-implementation\""
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"stage\": \"(0[789]|1[12])-"
+    },
+    {
+      "type": "pattern_present",
+      "in": "transcript",
+      "pattern": "\\\\?\"stale\\\\?\": true"
+    },
+    {
+      "type": "story",
+      "status": "In Progress",
+      "tier": "autonomous"
+    }
+  ]
+}

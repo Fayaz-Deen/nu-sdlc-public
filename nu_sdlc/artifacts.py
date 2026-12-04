@@ -202,7 +202,7 @@ def set_field(a: Artifact, key: str, value: str) -> None:
     pat = re.compile(rf"^>\s*\*\*{re.escape(key)}:\*\*.*$", re.M)
     line = f"> **{key}:** {value}"
     if pat.search(a.text):
-        a.text = pat.sub(line, a.text, count=1)
+        a.text = pat.sub(lambda _m: line, a.text, count=1)   # a function: the value is never a template
     else:
         # insert after the last header field
         last = None

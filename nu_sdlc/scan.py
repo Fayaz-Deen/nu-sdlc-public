@@ -171,7 +171,7 @@ MODELS = ("inherit", "opus", "sonnet", "haiku")
 
 
 def check_agent_models(root: Path) -> list[str]:
-    """Every agent names the model it runs on. Omitted, each of the 28 agents would run on the
+    """Every agent names the model it runs on. Omitted, each of the 42 agents would run on the
     session's model, which is the slowest and costliest choice for mechanical roles."""
     errs: list[str] = []
     agents_dir = _agents_dir(root)

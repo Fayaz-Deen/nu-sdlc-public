@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from nu_sdlc import artifacts, branch, cli, floor, index, loop, memory, pr, profile, status  # noqa: E402
+from nu_sdlc import artifacts, branch, cli, floor, index, loop, memory, pr, profile, status, verify  # noqa: E402
 
 PR_URL = "https://github.com/example/app/pull/7"
 
@@ -285,6 +285,7 @@ def test_one_review_sends_the_story_back_one_time(repo, origin, gh):
     first = asks_for_changes("2026-12-01T10:00:00Z")
     gh.answers = [view("OPEN", "CHANGES_REQUESTED", reviews=[first])]
     assert pr.sync(repo, s.id)["route"]["attempt"] == 1
+    assert verify.run_story(repo, artifacts.find(repo, s.id))["all_pass"]   # the move back cleared the shell lines
     assert status.transition(repo, s.id, "Verified") == []         # reworked and verified; the reviewer has not looked again
     pr.preview(repo, s.id)
     gh.answers = [view("OPEN", "CHANGES_REQUESTED", reviews=[first])]

@@ -43,6 +43,8 @@ before Stage 11: `nu-sdlc verify floor` refuses a working tree with uncommitted 
 
 If a specialist cannot complete (its tests fail after its own fix attempt, or the story turns out
 larger than sized): `nu-sdlc route 10-implementation <US-id> --note "..."`. On `retry`, invoke
-`nu-developer` again (a larger-than-sized story goes to the split specialists); on `exhausted` the story is
-Blocked and the loop moves on. Otherwise `nu-sdlc log 10-implementation nu-developer <US-id> ok`
+`nu-developer` again (a larger-than-sized story goes to the split specialists); on `reassess`,
+start the route's `agent` (`nu-tech-lead`) to diagnose: it reads, changes nothing and reports the
+cause; then invoke the route's `then` (`nu-developer`) with those findings. A reassess is not an
+extra attempt. On `exhausted` the story is Blocked and the loop moves on. Otherwise `nu-sdlc log 10-implementation nu-developer <US-id> ok`
 and proceed to Stage 11.

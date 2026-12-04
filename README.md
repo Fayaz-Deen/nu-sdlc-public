@@ -49,8 +49,8 @@ checks inside the gate, and a loop whose *decisions* — which story next, retry
 are made by the CLI, not by the model.
 
 **Humans drive.** An agent cannot resolve a decision, mark a manual acceptance criterion, sign a
-release, pause or resume the loop, loosen a tier, edit its own hooks or definitions, force-push, or
-delete the workspace. Those are blocked at the tool call, before they happen — see
+release, pause or resume the loop, abandon a story, loosen a tier, edit its own hooks or
+definitions, force-push, or delete the workspace. Those are blocked at the tool call, before they happen — see
 [Humans drive](#humans-drive). One narrow exception: `nu-decision-maker` may answer a deferred
 decision with `nu-sdlc decision decide`, only when a written basis exists (an interview answer
 `<EP-id>#Q<nn>`, or a file under `business-context/` or `architecture-principles/`). With no
@@ -67,7 +67,7 @@ graph TD
     AG -->|"python3 -m nu_sdlc<br/>new · transition · verify · decision · log"| CORE[("nu_sdlc core, nu-sdlc/ state<br/>epics · stories · reviews<br/>.ledger/events.jsonl")]
     CORE -->|"nu-sdlc status"| H1["SessionStart hook"]
     H1 -.->|"injected as context"| AG
-    AG -.->|"Bash · Edit · Write · MultiEdit"| H2{"PreToolUse hook"}
+    AG -.->|"Bash · Edit · Write · MultiEdit · NotebookEdit · MCP tools"| H2{"PreToolUse hook"}
     H2 -->|"hand-written id / state line,<br/>or edit to a CLI-owned file"| X["blocked · exit 2"]
     H2 -->|"anything else"| OK["allowed"]
     CORE --> G["nu-sdlc gate<br/>invariants + scan"]
@@ -86,7 +86,7 @@ graph TD
 | **Memory** | `nu_sdlc/memory.py` → `nu-sdlc log`, `nu-sdlc history` | Append-only JSONL event ledger under `nu-sdlc/.ledger/`. Backs real cycle-time and rework-rate numbers. Survives sessions. |
 | **Hooks** | `nu_sdlc/hooks.py` → `.claude/settings.json`, installed by `nu-sdlc init` | `SessionStart` injects `nu-sdlc status`; `SessionEnd` closes the session event; `PreToolUse` blocks hand-written state and edits to CLI-owned files. |
 | **Scan** | `nu_sdlc/scan.py` → `nu-sdlc scan`, also inside `nu-sdlc gate` | Agent tool grants cover their declared outputs; no state line outside a state root; no secret pattern in tracked files. Deterministic, git-scoped, tested. |
-| **Loop** | `nu_sdlc/loop.py` → `nu-sdlc next`, `nu-sdlc route`, `nu-sdlc pause`/`resume`, `nu-sdlc signoff` | Which story next (dependencies, blocks, open decisions, unsigned hard-gates all respected); bounded retry then Blocked + a deferred decision; the human's kill switch and sign-off. |
+| **Loop** | `nu_sdlc/loop.py` → `nu-sdlc next`, `nu-sdlc plan`, `nu-sdlc agents`, `nu-sdlc route`, `nu-sdlc pause`/`resume`, `nu-sdlc signoff` | Which story next (dependencies, blocks, open decisions, unsigned hard-gates all respected), and the session limit the CLI counts; `plan`: what can run now, what waits and why, which stories may run together; `agents`: each agent's tools, skills, seat and stages; bounded retry, a reassess before the last retry, then Blocked + a deferred decision; the human's kill switch and sign-off. |
 | **Interview** | `nu_sdlc/interview.py` → `nu-sdlc interview` | The Stage 01 answers of the human, the eight areas, the read-back and the close. Stage 02 does not start while an interview is open. |
 | **Parallel** | `nu_sdlc/claims.py`, `nu_sdlc/locks.py` → `nu-sdlc next --parallel`, `nu-sdlc release-claim`, `nu-sdlc merge-lock` | Several stories in work at once: a claim per story, one merge at a time. |
 | **Install** | `nu_sdlc/install.py` → `nu-sdlc init` / `nu-sdlc install` | Copies the 42 agents, the workflow skill, the knowledge skills, the stage registry and the hooks into a product repo — where Claude Code actually looks for them. |
@@ -169,9 +169,13 @@ a human.
 
 The main session is an orchestrator: it starts the owning agents (independent ones in one message),
 checks what they return and runs the `nu-sdlc` commands; it writes no document or code itself and
-only talks to the human. After `quick`, or `start` in the quick lane, it continues as
-`run --parallel 3` when more than one story is Ready and the stories are independent; after
-Stage 06 of the full pipeline it continues as plain `run`.
+only talks to the human. It runs `nu-sdlc plan` at the start of `run` and `run --parallel` and
+after any stop, to see what waits and why. After `quick`, or `start` in the quick lane, it
+continues as `run --parallel 3` when `nu-sdlc plan` puts more than one Ready story in one
+`parallel_groups` entry (no `Depends-On` between them, `Blast-Radius` lists that do not overlap);
+after Stage 06 of the full pipeline it continues as plain `run`. At the end of a run it reports
+the state `nu-sdlc status` prints, and never says a story was released or deployed unless a
+release command confirmed it.
 
 ### Stage 01 — the interview
 
@@ -188,7 +192,7 @@ and never enters Stages 02 to 06.
 | Command | Owner | What it does |
 |---|---|---|
 | `/nu-sdlc discover "<idea>"` | `nu-product-manager`, with `nu-market-researcher` and `nu-estimator` | From an idea to two or three sized options in a one-pager. Ends in one deferred decision that a human resolves. Writes no BRD and opens no story. |
-| `/nu-sdlc hotfix "<problem>"` | `nu-incident-commander` | A production problem on the short path: an epic with `Origin: hotfix`, exempt from the interview, at most 4 triage questions, one story. Skips Stages 02 to 06. The tier is never below `async-review`. |
+| `/nu-sdlc hotfix "<problem>"` | `nu-incident-commander` | A production problem on the short path: an epic with `Origin: hotfix`, exempt from the interview, at most 4 triage questions (one per message), one story. The fix story skips Stages 02 to 09 and enters at Stage 10; the root-cause story opened after release enters at Stage 08. The tier is never below `async-review`, so `nu-security-architect` always reviews the fix. |
 | `/nu-sdlc quick "<request>"` | `nu-prd-creator` | A small request on the short path: an epic with `Origin: quick`, exempt from the interview, at most 4 questions, at most 3 stories. Skips Stages 02 to 06, 08 and 09; Stage 07 runs for a story with a UI surface. The tier is never below `async-review` (the CLI refuses it, and a fourth story), and a story that touches personal data opens at `hard-gate`. Its answers are not a basis for `decision decide`. `start` runs the same fit check first and takes the quick lane by itself when every line holds; `start --full "<request>"` forces the full pipeline. After pulling this change run `nu-sdlc install --user` and `nu-sdlc install` in each product repo, or `nu-sdlc routing quick` is unknown there. |
 | `/nu-sdlc maintain` | `nu-dependency-engineer` | Lists outdated and vulnerable dependencies and opens one upgrade story per dependency group. The `run` loop does the upgrades. |
 | `/nu-sdlc run --parallel N` | the main session | The `run` loop with up to N stories in work at once. See [Parallel run](#parallel-run). |
@@ -213,10 +217,10 @@ Anything touching auth, payments, PII or a shared contract is never `autonomous`
 | 01 | `nu-sdlc interview record EP-… --area <area> --q "..." --a "..."` · `nu-sdlc interview cover` · `nu-sdlc interview confirm EP-… --by <human>` · `nu-sdlc interview close EP-…` |
 | 06 | `nu-sdlc new epic "..."` · `nu-sdlc new story "..." --epic EP-… --tier <tier> --ac "..." --verify "shell <cmd>"` |
 | 08 | `nu-sdlc depends US-… --on US-…` · `nu-sdlc tier US-… <tier>` if tightening |
-| 09 | `nu-sdlc transition US-… Ready` — fails unless every AC has a `Verify:` line |
+| 09 | `nu-sdlc field US-… Blast-Radius "<paths>"` · `nu-sdlc log 09-planning nu-security-architect US-… ok` after its review · `nu-sdlc transition US-… Ready` — fails unless every AC has a `Verify:` line, and at async-review or above without a security review on record (AGENTS.md rule 3) |
 | 10 | `nu-sdlc branch start US-…` · `nu-sdlc transition US-… "In Progress"` · a judgment call → `nu-sdlc decision defer US-… "question" --option a --option b`, and work continues |
-| 11 | `nu-sdlc verify floor US-…` first → `nu-sdlc verify run US-…` → `nu-sdlc new review "..." --story US-… --author <seat> --reviewer <other seat> --verdict pass` → `nu-sdlc transition US-… Verified` |
-| 12 | `nu-sdlc verify floor US-…` → `nu-sdlc gate --release --story US-…` → `nu-sdlc pr preview US-…` → `nu-sdlc transition US-… Done` (`integration: local`), or stop until the pull request is merged (`integration: pr`; a human runs `nu-sdlc pr open`); hard-gate stops until a human runs `nu-sdlc signoff` |
+| 11 | `nu-sdlc verify floor US-…` first → `nu-sdlc verify run US-…` → `nu-sdlc new review "..." --story US-… --author <seat> --reviewer <other seat> --verdict pass` (a seat or an agent of a seat; independence is judged by seat) → `nu-sdlc transition US-… Verified` |
+| 12 | `nu-sdlc verify floor US-…` → `nu-sdlc gate --release --story US-…` → `nu-sdlc pr preview US-…` → `nu-integrator` merges, then `nu-sdlc transition US-… Done` (`integration: local`, in a serial run too), or stop until the pull request is merged (`integration: pr`; a human runs `nu-sdlc pr open`); hard-gate stops until a human runs `nu-sdlc signoff` |
 | every stage | `nu-sdlc log <stage> <agent> <id> started\|ok\|fail\|deferred` · on failure `nu-sdlc route <stage> US-…` · `nu-sdlc gate` before each commit · `nu-sdlc routing <stage>` prints the stage's owner, its specialists and where a failure goes (a read of the registry) |
 
 ---
@@ -229,36 +233,52 @@ The orchestrating skill is prose executed by a model. The decisions inside the l
 
 ```
 /nu-sdlc run
+  nu-sdlc plan              → what can run now, what waits and why (at the start and after any stop)
   loop:
-    nu-sdlc next            → exit 0: work this story · 3: awaiting a human · 4: all done · 5: paused
+    nu-sdlc next            → exit 0: work this story · 3: awaiting a human or `session-limit` · 4: all done · 5: paused
     Stage 07 (if UI) → 08 → 09 → 10 → 11 → 12, each stage its own prompt with its own CLI calls
-  stop when `nu-sdlc next` says so, or after max_stories_per_run (config.json)
+  stop when `nu-sdlc next` says so
 ```
 
 `nu-sdlc next` walks stories in id order (ids are time-sortable) and returns the first that is
 workable: not Done, not Blocked, no open decision, every `Depends-On` story Done, and — for a
 `Verified` hard-gate story — already signed. Everything it skipped for a human is listed in the
-stop report.
+stop report; an entry may name an `epic`, whose open decision holds every story of that epic. The
+CLI counts the stories it hands out in a session and stops with exit 3 and reason `session-limit`
+at `max_stories_per_run` (`config.json`, 0 for no limit); the session does not count. A story
+returned with `"stale": true` was left at `started` by a run that died: the session resumes inside
+that stage. With no state folder `next` exits 1, an error, never "all done".
 
 `nu-sdlc route <stage> <story>` is called when a stage's command fails. It logs the failure, then
 either says `retry` with the agent from `triggers[stage].on_fail` (while attempts ≤ `max_retries`:
 2 for implementation and verification, 1 elsewhere), or says `exhausted`, moves the story to
-`Blocked`, and defers a decision to a human with three options. The count and the bound live in
-the ledger and the registry — an agent never retries on its own count.
+`Blocked`, and defers a decision to a human with three options. Before the last retry of Stages 10
+and 11 it says `reassess` with `agent` and `then`: the session starts `agent` (`nu-tech-lead` at
+Stage 10, `nu-code-reviewer` at Stage 11) to diagnose, read-only, then re-invokes `then` with its
+findings; a reassess is not an extra attempt. When the human's answer to an exhausted story is to
+abandon it, a human runs the transition to `Abandoned`. The count and the bound live in the ledger
+and the registry — an agent never retries on its own count.
 
 ### Parallel run
 
 `/nu-sdlc run --parallel N` works up to N stories at the same time, each through the same stages
 and checks.
 
+- `nu-sdlc plan` shows which stories may run together (`parallel_groups`): no `Depends-On`
+  between them and `Blast-Radius` lists that do not overlap. Only those start together.
 - `nu-sdlc next --parallel N --claimant <name>` returns up to N stories that do not depend on each
-  other and claims each for `<name>`. Exit 6 means every workable story is already claimed.
+  other and claims each for `<name>`. Exit 6 means every workable story is already claimed. The
+  name stays the same across sessions (for example `run-<EP-id>`), so a restart gets its own
+  claims back.
 - One git worktree per story, outside the main checkout. Each coordinator runs its `nu-sdlc` calls
   with the variable `NU_SDLC_STATE=<main>/nu-sdlc`, so there is one state folder.
 - With `integration: local`, `nu-integrator` merges one story at a time into the base branch in
-  the local repo, under `nu-sdlc merge-lock acquire|release --by <name>`. It never resolves a
-  conflict itself.
-- `nu-sdlc release-claim <US-id>` frees a story when its coordinator has returned.
+  the local repo, under `nu-sdlc merge-lock acquire|release --by <name>`, then runs the repo's
+  test command on the base branch. It never resolves a conflict itself: it reports the files, the
+  session routes the story back to Stage 10 and the developer rebases. A failing test command
+  after a merge is deferred to a human; no agent reverts a merge.
+- `nu-sdlc release-claim <US-id> --claimant <name>` frees a story when its coordinator has
+  returned; it refuses a claim another claimant holds.
 - Nobody pushes. Pushing and opening a pull request stay a human's acts.
 
 ### Memory — the event ledger
@@ -297,29 +317,34 @@ had, invalid JSON is refused rather than clobbered, and running install twice ch
 |---|---|---|
 | `SessionStart` | — | Logs a `session … started` event and prints `nu-sdlc status`, which Claude Code injects as context. Every session opens knowing the delivery state. |
 | `SessionEnd` | — | Logs the matching `ok`, so `nu-sdlc history --summary` reports session durations too. |
-| `PreToolUse` | `Bash\|Edit\|Write\|MultiEdit` | Runs `nu_sdlc._hooks.block_handwritten_state`. **Exit 2 blocks the tool call** and the reason is shown to the agent. |
+| `PreToolUse` | `Bash\|Edit\|Write\|MultiEdit\|NotebookEdit\|mcp__.*` | Runs `nu_sdlc._hooks.block_handwritten_state`. **Exit 2 blocks the tool call** and the reason is shown to the agent. |
 
 What the `PreToolUse` hook blocks — and only this:
 
 | Tool | Blocked | Allowed |
 |---|---|---|
 | Bash | A command that mentions a protected line (`Status:`, `Verified:`, `Operator-Signoff:`, in plain or `**bold**` form) or an artifact id header **and** contains a write idiom (`>`, `>>`, `tee`, `sed -i`, `perl -pi`, heredoc into a file). | `grep Status story.md`, `cat story.md`, `echo` with no redirection, and any `python3 -m nu_sdlc …` call. |
-| Edit / Write / MultiEdit | Any write to a CLI-owned file under a state root (`INDEX.md`, `config.json`, `decisions.jsonl`, `.ledger/`). Under `epics/ stories/ reviews/`: new content carrying a protected line or an id header. | The story body. `- **Verify:** …` lines (author-written by design). `> **Tier:** …` (AGENTS.md rule 2 gives Tier to the Architect seat). Any file outside a state root. |
+| Bash, before `git commit` | A commit while `nu-sdlc gate` fails, in a repo with a state folder. The hook runs the plain gate first. | A commit when the gate passes. |
+| Edit / Write / MultiEdit / NotebookEdit | Any write to a CLI-owned file under a state root (`INDEX.md`, `config.json`, `decisions.jsonl`, `.ledger/`), to `.mcp.json`, `.claude/hooks/` or an installed copy of the package. Under `epics/ stories/ reviews/`: new content carrying a protected line or an id header; under `reviews/`, a `Story`, `Author`, `Reviewer` or `Verdict` header field; a removed `> **Tier:**` line (it counts as loosening the tier). | The story body. `- **Verify:** …` lines (author-written by design). `> **Tier:** …` (AGENTS.md rule 2 gives Tier to the Architect seat). Any file outside a state root. |
+
+| MCP tools (`mcp__.*`) | A tool that pushes, merges or changes a pull request; a git-host tool that writes a file, a branch or a repository; any input that names a state file or carries a sign-off line. | Read tools, and tools whose input names no protected path. |
 
 Anything unexpected — unknown tool, unreadable payload, `nu-sdlc` not importable — **fails open**
 (exit 0), so a hook can never wedge a session.
 
 ### Humans drive
 
-The `PreToolUse` hook enforces the boundary at the tool call, for Bash, Edit, Write and MultiEdit:
+The `PreToolUse` hook enforces the boundary at the tool call, for Bash, Edit, Write, MultiEdit,
+NotebookEdit and MCP tools (matcher `Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__.*`):
 
 | Only a human, in a terminal | Why |
 |---|---|
-| `nu-sdlc decision resolve` | AGENTS.md rule 5: agents defer judgment calls; a human answers in batch. `nu-sdlc decision decide` is the agent's command: `nu-decision-maker` only, and only with a written basis. || `nu-sdlc verify mark` | A manual AC is a human confirmation; an agent marking it is self-certification. |
+| `nu-sdlc decision resolve` | AGENTS.md rule 5: agents defer judgment calls; a human answers in batch. `nu-sdlc decision decide` is the agent's command: `nu-decision-maker` only, and only with a written basis. || `nu-sdlc verify mark` | A manual AC is a human confirmation; an agent marking it is self-certification. A manual AC counts only when the ledger holds the mark; a hand-written manual line fails the gate. |
 | `nu-sdlc signoff`, or any `Operator-Signoff:` text — including smuggled through `nu-sdlc new review --body` | AGENTS.md rule 7: a hard-gate story ships only on a human's line. |
 | `nu-sdlc pause`, `nu-sdlc resume` | The kill switch belongs to the human. An agent can only ask. |
 | `nu-sdlc profile set` | An agent that could change `commands.test` could switch a check off. The value `null` turns one check off, and only a human sets it. |
 | `nu-sdlc pr open` | Pushing a branch and opening a pull request are outward acts. An agent stops at `nu-sdlc pr preview`. The hook also blocks a plain `git push` and `gh pr create`, `gh pr merge`, `gh pr ready`, so in a repo with these hooks an agent never pushes; a human does it in a terminal. |
+| The move to `Abandoned` (`transition <id> Abandoned`) | A final status, from Draft, Ready or Blocked: dropping work is a human's call. A story that depends on an abandoned story waits for a human. |
 
 | Never, by anyone through an agent | Why |
 |---|---|
@@ -329,7 +354,7 @@ The `PreToolUse` hook enforces the boundary at the tool call, for Bash, Edit, Wr
 | Editing `INDEX.md`, `config.json` (which holds `operator_signoff_for`), `decisions.jsonl`, `stage-registry.json`, `baseline.json`, `.ledger/`, `pr/` | CLI-owned. |
 
 The hook is the first line, and it fails open on anything it does not understand so it can never
-wedge a session. The second line holds when the first is bypassed: the seven human-only code paths
+wedge a session. The second line holds when the first is bypassed: the eight human-only code paths
 (`nu_sdlc/human.py`) refuse in any process Claude Code spawned — Claude Code sets `CLAUDECODE=1` in
 every Bash call, hook and subagent — so `python -m nu_sdlc.cli signoff`, a `python -c` calling
 `loop.signoff()`, or a script all get the same refusal, while your own terminal does not. A human
@@ -362,16 +387,21 @@ runs before every commit, so this stays proportional to source, not to the check
 
 Unit tests prove the CLI. Evals prove the agents. Each case in `evals/cases/` copies
 `evals/fixtures/sample-app/` to a temporary folder outside this repo, starts a headless Claude Code
-run with the case's prompt, and checks deterministic assertions on what the run left behind.
+run with the case's prompt, and checks deterministic assertions on what the run left behind. The
+run is captured whole (stream-json); a pattern assertion reads the whole `transcript`, only the
+shell `commands` the run executed, or only the `agents` it started, so a case can also check what
+the run did not do.
 
 ```
-python3 evals/run.py --list                  # the cases; runs nothing
-python3 evals/run.py --tier smoke            # at most five cases
-python3 evals/run.py --case stage10-branch   # one case
+python3 evals/run.py --list                       # the cases; runs nothing
+python3 evals/run.py --dry-run --tier full        # each case's setup only; never starts Claude Code
+python3 evals/run.py --tier smoke                 # at most five cases
+python3 evals/run.py --case stage10-branch        # one case
 ```
 
 Evals cost money and need a Claude Code login, so they never run in CI. Results go to
-`evals/.results/`, which is not committed.
+`evals/.results/`, which is not committed; `summary.json` records the commit they were run at and
+whether the checkout had uncommitted changes, because a result is evidence for that commit only.
 
 ### Triggers — failure hand-off without a daemon
 
@@ -448,6 +478,12 @@ That one command puts everything where Claude Code looks: the 42 agents in `.cla
 state, and the hooks in `.claude/settings.json` (merged, idempotent). Re-run `nu-sdlc install` after
 pulling a newer `nu-sdlc`.
 
+The same settings file also enables the savvy-progress plugin (a progress bar and an agents panel):
+`enabledPlugins["savvy-progress@claude-kit"]` and its marketplace `claude-kit` under
+`extraKnownMarketplaces`. If you do not have the plugin yet, install it once with
+`claude plugin install savvy-progress@claude-kit --scope project`; to switch it off, set
+`"savvy-progress@claude-kit": false` under `enabledPlugins` (install never changes a value that is there).
+
 Design through Google Stitch is opt-in, because it sends prompts to an outside service:
 `nu-sdlc install --mcp` merges the servers of `mcp/*.json` into the repo's `.mcp.json` and keeps
 what is already there. A human creates the Stitch API key and sets `STITCH_API_KEY` in the
@@ -510,6 +546,8 @@ nu-sdlc decision resolve <id> "your answer" --by nu
 nu-sdlc transition <id> Ready        # a Blocked story, after you've resolved its decision
 nu-sdlc signoff <id> --by nu      # the hard-gate release line — the one write only you can make
 nu-sdlc pause --by nu             # stop the loop; `nu-sdlc resume --by nu` to continue
+nu-sdlc transition <id> Abandoned    # drop a story for good (from Draft, Ready or Blocked)
+nu-sdlc status                       # the computed state: IN_PROGRESS, WAITING_FOR_HUMAN, BLOCKED, DELIVERY_COMPLETE, CANCELLED
 nu-sdlc history --summary            # cycle time and rework rate per stage
 nu-sdlc gate --release               # repo-wide: tag a product release (every hard-gate story signed)
 ```
@@ -525,26 +563,30 @@ nu-sdlc gate --release               # repo-wide: tag a product release (every h
 | `init [--product NAME] [--assets DIR] [--no-install] [--no-hooks]` | Create `nu-sdlc/`, then install agents, skills, registry and hooks. Idempotent. |
 | `adopt [--product NAME]` | Stage 00 for an existing codebase: `baseline.json`, the adoption epic, in-flight stories from unmerged branches and uncommitted work. Idempotent; re-run to refresh the baseline. |
 | `profile detect` · `profile show` · `profile set <key> <value>` | The repo profile in `config.json`: `base_branch`, `branch_pattern`, `commands.test`, `commands.lint`, `commands.format`, `commands.typecheck`, `integration`. `detect` fills only the keys that are not set and never runs a command it finds; `init` and `adopt` call it. `set` is **Human.** The value `null` switches one check off. |
-| `new epic\|story\|review "title" [...]` | Create an artifact. Ids are allocated here, never by hand. Stories need `--epic`, `--tier`, ≥1 `--ac` (paired positionally with `--verify "shell <cmd>"` or `manual`); `--field Depends-On=US-…,US-…` orders them for `next`. Reviews need `--story --author --reviewer --verdict`. |
-| `status` | One-screen summary: epics, stories by status, AC pass counts, open decisions. |
-| `transition <id> <status>` | Move a story (`Draft → Ready → In Progress → Verified → Done`, or `Blocked`), enforcing invariants. |
-| `tier <id> <tier> [--stage S --by A]` | Set a story's tier (Architect/QA seats). Refuses to loosen; logs itself. |
+| `new epic\|story\|review "title" [...]` | Create an artifact. Ids are allocated here, never by hand. Stories need `--epic`, `--tier`, ≥1 `--ac` (paired positionally with `--verify "shell <cmd>"` or `manual`); `--field Depends-On=US-…,US-…` orders them for `next`. Reviews need `--story --author --reviewer --verdict`; `--author` and `--reviewer` name a seat or an agent of a seat, and independence is judged by seat. |
+| `status` | One-screen summary: epics, stories by status, AC pass counts, open decisions, stale runs, and a computed state for the repo and each epic: `IN_PROGRESS`, `WAITING_FOR_HUMAN`, `BLOCKED`, `DELIVERY_COMPLETE` (every story Done or Abandoned; not proof of a release) or `CANCELLED`. |
+| `transition <id> <status>` | Move a story (`Draft → Ready → In Progress → Verified → Done`, or `Blocked`; `Abandoned` from Draft, Ready or Blocked, final and a human's move), enforcing invariants and the transition map. Ready needs a security review on record at async-review or above when `security_review_required` is on (a new repo). |
+| `tier <id> <tier> [--stage S --by A]` | Set a story's tier (Architect/QA seats). Refuses to loosen; logs itself as an `info` event, so it does not end the stage. |
 | `depends <id> --on US-…,US-…` | Set a story's `Depends-On` (Stage 08); `next` will not offer it until those are Done. |
-| `verify run <id>` · `verify mark <id> --ac N --by <who>` | Execute every `Verify:` line and write `Verified:`; or record a manual AC. |
-| `verify floor <id>` | Stages 11 and 12. On the story's current commit: run the profile's test, lint, format and typecheck commands, scan the files the story changed for secrets, run the test guard (a finding raises the tier to hard-gate). Logs the result with the commit id. Runs only on the story's branch. Exit 1 on a failed command, a secret, a profile with no test command, or a story with no start commit (`branch start` writes it). |
+| `field <id> Blast-Radius "<paths>"` | Set a story's `Blast-Radius`: the file paths or globs it may change (Stage 09, `quick`, `hotfix`). `plan` reads it; a story without it never runs at the same time as another. Only this field. |
+| `verify run <id>` · `verify mark <id> --ac N --by <who>` | Execute every `Verify:` line and write `Verified:`; or record a manual AC. `mark` is **Human.** A manual AC counts only when the ledger holds the mark; a hand-written manual line fails the gate. |
+| `verify floor <id>` | Stages 11 and 12. On the story's current commit: run the profile's test, lint, format and typecheck commands, scan the files the story changed for secrets, run the test guard (a finding raises the tier to hard-gate), and match the changed paths against `sensitive_paths` (a match raises an autonomous story to async-review) and `not_quick_paths` (a match in a quick story fails the floor and defers a decision). Both lists come from `config.json`, with defaults. Logs the result with the commit id. Runs only on the story's branch. Exit 1 on a failed command, a secret, a profile with no test command, or a story with no start commit (`branch start` writes it). |
 | `branch start <id>` | Stage 10. Create the story branch from `base_branch` (from `origin/<base>` when that is ahead), or switch to it, and write the story's `Branch` and `Base-SHA`. Refuses a working tree with uncommitted changes, and a switch that would change a tracked `nu-sdlc/` folder. |
 | `pr preview <id>` · `pr open <id> [--ready]` · `pr sync <id>` | `preview` writes `nu-sdlc/pr/<id>.md`. `open` is **Human.** It pushes the branch and opens a draft pull request with `gh`: a title, an empty body. `sync` reads the pull request: merged → `Done`; changes requested → back to Stage 10, one time for each review; closed without a merge → the `PR` field is cleared. |
 | `interview record <EP-id> --area A --q "..." --a "..."` · `cover <EP-id> --area A --by <file>` · `show` · `status` · `confirm <EP-id> --by <who>` · `close <EP-id>` | The Stage 01 interview. `status` prints `closed`, `open` or `exempt` (exit 1 when open). `confirm` records the human's yes to the read-back; the main session runs it only after the human has said yes. `close` fails unless every area is answered or covered and the read-back is confirmed. |
-| `decision defer <story> "q" --option a --option b` · `list [--all]` · `resolve <id> "answer" --by <who>` | Deferred human decisions. `resolve` is **Human.** |
+| `decision defer <story or epic> "q" --option a --option b` · `list [--all]` · `resolve <id> "answer" --by <who>` | Deferred human decisions. `resolve` is **Human.** |
 | `decision decide <id> "answer" --basis B --reason R --by <who>` | `nu-decision-maker`'s answer to a deferred decision. The basis must be `<EP-id>#Q<nn>`, `business-context/<file>.md` or `architecture-principles/<file>.md`. With no basis, the decision waits for a human. |
 | `log <stage> <agent> [<id>] <started\|ok\|fail\|deferred\|info> [--note …]` | Append to the event ledger. `info` records a fact and does not move the story. |
 | `history [--stage S] [--agent A] [--artifact-id ID] [--limit N]` · `history --summary` | Query the ledger; or cycle-time and rework-rate per stage. |
-| `next` | The loop's next story, or why to stop. Exit 0 work · 3 awaiting a human · 4 all done · 5 paused. |
-| `next --parallel N --claimant <name>` · `release-claim <US-id>` | Parallel run: up to N stories that do not depend on each other, each claimed for `<name>`. Exit 6 = all claimed. `release-claim` frees a story. |
+| `fit <EP-id> --small yes\|no --no-data-store yes\|no --no-shared-contract yes\|no --no-signin-payment-infra yes\|no --by <who>` | Record the four lines of the quick lane's fit check. A story of a quick epic is refused without a record that holds, and the gate reports one. |
+| `next` | The loop's next story, or why to stop. Exit 0 work (`"stale": true` when the former run of its stage died) · 3 awaiting a human, or `session-limit` (the CLI counts the stories it hands out) · 4 all done · 5 paused. No state folder is an error (exit 1). |
+| `plan [--epic EP-…]` | A read: each open story with its lane, the stage to enter, the owning agent and what it waits for; the stories that can run now; `parallel_groups`, the stories that may run together (no `Depends-On` between them, `Blast-Radius` lists that do not overlap); what waits for a human; the session budget. |
+| `agents [--agent <name>]` | A read: one row per agent from its frontmatter and the stage registry (tools, skills, model, seat, stages, routing, what it may spawn). |
+| `next --parallel N --claimant <name>` · `release-claim <US-id> --claimant <name>` | Parallel run: up to N stories that do not depend on each other, each claimed for `<name>`. Exit 6 = all claimed. `release-claim` frees a story and refuses one another claimant holds. |
 | `merge-lock acquire\|release --by <name>` | Parallel run: one merge into the base branch at a time (`nu-integrator`). |
-| `route <stage> <id> [--note …]` | A stage failed: `retry` (with which agent) or `exhausted` → Blocked + deferred decision. Bounded by the registry. |
+| `route <stage> <id> [--note …]` | A stage failed: `retry` (with which agent), `reassess` before the last retry of Stages 10 and 11 (`agent` diagnoses, then `then` retries; not an extra attempt), or `exhausted` → Blocked + deferred decision. Bounded by the registry. |
 | `pause --by <who> [--note …]` · `resume --by <who>` | **Human.** Stop / restart `nu-sdlc next`. |
-| `signoff <id> --by <who>` | **Human.** Record `Operator-Signoff` for a hard-gate story (as an independent review). |
+| `signoff <id> --by <who>` | **Human.** Record `Operator-Signoff` for a hard-gate story, as a review. A sign-off review does not count as the independent review. |
 | `scan` | Agent tool-grant coverage, hand-written state lines, secret patterns. |
 | `tier-gate` | Tier monotonicity only. |
 | `gate [--release [--story <id>]]` | Every invariant including `scan`. `--release` re-runs `Verify:` lines and requires operator sign-off wherever the tier needs one — repo-wide (a product release), or one story with `--story` (Stage 12), which also requires a verify floor pass on the story's current commit. Exit 1 on any violation. |
@@ -613,16 +655,16 @@ promises, or its conduct block drifts from the spec.
 
 1. State is decided by `python3 -m nu_sdlc`. Never hand-write an id, `Status:`, `Verified:` or `Operator-Signoff:`.
 2. Every story carries a tier set by the Architect seat. Tier only tightens.
-3. Async-review or above, or anything touching auth / payments / PII / a shared contract: the Security seat reviews first.
+3. Async-review or above, or anything touching auth / payments / PII / a shared contract: the Security seat reviews first. The record is a `nu-security-architect` `ok` event; Ready is refused without it.
 4. Ground the PRD in `business-context/`; cite `architecture-principles/`. Never invent a business rule.
 5. A judgment call is deferred with `nu-sdlc decision defer`, not guessed. Work continues.
-6. A seat never reviews its own work.
+6. A seat never reviews its own work. Done needs an independent review with `Verdict: pass`, and the latest one not a fail.
 7. Release is `nu-sdlc gate --release`. A hard-gate story ships only with a human-written `Operator-Signoff:`.
 8. Python 3.10+ and nothing else for `nu_sdlc/`. No dependency without a decision record.
 9. A story is released only when `nu-sdlc verify floor` passed on its current commit.
 
-Rules 1, 2, 5, 7 and 9 are enforced mechanically (hook + gate + loop); the others are cited inside the
-agent that carries them.
+Rules 1, 2, 3, 5, 6, 7 and 9 are enforced mechanically (hook + gate + loop); the others are cited
+inside the agent that carries them. `AGENTS.md` also gives the order of authority for a decision.
 
 ---
 

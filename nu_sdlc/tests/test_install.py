@@ -110,6 +110,112 @@ def test_install_mcp_is_for_a_product_repo_not_user_wide(tmp_path):
         cli.main(["--root", str(tmp_path), "install", "--user", "--mcp"])
 
 
+# ---------- the savvy-progress plugin is enabled in the settings file by default ----------
+
+PLUGIN, MARKET = "savvy-progress@claude-kit", "claude-kit"
+MARKET_SOURCE = {"source": {"source": "github", "repo": "johnnyvizz/claude-kit"}}
+
+
+def _settings_path(root):
+    return root / ".claude" / "settings.json"
+
+
+def _write_settings(root, data):
+    _settings_path(root).parent.mkdir(parents=True, exist_ok=True)
+    _settings_path(root).write_text(json.dumps(data))
+
+
+def _settings(root):
+    return json.loads(_settings_path(root).read_text())
+
+
+def test_fresh_install_enables_the_progress_plugin_and_its_marketplace(tmp_path):
+    # Act
+    install.install(tmp_path)
+    # Assert
+    s = _settings(tmp_path)
+    assert s["enabledPlugins"] == {PLUGIN: True}
+    assert s["extraKnownMarketplaces"] == {MARKET: MARKET_SOURCE}
+
+
+def test_second_install_leaves_the_settings_file_unchanged(tmp_path):
+    # Arrange
+    install.install(tmp_path)
+    before = _settings_path(tmp_path).read_bytes()
+    # Act
+    r = install.install(tmp_path)
+    # Assert
+    assert r["hooks"]["changed"] is False
+    assert _settings_path(tmp_path).read_bytes() == before
+
+
+def test_install_keeps_a_progress_plugin_switched_off_by_the_owner(tmp_path):
+    # Arrange
+    _write_settings(tmp_path, {"enabledPlugins": {PLUGIN: False}})
+    # Act
+    install.install(tmp_path)
+    # Assert
+    assert _settings(tmp_path)["enabledPlugins"] == {PLUGIN: False}
+
+
+def test_install_keeps_a_claude_kit_marketplace_with_another_source(tmp_path):
+    # Arrange
+    mine = {"source": {"source": "directory", "path": "/opt/claude-kit"}}
+    _write_settings(tmp_path, {"extraKnownMarketplaces": {MARKET: mine}})
+    # Act
+    install.install(tmp_path)
+    # Assert
+    assert _settings(tmp_path)["extraKnownMarketplaces"] == {MARKET: mine}
+
+
+def test_install_keeps_the_users_other_plugins_and_marketplaces(tmp_path):
+    # Arrange
+    other_market = {"source": {"source": "github", "repo": "someone/else"}}
+    _write_settings(tmp_path, {"enabledPlugins": {"tool@else": True},
+                               "extraKnownMarketplaces": {"else": other_market}})
+    # Act
+    install.install(tmp_path)
+    # Assert
+    s = _settings(tmp_path)
+    assert s["enabledPlugins"] == {"tool@else": True, PLUGIN: True}
+    assert s["extraKnownMarketplaces"] == {"else": other_market, MARKET: MARKET_SOURCE}
+
+
+@pytest.mark.parametrize("key", ["enabledPlugins", "extraKnownMarketplaces"])
+def test_install_refuses_plugin_settings_that_are_not_an_object(tmp_path, key):
+    # Arrange
+    _write_settings(tmp_path, {key: [PLUGIN]})
+    # Act / Assert
+    with pytest.raises(SystemExit, match=key):
+        install.install(tmp_path)
+    assert _settings(tmp_path) == {key: [PLUGIN]}
+
+
+def test_install_report_names_the_progress_plugin_and_its_install_command(tmp_path, capsys):
+    # Act
+    assert cli.main(["--root", str(tmp_path), "install"]) == 0
+    # Assert
+    progress = json.loads(capsys.readouterr().out)["progress"]
+    assert progress == {"plugin": PLUGIN, "enabled": True,
+                        "install": f"claude plugin install {PLUGIN} --scope project"}
+
+
+def test_install_report_says_disabled_when_the_settings_file_says_false(tmp_path):
+    # Arrange
+    _write_settings(tmp_path, {"enabledPlugins": {PLUGIN: False}})
+    # Act
+    r = install.install(tmp_path)
+    # Assert
+    assert r["progress"]["enabled"] is False
+
+
+def test_install_without_hooks_reports_no_progress_plugin(tmp_path):
+    # Act
+    r = install.install(tmp_path, with_hooks=False)
+    # Assert
+    assert "progress" not in r and not _settings_path(tmp_path).exists()
+
+
 def test_install_into_the_checkout_itself_only_touches_hooks():
     r = install.install(REPO, with_hooks=False)
     assert r["agents"] == 0 and r["skills"] == 0 and "checkout itself" in r["warning"]

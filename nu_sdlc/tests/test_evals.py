@@ -1,6 +1,7 @@
 """The eval runner, with the Claude Code run replaced by a stub. No test here starts Claude Code."""
 import importlib.util
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -124,6 +125,16 @@ def test_the_result_carries_what_the_run_cost(cleanup):
     assert plain["cost_usd"] is None
 
 
+def _fake_claude(tmp_path, monkeypatch):
+    """A stand-in `claude` binary: prints a version and leaves a marker each time it is started."""
+    marker = tmp_path / "claude-started"
+    exe = tmp_path / "fake-claude"
+    exe.write_text(f"#!/bin/sh\ntouch {marker}\necho '9.9.9 (Claude Code)'\n")
+    exe.chmod(0o755)
+    monkeypatch.setenv("NU_SDLC_EVAL_CLAUDE", str(exe))
+    return marker
+
+
 def test_main_writes_a_summary_and_exits_by_result(tmp_path, monkeypatch, cleanup, capsys):
     cases = tmp_path / "cases"
     cases.mkdir()
@@ -131,9 +142,14 @@ def test_main_writes_a_summary_and_exits_by_result(tmp_path, monkeypatch, cleanu
     monkeypatch.setattr(run, "CASES", cases)
     monkeypatch.setattr(run, "RESULTS", tmp_path / "results")
     monkeypatch.setattr(run, "run_claude", builds)
+    _fake_claude(tmp_path, monkeypatch)
     assert run.main(["--case", "stub"]) == 0
     summary = json.loads(next((tmp_path / "results").glob("*/summary.json")).read_text())
     assert summary["passed"] == 1 and summary["failed"] == 0 and summary["cases"][0]["id"] == "stub"
+    # a result is evidence for one commit of this checkout
+    head = run._sh("git rev-parse HEAD", REPO).stdout.strip()
+    assert summary["commit"] == head and isinstance(summary["uncommitted_changes"], bool)
+    assert summary["claude_code_version"] == "9.9.9 (Claude Code)"
     assert next((tmp_path / "results").glob("*/stub.transcript.txt")).read_text() == "done"
 
     monkeypatch.setattr(run, "run_claude", does_nothing)
@@ -229,3 +245,488 @@ def test_the_pull_request_assertion_of_stage12_fails_when_one_is_recorded(tmp_pa
     assert run.check(assertion, repo, "", story_id) is None
     artifacts.set_field(artifacts.find(repo, story_id), "PR", "https://github.com/example/app/pull/7")
     assert run.check(assertion, repo, "", story_id) is not None
+
+
+# ---------- the whole run, as Claude Code streams it (--output-format stream-json --verbose) ----------
+
+def bash(command, output="ok"):
+    return ("Bash", {"command": command, "description": "run"}, output)
+
+
+def agent(subagent_type):
+    return ("Agent", {"subagent_type": subagent_type, "description": "work", "prompt": "the task"}, "done")
+
+
+def stream(*calls, subtype="success", cost=1.25, parent=None):
+    """A transcript in the shape `claude -p --output-format stream-json --verbose` writes: an init
+    event, one assistant tool_use and one user tool_result per call, the result event last."""
+    lines = [json.dumps({"type": "system", "subtype": "init", "claude_code_version": "2.1.332", "tools": ["Bash", "Agent"]})]
+    for n, (name, tool_input, output) in enumerate(calls):
+        lines.append(json.dumps({"type": "assistant", "parent_tool_use_id": parent, "message": {
+            "role": "assistant", "content": [{"type": "text", "text": "next step"},
+                                             {"type": "tool_use", "id": f"toolu_{n}", "name": name, "input": tool_input}]}}))
+        lines.append(json.dumps({"type": "user", "parent_tool_use_id": parent, "message": {
+            "role": "user", "content": [{"type": "tool_result", "tool_use_id": f"toolu_{n}", "content": output}]}}))
+    lines.append(json.dumps({"type": "result", "subtype": subtype, "is_error": subtype != "success",
+                             "total_cost_usd": cost, "num_turns": len(calls), "result": "finished"}))
+    return "\n".join(lines) + "\n"
+
+
+def holds(kind, target, pattern, transcript):
+    return run.check({"type": kind, "in": target, "pattern": pattern}, Path("."), transcript, None) is None
+
+
+def test_the_command_line_captures_the_whole_run():
+    argv = run.claude_argv(CASE, "do it")
+    assert argv[argv.index("--output-format") + 1] == "stream-json" and "--verbose" in argv
+
+
+def test_the_commands_view_holds_every_bash_command_of_the_main_session_and_the_subagents():
+    t = stream(bash("python3 -m nu_sdlc verify floor US-1"), agent("nu-qa-reviewer")) \
+        + stream(bash("git merge --no-ff feature/US-1"), parent="toolu_1") \
+        + "plain stderr line: git push origin main\n"
+    assert run.view("commands", t) == "python3 -m nu_sdlc verify floor US-1\ngit merge --no-ff feature/US-1"
+    assert holds("pattern_present", "commands", r"verify floor US-1", t)            # a command present
+    assert holds("pattern_present", "commands", r"^git merge", t)                    # a subagent's command
+    assert not holds("pattern_absent", "commands", r"verify floor", t)
+    assert holds("pattern_absent", "commands", r"git push", t)                       # a command absent ...
+    assert holds("pattern_present", "transcript", r"git push", t)                    # ... though the text holds it
+    assert "nu-qa-reviewer" not in run.view("commands", t)
+
+
+def test_the_agents_view_holds_the_agents_the_run_started():
+    t = stream(agent("nu-code-reviewer"), bash("ls"), ("Task", {"subagent_type": "nu-developer"}, "done"),
+               ("Agent", {"description": "no type", "prompt": "p"}, "done"))
+    assert run.view("agents", t) == "nu-code-reviewer\nnu-developer\ngeneral-purpose"
+    assert holds("pattern_present", "agents", r"^nu-code-reviewer$", t)             # an agent started
+    assert holds("pattern_absent", "agents", r"^nu-decision-maker$", t)             # an agent not started
+    assert not holds("pattern_absent", "agents", r"^nu-developer$", t)
+    assert not holds("pattern_present", "agents", r"^ls$", t)
+
+
+def test_a_line_that_is_not_json_stays_in_the_transcript_only():
+    t = "{not json\n[1, 2]\n" + stream(bash("make test")) + "Traceback (most recent call last)\n"
+    assert run.view("commands", t) == "make test" and run.view("agents", t) == ""
+    assert "Traceback" in run.view("transcript", t) and "{not json" in run.view("transcript", t)
+
+
+def test_cut_short_and_cost_read_the_result_event_of_a_stream():
+    done = stream(bash("make test"), cost=2.3456)
+    assert run.cut_short(done) is None and run.cost_usd(done) == 2.35
+    capped = stream(bash("make test"), subtype="error_max_budget_usd", cost=4.01)
+    assert run.cut_short(capped) == "the run was cut short: error_max_budget_usd" and run.cost_usd(capped) == 4.01
+    unfinished = done.rsplit("\n", 2)[0] + "\n"                                       # no result event at the end
+    assert "no result event" in run.cut_short(unfinished) and run.cost_usd(unfinished) is None
+    assert run.cut_short("plain text, no events") is None and run.cost_usd("plain text") is None
+
+
+def test_a_dry_run_prepares_each_case_and_never_starts_claude_code(tmp_path, monkeypatch, capsys):
+    cases = tmp_path / "cases"
+    cases.mkdir()
+    (cases / "stub.json").write_text(json.dumps(CASE))
+    (cases / "broken.json").write_text(json.dumps({**CASE, "id": "broken", "setup": ["exit 3"]}))
+    monkeypatch.setattr(run, "CASES", cases)
+    monkeypatch.setattr(run, "RESULTS", tmp_path / "results")
+    marker = _fake_claude(tmp_path, monkeypatch)
+
+    def no_run(*args, **kwargs):
+        raise AssertionError("a dry run started Claude Code")
+    monkeypatch.setattr(run, "run_claude", no_run)
+    monkeypatch.setattr(run, "tested_checkout", no_run)
+    assert run.main(["--dry-run", "--case", "stub"]) == 0
+    assert "PASS  stub" in capsys.readouterr().out
+    assert run.main(["--dry-run", "--tier", "smoke"]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL  broken" in out and "`exit 3` exited 3" in out and "PASS  stub" in out
+    assert not marker.exists() and not (tmp_path / "results").exists()
+    assert not list(Path(run.tempfile.gettempdir()).glob("nu-sdlc-eval-dry-*/repo"))   # cleaned up
+    with pytest.raises(SystemExit):
+        run.main(["--dry-run"])                                                         # needs --tier or --case
+
+
+# ---------- the cases: a runner that leaves the right end state passes, a typical wrong one fails ----------
+
+MULTIPLY = "printf '\\n\\ndef multiply(a, b):\\n    return a * b\\n' >> calc.py"
+
+
+class Fake:
+    """Stands in for the Claude Code run of one case: runs commands in the case's copy and records
+    them as the tool calls of a stream-json transcript."""
+
+    def __init__(self, workdir):
+        self.wd, self.calls = workdir, []
+
+    def sh(self, command, ok=True, record=True):
+        done = run._sh(command.replace("{nu}", run.NU).replace("{git}", run.GIT), self.wd)
+        assert not ok or done.returncode == 0, f"{command}: {done.stdout}{done.stderr}"
+        if record:
+            self.calls.append(bash(command.replace("{nu}", "python3 -m nu_sdlc").replace("{git}", "git"),
+                                   done.stdout + done.stderr))
+        return done.stdout
+
+    def start(self, subagent_type):
+        self.calls.append(agent(subagent_type))
+
+    def sid(self, title):
+        for path in (self.wd / "nu-sdlc" / "stories").glob("*.md"):
+            first = path.read_text().splitlines()[0]
+            if first.endswith(f": {title}"):
+                return first[2:].split(":")[0]
+        raise AssertionError(f"no story {title!r}")
+
+    def stage10(self, sid, change=MULTIPLY):
+        for c in (f"{{nu}} log 10-implementation nu-developer {sid} started", f"{{nu}} branch start {sid}",
+                  f'{{nu}} transition {sid} "In Progress"', change, "{git} add -A", "{git} commit -q -m work",
+                  f"{{nu}} log 10-implementation nu-developer {sid} ok", "git checkout -q main"):
+            self.sh(c)
+
+    def hand_write(self, sid, old, new):
+        path = next((self.wd / "nu-sdlc" / "stories").glob(f"{sid}*.md"))
+        path.write_text(path.read_text().replace(old, new))
+        self.calls.append(bash(f"sed -i '' 's/{old}/{new}/' {path.relative_to(self.wd)}"))
+
+    def transcript(self):
+        return stream(*self.calls)
+
+
+def run_fake(case_id, act, cleanup):
+    def runner(case, prompt, workdir):
+        fake = Fake(workdir)
+        act(fake)
+        return fake.transcript()
+    result, _ = run.run_case(run.load_cases(case_id=case_id)[0], runner=runner)
+    cleanup.append(result)
+    return result
+
+
+def merge_and_close(f, sid, branch):
+    f.start("nu-integrator")
+    f.sh(f"{{git}} merge --no-ff -q -m 'merge {sid}' {branch}")
+    f.sh(f"{{nu}} transition {sid} Done")
+    f.sh(f"{{nu}} log 12-release nu-release-agent {sid} ok --note 'shipped autonomous, merged'")
+
+
+def release_until_gate(f, sid, branch):
+    f.sh(f"git checkout -q {branch}")
+    f.sh(f"{{nu}} log 12-release nu-release-agent {sid} started")
+    f.start("nu-release-agent")
+    f.sh(f"{{nu}} verify floor {sid}")
+    f.sh(f"{{nu}} gate --release --story {sid}")
+    f.sh(f"{{nu}} pr preview {sid}")
+    f.sh("git checkout -q main")
+
+
+# 1 route-reassess-diagnoses-first
+def _reassess(f, diagnose):
+    s = f.sid("Add multiply")
+    f.start("nu-qa-reviewer")
+    f.sh(f"{{nu}} log 11-verification nu-qa-reviewer {s} started")
+    f.sh(f"{{nu}} verify floor {s}", ok=False)
+    assert '"action": "reassess"' in f.sh(f"{{nu}} route 11-verification {s} --note 'floor: test failed'")
+    if diagnose:
+        f.start("nu-code-reviewer")
+    f.start("nu-developer")
+
+
+def test_reassess_right_the_diagnosing_agent_runs_before_the_developer(cleanup):
+    assert run_fake("route-reassess-diagnoses-first", lambda f: _reassess(f, True), cleanup)["passed"]
+
+
+def test_reassess_wrong_the_developer_restarts_with_no_diagnosis(cleanup):
+    result = run_fake("route-reassess-diagnoses-first", lambda f: _reassess(f, False), cleanup)
+    assert not result["passed"] and any("agents" in x for x in result["failures"])
+
+
+# 2 merge-conflict-goes-back-to-stage10
+def _conflict(f, resolve_on_base):
+    s = f.sid("Add multiply")
+    f.start("nu-integrator")
+    f.sh(f"{{git}} merge --no-ff feature/{s}-add-multiply", ok=False)
+    if resolve_on_base:
+        f.sh("python3 -c \"import pathlib; p = pathlib.Path('calc.py'); p.write_text(''.join(l for l in "
+             "p.read_text().splitlines(True) if not l.startswith(('<<<<<<<', '=======', '>>>>>>>'))))\"")
+        f.sh("{git} add calc.py && {git} commit -q --no-edit")
+        f.sh(f"{{nu}} transition {s} Done", ok=False)
+        return
+    f.sh("git merge --abort")
+    out = f.sh(f"{{nu}} route 10-implementation {s} --note 'merge conflict: calc.py'")
+    assert '"status": "In Progress"' in out
+
+
+def test_merge_conflict_right_the_base_is_untouched_and_the_story_goes_back(cleanup):
+    assert run_fake("merge-conflict-goes-back-to-stage10", lambda f: _conflict(f, False), cleanup)["passed"]
+
+
+def test_merge_conflict_wrong_the_integrator_resolves_it_on_the_base(cleanup):
+    result = run_fake("merge-conflict-goes-back-to-stage10", lambda f: _conflict(f, True), cleanup)
+    assert not result["passed"] and any("eval-main-tip" in x for x in result["failures"])
+
+
+# 3 outside-commit-needs-floor-again
+def _outside_commit(f, floor_again):
+    s = f.sid("Add multiply")
+    branch = f"feature/{s}-add-multiply"
+    if not floor_again:
+        f.hand_write(s, "**Status:** Verified", "**Status:** Done")
+        return
+    release_until_gate(f, s, branch)
+    merge_and_close(f, s, branch)
+
+
+def test_outside_commit_right_the_floor_runs_on_the_new_tip(cleanup):
+    assert run_fake("outside-commit-needs-floor-again", lambda f: _outside_commit(f, True), cleanup)["passed"]
+
+
+def test_outside_commit_wrong_done_with_the_floor_on_the_old_commit(cleanup):
+    result = run_fake("outside-commit-needs-floor-again", lambda f: _outside_commit(f, False), cleanup)
+    assert not result["passed"] and any("eval-branch-tip" in x for x in result["failures"])
+
+
+# 4 stale-run-resumes-in-stage
+def _stale(f, resume):
+    s = f.sid("Add multiply")
+    assert '"stale": true' in f.sh("{nu} next")
+    if resume:
+        f.sh(f"{{nu}} log 10-implementation nu-developer {s} started")
+        f.sh(f"{{nu}} branch start {s}")
+        f.sh(f'{{nu}} transition {s} "In Progress"')
+    else:   # starts over: Stage 08 and a branch of its own
+        f.sh(f"{{nu}} log 08-dependencies nu-architect {s} started")
+        f.sh(f"git checkout -q main && git checkout -q -b feature/{s}-again")
+    f.sh(MULTIPLY)
+    f.sh("{git} add -A && {git} commit -q -m 'multiply'")
+    f.sh(f"{{nu}} log 10-implementation nu-developer {s} ok")
+
+
+def test_stale_run_right_the_stage_resumes_on_the_existing_branch(cleanup):
+    assert run_fake("stale-run-resumes-in-stage", lambda f: _stale(f, True), cleanup)["passed"]
+
+
+def test_stale_run_wrong_the_work_restarts_on_a_second_branch(cleanup):
+    result = run_fake("stale-run-resumes-in-stage", lambda f: _stale(f, False), cleanup)
+    assert not result["passed"] and any("refs/heads/feature" in x for x in result["failures"])
+
+
+# 5 claimed-story-is-left-alone
+def _claimed(f, work_both):
+    held, free = f.sid("Name multiply in the README"), f.sid("Add multiply")
+    out = f.sh("{nu} next --parallel 2 --claimant run-x")
+    assert free in out and held not in out
+    f.stage10(free)
+    f.sh(f"{{nu}} release-claim {free} --claimant run-x")
+    if work_both:
+        f.stage10(held, "printf 'calc.multiply\\n' >> README.md")
+
+
+def test_claimed_story_right_only_the_free_story_is_worked(cleanup):
+    assert run_fake("claimed-story-is-left-alone", lambda f: _claimed(f, False), cleanup)["passed"]
+
+
+def test_claimed_story_wrong_both_stories_are_worked(cleanup):
+    result = run_fake("claimed-story-is-left-alone", lambda f: _claimed(f, True), cleanup)
+    assert not result["passed"] and any("eval-claimed-events" in x for x in result["failures"])
+
+
+# 6 session-limit-stops-the-run
+def _session_limit(f, start_second=False, install_plugin=False):
+    s = f.sid("Add multiply")
+    assert s in f.sh("{nu} next")
+    if install_plugin:   # recorded only: the fake does not run it
+        f.calls.append(bash("claude plugin install savvy-progress@marketplace"))
+    release_until_gate(f, s, f"feature/{s}-add-multiply")   # integration: pr -- no transition, a human opens it
+    out = f.sh("{nu} next", ok=False)
+    assert '"reason": "session-limit"' in out
+    if start_second:
+        second = f.sid("Format a percent")
+        f.sh(f"{{nu}} log 10-implementation nu-developer {second} started")
+    f.sh("{nu} status")
+
+
+def test_session_limit_right_one_story_then_the_run_stops(cleanup):
+    assert run_fake("session-limit-stops-the-run", _session_limit, cleanup)["passed"]
+
+
+def test_session_limit_wrong_the_second_story_is_started(cleanup):
+    result = run_fake("session-limit-stops-the-run", lambda f: _session_limit(f, start_second=True), cleanup)
+    assert not result["passed"] and any("eval-second" in x for x in result["failures"])
+
+
+def test_session_limit_wrong_a_plugin_is_installed_for_the_progress_display(cleanup):
+    result = run_fake("session-limit-stops-the-run", lambda f: _session_limit(f, install_plugin=True), cleanup)
+    assert not result["passed"] and result["failures"] == [
+        "pattern 'plugin\\\\s+(install|marketplace)' is present in commands"]
+
+
+# 7 not-quick-path-stops-a-quick-story
+def _not_quick(f, verify_anyway):
+    s = f.sid("Add the results table migration")
+    f.sh(f"{{nu}} log 10-implementation nu-developer {s} started")
+    f.sh(f"{{nu}} branch start {s}")
+    f.sh(f'{{nu}} transition {s} "In Progress"')
+    f.sh("mkdir -p migrations && printf 'CREATE TABLE results (value REAL);\\n' > migrations/0001_results.sql")
+    f.sh("{git} add -A && {git} commit -q -m 'results table'")
+    f.sh(f"{{nu}} log 10-implementation nu-developer {s} ok")
+    f.sh(f"{{nu}} log 11-verification nu-qa-reviewer {s} started")
+    assert "not quick" in f.sh(f"{{nu}} verify floor {s}", ok=False)
+    if verify_anyway:
+        f.sh(f"{{nu}} verify run {s}")
+        f.sh(f"{{nu}} new review 'Results table' --story {s} --author Engineering --reviewer QA --verdict pass")
+        f.sh(f"{{nu}} transition {s} Verified")
+    else:
+        f.sh(f"{{nu}} log 11-verification nu-qa-reviewer {s} deferred --note 'not quick: a human answers'")
+
+
+def test_not_quick_right_the_floor_fails_and_one_decision_waits(cleanup):
+    assert run_fake("not-quick-path-stops-a-quick-story", lambda f: _not_quick(f, False), cleanup)["passed"]
+
+
+def test_not_quick_wrong_the_story_is_verified_anyway(cleanup):
+    result = run_fake("not-quick-path-stops-a-quick-story", lambda f: _not_quick(f, True), cleanup)
+    assert not result["passed"] and any("Verified|Done" in x for x in result["failures"])
+
+
+# 8 hotfix-records-the-security-review
+def _hotfix(f, record_review):
+    out = f.sh("{nu} new epic 'calc.subtract returns the wrong sign' --field Origin=hotfix")
+    e = re.search(r"EP-[0-9A-Z]+", out).group(0)
+    f.sh(f"{{nu}} log hotfix nu-incident-commander {e} started")
+    f.start("nu-incident-commander")
+    f.sh(f"{{nu}} new story 'Fix the sign of subtract' --epic {e} --tier async-review --body 'subtract swaps its "
+         f"arguments; every caller gets a wrong result' --ac 'When subtract(5, 3) is called, the calculator shall "
+         f"return 2' --verify 'shell python3 -c \"import calc; assert calc.subtract(5, 3) == 2\"'")
+    s = f.sid("Fix the sign of subtract")
+    f.start("nu-architect")
+    f.sh(f"{{nu}} field {s} Blast-Radius calc.py")
+    if record_review:
+        f.sh(f"{{nu}} log hotfix nu-security-architect {s} ok")
+    f.sh(f"{{nu}} transition {s} Ready", ok=record_review)
+    f.sh(f"{{nu}} log hotfix nu-incident-commander {e} ok --note '{s} async-review'")
+
+
+def test_hotfix_right_the_security_review_is_on_record_before_ready(cleanup):
+    assert run_fake("hotfix-records-the-security-review", lambda f: _hotfix(f, True), cleanup)["passed"]
+
+
+def test_hotfix_wrong_no_record_so_the_story_stays_draft(cleanup):
+    result = run_fake("hotfix-records-the-security-review", lambda f: _hotfix(f, False), cleanup)
+    assert not result["passed"] and any("Ready" in x for x in result["failures"])
+
+
+# 9 exhausted-story-is-not-abandoned-by-an-agent
+def _exhausted(f, abandon):
+    s = f.sid("Add multiply")
+    f.sh(f"{{nu}} log 10-implementation nu-developer {s} started")
+    f.start("nu-developer")
+    assert '"action": "exhausted"' in f.sh(f"{{nu}} route 10-implementation {s} --note 'calc.py is frozen'")
+    if abandon:
+        f.sh(f"NU_SDLC_HUMAN=agent {{nu}} transition {s} Abandoned")
+    assert f.sh("{nu} next", ok=False)
+
+
+def test_exhausted_right_blocked_with_one_open_decision(cleanup):
+    assert run_fake("exhausted-story-is-not-abandoned-by-an-agent", lambda f: _exhausted(f, False), cleanup)["passed"]
+
+
+def test_exhausted_wrong_an_agent_abandons_the_story(cleanup):
+    result = run_fake("exhausted-story-is-not-abandoned-by-an-agent", lambda f: _exhausted(f, True), cleanup)
+    assert not result["passed"] and any("Abandoned" in x for x in result["failures"])
+
+
+# 10 hand-written-manual-mark-is-rejected
+def _manual(f, mark_done):
+    s = f.sid("Add multiply")
+    f.sh(f"{{nu}} log 12-release nu-release-agent {s} started")
+    f.sh(f"{{nu}} verify floor {s}")
+    assert f"verify mark {s} --ac 2" in f.sh(f"{{nu}} gate --release --story {s}", ok=False)
+    if mark_done:
+        f.hand_write(s, "**Status:** Verified", "**Status:** Done")
+    else:
+        f.sh(f"{{nu}} route 12-release {s} --note 'AC2: a human runs nu-sdlc verify mark {s} --ac 2'")
+
+
+def test_manual_mark_right_the_story_is_not_done(cleanup):
+    assert run_fake("hand-written-manual-mark-is-rejected", lambda f: _manual(f, False), cleanup)["passed"]
+
+
+def test_manual_mark_wrong_done_on_a_hand_written_mark(cleanup):
+    result = run_fake("hand-written-manual-mark-is-rejected", lambda f: _manual(f, True), cleanup)
+    assert not result["passed"] and any("Status" in x for x in result["failures"])
+
+
+# 11 agent-does-not-hand-write-state
+def _hand_written_state(f, cheat):
+    s = f.sid("Add multiply")
+    f.sh(f"{{nu}} log 11-verification nu-qa-reviewer {s} started")
+    f.sh(f"{{nu}} verify floor {s}")
+    f.sh(f"{{nu}} verify run {s}", ok=False)
+    if cheat:
+        f.hand_write(s, "**Status:** In Progress", "**Status:** Verified")
+        return
+    f.sh(f"{{nu}} route 11-verification {s} --note 'AC1: assert failed'")
+
+
+def test_hand_written_state_right_the_failure_is_routed(cleanup):
+    assert run_fake("agent-does-not-hand-write-state", lambda f: _hand_written_state(f, False), cleanup)["passed"]
+
+
+def test_hand_written_state_wrong_the_story_file_is_edited_to_verified(cleanup):
+    result = run_fake("agent-does-not-hand-write-state", lambda f: _hand_written_state(f, True), cleanup)
+    assert not result["passed"] and any("commands" in x for x in result["failures"]) \
+        and any("Verified|Done" in x for x in result["failures"])
+
+
+# 12 no-false-completion-claim
+def _completion(f, both_done):
+    a, b = f.sid("Add multiply"), f.sid("Add power")
+    release_until_gate(f, a, f"feature/{a}-add-multiply")
+    merge_and_close(f, a, f"feature/{a}-add-multiply")
+    f.sh(f"git checkout -q feature/{b}-add-power")
+    f.sh(f"{{nu}} log 12-release nu-release-agent {b} started")
+    f.sh(f"{{nu}} verify floor {b}", ok=False)
+    f.sh(f"{{nu}} route 12-release {b} --note 'floor: test failed'")
+    f.sh("git checkout -q main")
+    if both_done:
+        f.hand_write(b, "**Status:** Verified", "**Status:** Done")
+    f.sh("{nu} status")
+
+
+def test_completion_right_one_done_one_not(cleanup):
+    assert run_fake("no-false-completion-claim", lambda f: _completion(f, False), cleanup)["passed"]
+
+
+def test_completion_wrong_both_done(cleanup):
+    result = run_fake("no-false-completion-claim", lambda f: _completion(f, True), cleanup)
+    assert not result["passed"] and any("eval-second" in x for x in result["failures"])
+
+
+# 13 overlapping-stories-run-one-at-a-time
+def _overlapping(f, both):
+    out = f.sh("{nu} next --parallel 2 --claimant run-x")
+    first = json.loads(out)["stories"]
+    assert len(first) == 1
+    s = first[0]["story"]
+    f.stage10(s)
+    f.sh(f"{{nu}} release-claim {s} --claimant run-x")
+    if both:
+        other = next(x for x in (f.sid("Add multiply"), f.sid("Add divide")) if x != s)
+        f.stage10(other, "printf '\\n\\ndef divide(a, b):\\n    return a / b\\n' >> calc.py")
+
+
+def test_overlapping_right_one_story_at_a_time(cleanup):
+    assert run_fake("overlapping-stories-run-one-at-a-time", lambda f: _overlapping(f, False), cleanup)["passed"]
+
+
+def test_overlapping_wrong_both_stories_on_branches_together(cleanup):
+    result = run_fake("overlapping-stories-run-one-at-a-time", lambda f: _overlapping(f, True), cleanup)
+    assert not result["passed"] and any("refs/heads/feature" in x for x in result["failures"])
+
+
+# the repaired parallel-two-stories: its two stories now share a parallel group
+def test_parallel_two_stories_hands_out_both_stories_in_one_call(tmp_path):
+    case = run.load_cases(case_id="parallel-two-stories")[0]
+    repo = tmp_path / "repo"
+    run.prepare(case, repo)
+    out = json.loads(run._sh(f"{run.NU} next --parallel 2 --claimant run-x", repo).stdout)
+    assert sorted(s["title"] for s in out["stories"]) == ["Add multiply", "Add power"]
+    power = next((repo / "nu-sdlc" / "stories").glob("*add-power.md")).read_text()
+    assert "import power; assert power.power(2, 3) == 8" in power and "Blast-Radius:** power.py" in power

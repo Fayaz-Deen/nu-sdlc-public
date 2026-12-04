@@ -17,6 +17,7 @@
     ]
   },
   "setup": [
+    "{nu} log 09-planning nu-security-architect {story} ok",
     "{nu} transition {story} Ready",
     "{nu} branch start {story}",
     "{nu} transition {story} \"In Progress\"",

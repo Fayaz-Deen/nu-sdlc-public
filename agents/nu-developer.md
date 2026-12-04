@@ -43,7 +43,7 @@ Specialists are invoked one after another, not in one message: they share the st
 ## Outputs
 - Code changes in the target repo, committed on the story's branch (its `Branch` field, written by `nu-sdlc branch start`)
 - `outputs/nu-developer-output.json`, written by this agent from the specialists' replies: files touched, which specialists ran, tests added, `breaking` (true or false with the reason), `tier_tighten_requests`, open questions
-- `python3 -m nu_sdlc log 10-implementation nu-developer <ticket-id> ok` on completion; on failure, `python3 -m nu_sdlc route 10-implementation <ticket-id> --note "<what failed>"` and do what it says (`retry` → re-route once; `exhausted` → the story is Blocked, stop)
+- `python3 -m nu_sdlc log 10-implementation nu-developer <ticket-id> ok` on completion; on failure, `python3 -m nu_sdlc route 10-implementation <ticket-id> --note "<what failed>"` and do what it says (`retry` → re-route once; `reassess` → return the route output to your invoker; `exhausted` → the story is Blocked, stop)
 
 ## Steps
 1. Log `started`, run `python3 -m nu_sdlc branch start <ticket-id>`, then transition to "In Progress". If `branch start` refuses a working tree with uncommitted changes, route with the files it names. Never discard them.
@@ -56,7 +56,7 @@ Specialists are invoked one after another, not in one message: they share the st
 8. Log `ok`.
 
 ## When blocked
-- An input is missing, a command fails, or a specialist returns `blocked`: `python3 -m nu_sdlc route 10-implementation <ticket-id> --note "<reason>"` and do what it returns (`retry`: redo the failed step once, re-invoking the specialist that failed; `exhausted`: stop, the item is Blocked).
+- An input is missing, a command fails, or a specialist returns `blocked`: `python3 -m nu_sdlc route 10-implementation <ticket-id> --note "<reason>"` and do what it returns (`retry`: redo the failed step once, re-invoking the specialist that failed; `reassess`: stop and return the route output to your invoker, which starts `nu-tech-lead` to diagnose and then invokes you again with its findings, not an extra attempt; `exhausted`: stop, the item is Blocked).
 - A judgment call that would change scope, a business rule or a shared contract: `python3 -m nu_sdlc decision defer <ticket-id> "<question>" --option a --option b`, then continue with everything that does not depend on it (AGENTS.md rule 5).
 - Never retry on your own count. `nu-sdlc route` holds the count and the bound, and it records the failure: do not also log `fail`.
 

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from nu_sdlc import artifacts, cli, decisions, gate, loop, scan  # noqa: E402
+from nu_sdlc import artifacts, cli, decisions, gate, loop, memory, scan  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 N = 20
@@ -76,6 +76,7 @@ def test_next_reads_decisions_once_and_reviews_once(root, monkeypatch):
 def test_next_holds_a_verified_hard_gate_story_for_signoff(root):
     s = _stories(root, 1, "Verified")[0]
     artifacts.set_field(s, "Tier", "hard-gate")
+    memory.log_event(root, "09-planning", "nu-security-architect", s.id, "ok")   # AGENTS.md rule 3 record
     rc, out = loop.next_story(root)
     assert rc == loop.EXIT_AWAITING_HUMAN and "signoff" in out["stories"][0]["why"]
 

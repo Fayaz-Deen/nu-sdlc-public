@@ -13,20 +13,30 @@ Unit tests prove the CLI. Evals prove the agents. One case is one JSON file in e
     prompt          what Claude Code is asked to do
     assertions      deterministic checks, each {"type": ...}:
                       file_exists      {"path": glob}
-                      pattern_present  {"in": glob | "transcript", "pattern": regex}
-                      pattern_absent   {"in": glob | "transcript", "pattern": regex}
+                      pattern_present  {"in": glob | VIEW, "pattern": regex}
+                      pattern_absent   {"in": glob | VIEW, "pattern": regex}
                       command_exit     {"command": shell, "code": int}
                       story            {"status": ..., "tier": ...}
+
+The run is captured whole (`--output-format stream-json`): one JSON event per line, main session and
+subagents. An assertion reads one of three VIEWs of it:
+
+    transcript   the whole text, every line
+    commands     the `command` of every Bash tool call, one per line
+    agents       the `subagent_type` of every Agent tool call, one per line
+
+A line that is not JSON stays in `transcript` and is ignored by the other two.
 
 `{story}` in a setup command, the prompt or an assertion is the id of the story the runner made.
 `{nu}` is the nu-sdlc command line of this checkout.
 
 Each case runs in a new temporary folder outside this repository. Results go to
-evals/.results/<time>/ and are not committed. Evals cost money and need a Claude Code login, so
-they never run in CI:
+evals/.results/<time>/ and are not committed; summary.json names the commit they are evidence for.
+Evals cost money and need a Claude Code login, so they never run in CI:
 
     python3 evals/run.py --tier smoke
     python3 evals/run.py --case stage10-branch
+    python3 evals/run.py --dry-run --tier full    # each case's setup only; never starts Claude Code
 """
 
 from __future__ import annotations
@@ -146,7 +156,8 @@ def prepare(case: Case, workdir: Path) -> str | None:
 
 def claude_argv(case: Case, prompt: str) -> list[str]:
     return [os.environ.get("NU_SDLC_EVAL_CLAUDE", "claude"), "-p", prompt,
-            "--output-format", "json",
+            "--output-format", "stream-json", "--verbose",   # every event, not only the final result
+            "--forward-subagent-text",               # what the subagents said, too
             "--permission-mode", "acceptEdits",
             "--permission-prompts", "none",          # nobody is there to answer a prompt
             "--allowedTools", ALLOWED_TOOLS,
@@ -166,9 +177,45 @@ def run_claude(case: Case, prompt: str, workdir: Path) -> str:
     return done.stdout + "\n" + done.stderr
 
 
+VIEWS = ("transcript", "commands", "agents")
+
+
+def events(transcript: str) -> list[dict[str, Any]]:
+    """The JSON events of a stream-json transcript; a line that is not a JSON object is skipped."""
+    out = []
+    for line in transcript.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            out.append(event)
+    return out
+
+
+def _tool_calls(transcript: str, names: tuple[str, ...]) -> list[dict[str, Any]]:
+    """The input of every tool call named in `names`, main session and subagents, in order."""
+    calls = []
+    for event in events(transcript):
+        content = (event.get("message") or {}).get("content") if event.get("type") == "assistant" else None
+        for block in content if isinstance(content, list) else []:
+            if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") in names \
+                    and isinstance(block.get("input"), dict):
+                calls.append(block["input"])
+    return calls
+
+
+def view(name: str, transcript: str) -> str:
+    if name == "commands":
+        return "\n".join(c["command"] for c in _tool_calls(transcript, ("Bash",)) if isinstance(c.get("command"), str))
+    if name == "agents":   # an Agent call without a subagent_type starts the general-purpose agent
+        return "\n".join(str(c.get("subagent_type") or "general-purpose") for c in _tool_calls(transcript, ("Agent", "Task")))
+    return transcript
+
+
 def _text_of(target: str, workdir: Path, transcript: str) -> str:
-    if target == "transcript":
-        return transcript
+    if target in VIEWS:
+        return view(target, transcript)
     paths = sorted(p for p in glob.glob(str(workdir / target)) if Path(p).is_file())
     return "\n".join(Path(p).read_text(encoding="utf-8", errors="ignore") for p in paths)
 
@@ -203,20 +250,31 @@ def check(assertion: dict[str, Any], workdir: Path, transcript: str, story_id: s
     return f"unknown assertion type {kind!r}"
 
 
-_CUT_SHORT = re.compile(r'^\[((?:timeout after|could not start)[^\]]*)\]|"subtype":\s*"(error_\w+)"', re.M)
-_COST = re.compile(r'"total_cost_usd":\s*([0-9.]+)')
+_CUT_SHORT = re.compile(r'^\[((?:timeout after|could not start)[^\]]*)\]', re.M)
+
+
+def _result(transcript: str) -> dict[str, Any] | None:
+    """The last `result` event: the run's end, with `subtype` and `total_cost_usd`."""
+    return next((e for e in reversed(events(transcript)) if e.get("type") == "result"), None)
 
 
 def cut_short(transcript: str) -> str | None:
     """Why the Claude Code run ended before it was done (timeout, no start, budget cap), or None.
     A case whose run was cut short fails: what it left behind may hold every assertion by chance."""
     m = _CUT_SHORT.search(transcript)
-    return f"the run was cut short: {m.group(1) or m.group(2)}" if m else None
+    if m:
+        return f"the run was cut short: {m.group(1)}"
+    result = _result(transcript)
+    if result is not None and str(result.get("subtype", "")).startswith("error_"):
+        return f"the run was cut short: {result['subtype']}"
+    if result is None and any("type" in e for e in events(transcript)):
+        return "the run was cut short: the stream has no result event"
+    return None
 
 
 def cost_usd(transcript: str) -> float | None:
-    found = _COST.findall(transcript)
-    return round(float(found[-1]), 2) if found else None
+    cost = (_result(transcript) or {}).get("total_cost_usd")
+    return round(float(cost), 2) if isinstance(cost, (int, float)) else None
 
 
 def run_case(case: Case, *, runner: Runner | None = None, keep: bool = False) -> tuple[dict[str, Any], str]:
@@ -238,6 +296,34 @@ def run_case(case: Case, *, runner: Runner | None = None, keep: bool = False) ->
     return result, transcript
 
 
+def dry_run(case: Case) -> str | None:
+    """Prepare the case in a temporary folder and stop before Claude Code: None when the setup
+    works at this commit, else why it does not. Starts no Claude Code run and costs nothing."""
+    base = Path(tempfile.mkdtemp(prefix="nu-sdlc-eval-dry-"))
+    try:
+        prepare(case, base / "repo")
+        return None
+    except (RuntimeError, SystemExit) as e:
+        return f"setup: {e}"
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+def tested_checkout() -> dict[str, Any]:
+    """What a result is evidence for: this checkout's commit, whether it had uncommitted changes,
+    and the Claude Code version."""
+    def out(argv: list[str]) -> str | None:
+        try:
+            done = subprocess.run(argv, cwd=REPO, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return done.stdout.strip() if done.returncode == 0 else None
+    status = out(["git", "status", "--porcelain"])
+    return {"commit": out(["git", "rev-parse", "HEAD"]),
+            "uncommitted_changes": None if status is None else bool(status),
+            "claude_code_version": out([os.environ.get("NU_SDLC_EVAL_CLAUDE", "claude"), "--version"])}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Run nu-sdlc eval cases with a headless Claude Code run.")
     which = ap.add_mutually_exclusive_group(required=True)
@@ -245,14 +331,25 @@ def main(argv: list[str] | None = None) -> int:
     which.add_argument("--case", help="one case, by id")
     which.add_argument("--list", action="store_true", help="list the cases and exit; runs nothing")
     ap.add_argument("--keep", action="store_true", help="keep the temporary folder of a passing case too")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="with --tier or --case: run each case's setup only and never start Claude Code; costs nothing")
     a = ap.parse_args(argv)
     if a.list:
         for case in load_cases():
             print(f"  {case['id']:<28} {case['tier']:<6} covers {', '.join(case['covers'])}")
         return 0
     cases = load_cases(tier=a.tier, case_id=a.case)
+    if a.dry_run:
+        failed = 0
+        for case in cases:
+            reason = dry_run(case)
+            failed += reason is not None
+            print(f"  {'PASS' if reason is None else 'FAIL'}  {case['id']}" + (f"\n        {reason}" if reason else ""))
+        print(f"{len(cases) - failed}/{len(cases)} setups pass; no Claude Code run was started")
+        return 1 if failed or not cases else 0
     out_dir = RESULTS / time.strftime("%Y%m%d-%H%M%S")
     out_dir.mkdir(parents=True, exist_ok=True)
+    checkout = tested_checkout()
     results = []
     for case in cases:
         print(f"== {case['id']}")
@@ -264,7 +361,7 @@ def main(argv: list[str] | None = None) -> int:
         for failure in result["failures"]:
             print(f"   - {failure}")
     passed = sum(1 for r in results if r["passed"])
-    summary = {"passed": passed, "failed": len(results) - passed, "cases": results}
+    summary = {**checkout, "passed": passed, "failed": len(results) - passed, "cases": results}
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(f"{passed}/{len(results)} passed; results in {out_dir}")
     return 0 if results and passed == len(results) else 1

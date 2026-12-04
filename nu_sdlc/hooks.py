@@ -34,6 +34,11 @@ or `PYTHONPATH` for a bare checkout.
 Install is idempotent and merges: an existing settings file keeps every
 hook it already had; ours are added only if a hook with the identical
 command is not already present under the same event and matcher.
+
+The same merge enables the savvy-progress plugin (a progress bar and an agents
+panel): `enabledPlugins["savvy-progress@claude-kit"]` and its marketplace under
+`extraKnownMarketplaces["claude-kit"]`, each added only when absent, so a `false`
+the owner set stays off.
 """
 
 from __future__ import annotations
@@ -88,6 +93,33 @@ HOOKS: dict[str, list[dict]] = {
          "hooks": [{"type": "command", "timeout": 10, "command": _HUMAN_TURN_CMD}]},
     ],
 }
+
+
+# The savvy-progress plugin draws a progress bar and an agents panel; enabled by default, never forced.
+PROGRESS_MARKETPLACE = "claude-kit"
+PROGRESS_PLUGIN = f"savvy-progress@{PROGRESS_MARKETPLACE}"
+_PLUGIN_DEFAULTS = {
+    "extraKnownMarketplaces": (PROGRESS_MARKETPLACE, {"source": {"source": "github", "repo": "johnnyvizz/claude-kit"}}),
+    "enabledPlugins": (PROGRESS_PLUGIN, True),
+}
+
+
+def _add_plugin_defaults(settings: dict) -> bool:
+    """Adds each entry only when its key is absent: a value already there (a `false` too) stays."""
+    changed = False
+    for key, (name, value) in _PLUGIN_DEFAULTS.items():
+        table = settings.setdefault(key, {})
+        if not isinstance(table, dict):
+            raise SystemExit(f"settings '{key}' is not an object")
+        if name not in table:
+            table[name] = json.loads(json.dumps(value))
+            changed = True
+    return changed
+
+
+def progress_enabled(path: Path):
+    """The value the settings file now holds for the progress plugin (None when absent)."""
+    return (_load(path).get("enabledPlugins") or {}).get(PROGRESS_PLUGIN)
 
 
 def _load(path: Path) -> dict:
@@ -145,6 +177,7 @@ def merge(settings: dict) -> tuple[dict, bool]:
                 if h["command"] not in present:
                     target_hooks.append(dict(h))
                     changed = True
+    changed |= _add_plugin_defaults(settings)
     return settings, changed
 
 
