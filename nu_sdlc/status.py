@@ -1,10 +1,14 @@
 """Status transitions with invariants. `nu-sdlc transition <id> <status>` is the only way status changes.
 
-Draft -> Ready -> In Progress -> Verified -> Done, plus Blocked from anywhere but Done and back.
+Draft -> Ready -> In Progress -> Verified -> Done, plus Blocked from anywhere but Done and back,
+and Abandoned from Draft, Ready or Blocked: final, and a human's move only.
 `ALLOWED` lists every move; any other is refused.
 
 Invariants (each is also a gate check, so a hand-edited status is caught later):
-  Ready        needs every AC to carry a Verify line
+  Ready        needs every AC to carry a Verify line, and, when config.security_review_required is
+               true, for tier async-review or hard-gate a security review on record: an `ok` event by
+               nu-security-architect for the story or its epic at 05-architecture, 09-planning,
+               quick or hotfix (AGENTS.md rule 3)
   Verified     needs every AC passed (verify run, or a manual mark the ledger records)
   Done         needs Verified's conditions, no open decision, an independent review (Author and
                Reviewer in different seats, not a sign-off review) with Verdict pass and the latest one not a fail,
@@ -19,25 +23,39 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import branch, decisions, floor, verify
-from .artifacts import Artifact, STATUSES, find, load_all, load_config, set_field
+from . import branch, decisions, floor, human, memory, verify
+from .artifacts import Artifact, CLOSED, STATUSES, find, load_all, load_config, set_field
 
 _ORDER = ["Draft", "Ready", "In Progress", "Verified", "Done"]
+ABANDONED = "Abandoned"
 
 # Every move the CLI and the stage prompts make: 09 Ready, 10 In Progress, 11 Verified, 12 Done,
-# `pr sync` back to In Progress on requested changes, `route` to Blocked, and a human unblocking.
+# `pr sync` back to In Progress on requested changes, `route` to Blocked, and a human unblocking
+# or abandoning a story that no work has started on (or that `route` blocked).
 # The same status again is no move and is allowed: a stage that runs again repeats its transition.
 ALLOWED: dict[str, tuple[str, ...]] = {
-    "Draft": ("Ready", "Blocked"),
-    "Ready": ("In Progress", "Blocked"),
+    "Draft": ("Ready", "Blocked", ABANDONED),
+    "Ready": ("In Progress", "Blocked", ABANDONED),
     "In Progress": ("Verified", "Blocked"),
     "Verified": ("Done", "In Progress", "Blocked"),
-    "Blocked": ("Draft", "Ready", "In Progress", "Verified"),
+    "Blocked": ("Draft", "Ready", "In Progress", "Verified", ABANDONED),
     "Done": (),
+    ABANDONED: (),
 }
 
-WAITING_FOR_HUMAN, BLOCKED, DELIVERY_COMPLETE, IN_PROGRESS = (
-    "WAITING_FOR_HUMAN", "BLOCKED", "DELIVERY_COMPLETE", "IN_PROGRESS")
+WAITING_FOR_HUMAN, BLOCKED, DELIVERY_COMPLETE, IN_PROGRESS, CANCELLED = (
+    "WAITING_FOR_HUMAN", "BLOCKED", "DELIVERY_COMPLETE", "IN_PROGRESS", "CANCELLED")
+
+SECURITY_AGENT = "nu-security-architect"
+SECURITY_STAGES = ("05-architecture", "09-planning", "quick", "hotfix")
+_SECURITY_TIERS = ("async-review", "hard-gate")
+
+
+def security_reviewed(root: Path) -> set[str]:
+    """The stories and epics a security review is on record for: an `ok` event by nu-security-architect
+    at a planning stage (AGENTS.md rule 3)."""
+    return {e["artifact_id"] for e in memory.read_events(root, agent=SECURITY_AGENT)
+            if e["outcome"] == "ok" and e["stage"] in SECURITY_STAGES and e["artifact_id"]}
 
 
 def reviews_for(root: Path, story_id: str) -> list[Artifact]:
@@ -73,17 +91,19 @@ def _review_problems(story: Artifact, revs: list[Artifact], seats: dict[str, lis
 
 def problems(root: Path, story: Artifact, target: str | None = None, *,
              reviews: dict[str, list[Artifact]] | None = None,
-             open_decisions: set[str] | None = None) -> list[str]:
+             open_decisions: set[str] | None = None,
+             security: set[str] | None = None) -> list[str]:
     """Why `story` may not hold `target` (default: its current status). Empty = fine.
 
-    A caller that checks many stories passes `reviews` (reviews_by_story) and `open_decisions`
-    (decisions.open_story_ids) so each file is read once, not once per story."""
+    A caller that checks many stories passes `reviews` (reviews_by_story), `open_decisions`
+    (decisions.open_story_ids) and `security` (security_reviewed) so each file is read once,
+    not once per story."""
     cfg = load_config(root)
     target = target or story.status
     out: list[str] = []
     if target not in STATUSES:
         return [f"{story.id}: status {target!r} not in {STATUSES}"]
-    if target == "Blocked" or target == "Draft":
+    if target in ("Blocked", "Draft", ABANDONED):
         return out
     rank = _ORDER.index(target)
     if rank >= _ORDER.index("Ready"):
@@ -92,6 +112,13 @@ def problems(root: Path, story: Artifact, target: str | None = None, *,
         for ac in story.acs:
             if not ac.verify:
                 out.append(f"{story.id}: AC{ac.n} has no Verify line")
+        tier = story.tier or cfg["tier_default"]
+        if cfg.get("security_review_required") and tier in _SECURITY_TIERS:
+            on_record = security_reviewed(root) if security is None else security
+            if not {story.id, story.fields.get("Epic")} & on_record:
+                out.append(f"{story.id}: tier {tier} needs a security review on record before Ready (AGENTS.md rule 3) - "
+                           f"run `{SECURITY_AGENT}` for the story, then `nu-sdlc log 09-planning {SECURITY_AGENT} "
+                           f"{story.id} ok` (or its epic at 05-architecture, quick or hotfix)")
     if rank >= _ORDER.index("Verified") and cfg["require_ac_verification"]:
         for ac in story.acs:
             if not ac.passed:
@@ -122,6 +149,8 @@ def transition(root: Path, story_id: str, target: str, *, floor_checked: bool = 
     if story.kind != "story":
         raise SystemExit(f"{story_id} is a {story.kind}; only stories transition")
     current = story.status
+    if target == ABANDONED and current != ABANDONED:
+        human.require_human(f"transition {story_id} {ABANDONED}")
     if target != current and target not in ALLOWED.get(current, ()):
         allowed = ", ".join(ALLOWED.get(current, ())) or "none"
         return [f"{story_id}: {current} -> {target} is not an allowed move; from {current} the allowed targets "
@@ -132,20 +161,24 @@ def transition(root: Path, story_id: str, target: str, *, floor_checked: bool = 
     if errs:
         return errs
     set_field(story, "Status", target)
+    if target == ABANDONED and current != ABANDONED:   # who closed it, as the other human-only acts record
+        who = f" [NU_SDLC_HUMAN={human.override_name()}]" if human.override_name() else ""
+        memory.log_event(root, "loop", "nu-sdlc", story_id, "info", note=f"abandoned (was {current}){who}")
     return []
 
 
 def completion(root: Path, epic_id: str | None = None) -> str:
     """The state of the repo, or of one epic, computed from the stories, reviews and decisions.
-    DELIVERY_COMPLETE means every story is Done; it does not say a release happened."""
+    DELIVERY_COMPLETE means every story is Done or Abandoned, at least one Done; it does not say a
+    release happened. CANCELLED: every story Abandoned. An Abandoned story's open decision holds nothing."""
     cfg = load_config(root)
     stories = [s for s in load_all(root, "story") if epic_id is None or s.fields.get("Epic") == epic_id]
-    open_ids = decisions.open_story_ids(root)
+    open_ids = decisions.open_story_ids(root) - {s.id for s in stories if s.status == ABANDONED}
     if epic_id is not None:
         open_ids &= {epic_id, *(s.id for s in stories)}
-    remaining = [s for s in stories if s.status != "Done"]
+    remaining = [s for s in stories if s.status not in CLOSED]
     if stories and not remaining and not open_ids:
-        return DELIVERY_COMPLETE
+        return DELIVERY_COMPLETE if any(s.status == "Done" for s in stories) else CANCELLED
     if remaining and all(s.status == "Blocked" for s in remaining):
         return BLOCKED
     if open_ids:

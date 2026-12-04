@@ -4,19 +4,35 @@ The orchestrating skill (nu-sdlc-workflow) is prose executed by a model.
 Everything here is the part of the loop that must not be left to prose:
 
   next     which story to work on next, or why to stop. Exit codes:
-             0 work on the returned story
+             0 work on the returned story (with `"stale": true` and its age
+               when its last stage was left at `started`: the former run died)
              3 awaiting a human (blocked stories, open decisions on a
                story or its epic, a hard-gate story waiting for sign-off,
                a story whose Stage 11 was deferred on a pending manual
-               criterion, a story file that cannot be parsed)
-             4 everything is Done
+               criterion, a story file that cannot be parsed, a story that
+               depends on an Abandoned one), or reason `session-limit`:
+               `max_stories_per_run` distinct stories were handed out since
+               the last `session started` event (0 = no limit). `next` logs
+               an `info` event (stage `loop`, note `handed out`) per story it
+               hands out, so the count survives a restart; a story already
+               handed out in the session is still returned.
+             4 everything is Done or Abandoned
            No state folder is an error (exit 1), never 4.
              5 paused by a human (`nu-sdlc pause`)
            `next --parallel N --claimant <name>` returns up to N stories and
            claims each with a lease (claims.py). One more exit code:
              6 nothing free: every workable story is claimed by another worker
+  plan     read-only: every open story with the stage and agent the loop
+           would start and what it waits for, the stories ready now in the
+           order `next` hands them out, the groups that may run together,
+           what waits for a human, and the session budget. Computed from the
+           same facts as `next` (`_facts`, `_rows`); writes nothing.
+  agents   read-only: each agent file's frontmatter joined with the registry.
   route    a stage just failed for a story: retry (and with which agent),
-           or exhausted -- in which case the story is moved to Blocked and
+           reassess before the last retry when the trigger names a
+           `reassess` agent and `max_retries` is 2 or more (that agent
+           diagnoses, then `then` retries; not an extra attempt), or
+           exhausted -- in which case the story is moved to Blocked and
            a decision is deferred to a human. Bounded by
            triggers[stage].max_retries in stage-registry.json, counted
            from the last exhaustion. A Done story is never moved.
@@ -24,8 +40,9 @@ Everything here is the part of the loop that must not be left to prose:
   signoff  the one human-only write: a review carrying
            `Operator-Signoff: <name> <date>` for a hard-gate story.
 
-`pause`, `resume`, `signoff`, `decision resolve`, `verify mark`, `profile set`
-and `pr open` are human-only: the PreToolUse hook blocks an agent from running them.
+`pause`, `resume`, `signoff`, `decision resolve`, `verify mark`, `profile set`,
+`pr open` and `transition <id> Abandoned` are human-only: the PreToolUse hook blocks an agent
+from running them.
 The human runs them in a terminal. That is the line between the system
 doing the work and the human driving.
 """
@@ -33,11 +50,13 @@ doing the work and the human driving.
 from __future__ import annotations
 
 import json
+import re
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from . import artifacts, claims, decisions, gitio, human, index, memory, profile, status
+from . import artifacts, claims, decisions, gitio, human, index, memory, profile, scan, status
 from .artifacts import Artifact, load_all, load_config, state_root
 from .memory import Event
 
@@ -171,9 +190,11 @@ def resume(root: Path, by: str) -> dict[str, Any]:
     return {"paused": False, "by": by}
 
 
-# ---------- next ----------
+# ---------- next and plan ----------
 
 _PER_TICKET_ORDER = ["08-dependencies", "09-planning", "07-design", "10-implementation", "11-verification", "12-release"]
+_HANDED_OUT = "handed out"      # the `info` note `next` logs under stage `loop` for each story it hands out
+_LANES = ("quick", "hotfix")    # an epic Origin that names a lane; every other epic takes the full pipeline
 
 
 def _resume_at(s: Artifact, last: Event | None) -> str:
@@ -196,14 +217,13 @@ def _resume_at(s: Artifact, last: Event | None) -> str:
     return {"Ready": "10-implementation", "In Progress": "10-implementation"}.get(s.status, "08-dependencies")  # Draft, no history
 
 
-def _last_event(root: Path, story_id: str) -> Event | None:
-    """The last event that moved the story. `info` events record a fact and are skipped."""
-    ev = [e for e in memory.read_events(root, artifact_id=story_id) if e["outcome"] != "info"]
-    return ev[-1] if ev else None
-
-
 def _depends_on(s: Artifact) -> list[str]:
     return artifacts.depends_on(s)
+
+
+def _blast_radius(s: Artifact) -> list[str]:
+    """The story's `Blast-Radius` field: the files and folders the change may touch."""
+    return [x.strip() for x in s.fields.get("Blast-Radius", "").replace(";", ",").split(",") if x.strip()]
 
 
 def _paused_stop(root: Path) -> tuple[int, dict[str, Any]] | None:
@@ -218,13 +238,190 @@ def _require_state(root: Path) -> None:
         raise SystemExit(f"no initialised nu-sdlc/ state root under {Path(root).resolve()} -- run `nu-sdlc init` first")
 
 
+def _handed_out(events: list[Event]) -> list[str]:
+    """The stories `next` handed out in this session, in order: since the last `session started` event
+    (the SessionStart hook logs it), or since the ledger began when there is none."""
+    since = max((i + 1 for i, e in enumerate(events) if e["stage"] == "session" and e["outcome"] == "started"),
+                default=0)
+    out: list[str] = []
+    for e in events[since:]:
+        if (e["stage"] == "loop" and e["agent"] == _ROUTE_AGENT and e["note"] == _HANDED_OUT
+                and e["artifact_id"] not in out):
+            out.append(e["artifact_id"])
+    return out
+
+
+def _facts(root: Path) -> dict[str, Any]:
+    """What `next` and `plan` decide from, each file read once, so the two cannot disagree."""
+    cfg = load_config(root)
+    stories = load_all(root, "story")
+    open_ids: dict[str, list[str]] = {}
+    for d in decisions.load(root):
+        if d["status"] == "open":
+            open_ids.setdefault(d["story"], []).append(d["id"])
+    events = memory.read_events(root)
+    last: dict[str, Event] = {}
+    for e in events:
+        if e["outcome"] != "info":                # an `info` event records a fact; it does not move the story
+            last[e["artifact_id"]] = e
+    try:
+        live = claims.active(root)
+    except SystemExit:                            # an unreadable claims file holds no story here; `next --parallel` reports it
+        live = {}
+    limit = cfg.get("max_stories_per_run", DEFAULT_MAX_STORIES_PER_RUN)
+    handed = _handed_out(events)
+    return {"cfg": cfg, "stories": stories, "by_id": {s.id: s for s in stories}, "open": open_ids,
+            "last": last, "live": live, "handed": handed, "now": time.time(), "reviews": None,
+            "budget": {"stories_handed_out": len(handed), "max_stories_per_run": limit,
+                       "remaining": max(limit - len(handed), 0) if limit else None}}
+
+
+def _why(kind: str, detail: str, human_: bool = True, **extra: Any) -> dict[str, Any]:
+    return {"kind": kind, "detail": detail, "human": human_, **extra}
+
+
+def _stale(f: dict[str, Any], s: Artifact) -> dict[str, Any] | None:
+    """The run of `s` left at `started` longer than `stale_started_minutes`, with nothing after it that
+    moved the story; never while a claim on the story is live."""
+    last = f["last"].get(s.id)
+    if s.id in f["live"] or not last or last["outcome"] != "started":
+        return None
+    secs = f["now"] - memory._epoch(last["ts"])
+    if secs <= f["cfg"]["stale_started_minutes"] * 60:
+        return None
+    return {"stage": last["stage"], "agent": last["agent"], "age_minutes": int(secs // 60)}
+
+
+def _dependency(by_id: dict[str, Artifact], s: Artifact) -> Iterator[dict[str, Any]]:
+    unmet = [d for d in _depends_on(s) if d not in by_id or by_id[d].status != _TERMINAL]
+    if not unmet:
+        return
+    unknown = [d for d in unmet if d not in by_id]
+    gone = [d for d in unmet if d in by_id and by_id[d].status == "Abandoned"]
+    if unknown:
+        yield _why("dependency", f"Depends-On names unknown story {', '.join(unknown)} -- fix with `nu-sdlc depends`", ids=unmet)
+    elif gone:
+        yield _why("dependency", f"depends on an abandoned story {', '.join(gone)} -- a human re-scopes it with "
+                                 "`nu-sdlc depends` or abandons it too", ids=unmet)
+    elif any(by_id[d].status == "Blocked" for d in unmet):
+        yield _why("dependency", f"depends on Blocked {', '.join(unmet)}", ids=unmet)
+    else:
+        yield _why("dependency", f"waiting on {', '.join(unmet)}", False, ids=unmet)
+
+
+def _waits_for(root: Path, f: dict[str, Any], s: Artifact, claimed: dict[str, dict[str, str]]) -> Iterator[dict[str, Any]]:
+    """Why `s` cannot be worked now, in the order `next` reports the first. A `stale-run` comes last
+    and holds nothing: `next` hands the story out to resume inside the stage."""
+    if s.status not in artifacts.STATUSES:
+        yield _why("invalid-status", f"Status {s.status!r} is not valid -- hand-edited? `nu-sdlc gate` reports it; a human fixes the file")
+        return
+    if s.status == "Blocked":
+        yield _why("blocked", "Blocked -- a human resolves the deferred decision, then `nu-sdlc transition <id> <status>` and `nu-sdlc resume` if paused")
+    if s.id in f["open"]:
+        yield _why("decision", "open decision -- `nu-sdlc decision list` / `nu-sdlc decision resolve`", decisions=f["open"][s.id])
+    if (ep := s.fields.get("Epic")) in f["open"]:
+        yield _why("decision", f"open decision on its epic {ep} -- `nu-sdlc decision list`", decisions=f["open"][ep])
+    yield from _dependency(f["by_id"], s)
+    last = f["last"].get(s.id)
+    if s.status == "Verified":
+        if f["reviews"] is None:                  # read on the first Verified story only
+            f["reviews"], f["security"] = status.reviews_by_story(root), status.security_reviewed(root)
+        problems = status.problems(root, s, "Done", reviews=f["reviews"], open_decisions=set(f["open"]),
+                                   security=f["security"])
+        if problems and all("Operator-Signoff" in p_ for p_ in problems):
+            yield _why("signoff", f"hard-gate: needs `nu-sdlc signoff {s.id} --by <name>` from a human")
+    if (s.status == "Verified" and last and last["stage"] == "12-release"
+            and last["outcome"] == "deferred" and last["note"].startswith("pr:")
+            and profile.effective(root)["integration"] == "pr"):
+        branch = s.fields.get("Branch", "")
+        pushed = gitio.out(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}")
+        if s.fields.get("PR") and pushed and pushed != gitio.branch_tip(root, branch):
+            why = f"pull request open, new commits not pushed -- a human runs `nu-sdlc pr open {s.id}` again"
+        elif s.fields.get("PR"):
+            why = f"pull request open -- run `nu-sdlc pr sync {s.id}` after a review or the merge"
+        else:
+            why = f"pull request -- a human runs `nu-sdlc pr open {s.id}`"
+        yield _why("pull-request", why)
+    if last and last["stage"] == "11-verification" and last["outcome"] == "deferred":
+        pending = [ac.n for ac in s.acs if (not ac.verify or ac.verify == "manual") and not ac.passed]
+        if pending:
+            yield _why("manual-criterion", f"manual AC{', AC'.join(map(str, pending))} pending -- a human runs "
+                                           f"`nu-sdlc verify mark {s.id} --ac <n> --by <name>`", acs=pending)
+    if s.id in claimed:
+        lease = claimed[s.id]
+        yield _why("claimed", f"claimed by {lease.get('claimant')} until {lease.get('expires')}", False,
+                   holder=lease.get("claimant"), expires=lease.get("expires"))
+    if (stale := _stale(f, s)) is not None:
+        yield _why("stale-run", f"{stale['stage']} started {stale['age_minutes']} min ago by {stale['agent']} and "
+                                "nothing came after: the run died; `next` hands the story out to resume it", False, **stale)
+
+
+def _holds(reasons: list[dict[str, Any]]) -> bool:
+    return any(r["kind"] != "stale-run" for r in reasons)
+
+
+def _rows(root: Path, f: dict[str, Any], claimed: dict[str, dict[str, str]], *,
+          every_reason: bool) -> Iterator[tuple[Artifact, list[dict[str, Any]]]]:
+    """Each story that is not Done or Abandoned, with what holds it, in the order `next` hands stories
+    out. `next` takes the reasons up to the first that holds; `plan` takes every one. The session
+    budget is spent here in that order: once it is spent, a story `next` has not handed out in this
+    session waits for a new session."""
+    left = f["budget"]["remaining"]
+    pz = paused(root) if every_reason else None   # `next` stops before the scan when paused
+    for s in f["stories"]:  # load_all sorts by filename, and ids are time-sortable
+        if s.status in artifacts.CLOSED:
+            continue
+        reasons: list[dict[str, Any]] = []
+        if pz:
+            reasons.append(_why("paused", f"paused by {pz.get('by')} since {pz.get('ts')} -- a human runs `nu-sdlc resume`"))
+        for r in _waits_for(root, f, s, claimed):
+            reasons.append(r)
+            if not every_reason and r["kind"] != "stale-run":
+                break
+        if not _holds(reasons) and s.id not in f["handed"] and left is not None:
+            if left == 0:
+                b = f["budget"]
+                reasons.append(_why("session-limit", f"{b['stories_handed_out']} stories handed out in this session, the "
+                                                     f"limit is {b['max_stories_per_run']} -- a new session goes on", False))
+            else:
+                left -= 1
+        yield s, reasons
+
+
+def _work_row(f: dict[str, Any], s: Artifact, reasons: list[dict[str, Any]]) -> dict[str, Any]:
+    last = f["last"].get(s.id)
+    row = {
+        "action": "work",
+        "story": s.id,
+        "title": s.title,
+        "status": s.status,
+        "tier": s.tier or f["cfg"]["tier_default"],
+        "epic": s.fields.get("Epic", ""),
+        "resume_at": _resume_at(s, last),
+        "last_event": ({"stage": last["stage"], "outcome": last["outcome"], "ts": last["ts"], "note": last["note"]} if last else None),
+        "max_stories_per_run": f["budget"]["max_stories_per_run"],
+    }
+    stale = next((r for r in reasons if r["kind"] == "stale-run"), None)
+    if stale:
+        row.update(stale=True, age_minutes=stale["age_minutes"])
+    return row
+
+
+def _hand_out(root: Path, story_ids: list[str]) -> None:
+    for sid in story_ids:
+        memory.log_event(root, "loop", _ROUTE_AGENT, sid, "info", note=_HANDED_OUT)
+
+
 def next_story(root: Path) -> tuple[int, dict[str, Any]]:
     """See module docstring for the contract."""
     _require_state(root)
     if (stop := _paused_stop(root)) is not None:
         return stop
-    work, stop = _scan(root, 1, {})
-    return (EXIT_WORK, work[0]) if work else stop
+    work, stop, fresh = _scan(root, 1, {})
+    if not work:
+        return stop
+    _hand_out(root, fresh)
+    return EXIT_WORK, work[0]
 
 
 def next_stories(root: Path, n: int, claimant: str) -> tuple[int, dict[str, Any]]:
@@ -242,120 +439,223 @@ def next_stories(root: Path, n: int, claimant: str) -> tuple[int, dict[str, Any]
     with claims.locked(root):
         # a claimant gets its own claimed stories again (a restart resumes them) and the lease is renewed
         others = {k: v for k, v in claims.active(root).items() if v.get("claimant") != claimant}
-        work, stop = _scan(root, n, others)
+        work, stop, fresh = _scan(root, n, others)
         if not work:
             return stop
         leases = claims.add(root, [w["story"] for w in work], claimant)
+    _hand_out(root, fresh)
     return EXIT_WORK, {"action": "work", "claimant": claimant,
                        "stories": [{**w, "claim_expires": leases[w["story"]]["expires"]} for w in work]}
 
 
-def _scan(root: Path, limit: int, claimed: dict[str, dict[str, str]]) -> tuple[list[dict[str, Any]], tuple[int, dict[str, Any]]]:
-    """The first `limit` workable stories that are not in `claimed`, and the stop result
-    to return when there is none."""
-    cfg = load_config(root)
-    stories = load_all(root, "story")
-    by_id = {s.id: s for s in stories}
-    open_decisions = decisions.open_story_ids(root)       # one read, not one per story; holds epic ids too
+def _scan(root: Path, limit: int, claimed: dict[str, dict[str, str]]) -> tuple[list[dict[str, Any]], tuple[int, dict[str, Any]], list[str]]:
+    """The first `limit` workable stories that are not in `claimed`, the stop result to return when
+    there is none, and the ids among them not yet handed out in this session."""
+    f = _facts(root)
     # an epic's open decision and a story file that cannot be read both wait for a human
     awaiting: list[dict[str, str]] = [
         {"epic": e.id, "why": "open decision on the epic -- `nu-sdlc decision list`; its stories wait for the answer"}
-        for e in load_all(root, "epic") if e.id in open_decisions]
+        for e in load_all(root, "epic") if e.id in f["open"]]
     awaiting += [{"story": p.name, "why": "cannot be parsed -- a human fixes the file; `nu-sdlc gate` reports it"}
                  for p in artifacts.unparsable(root, "story")]
-    if not stories and not awaiting:
-        return [], (EXIT_ALL_DONE, {"action": "stop", "reason": "no-stories"})
+    if not f["stories"] and not awaiting:
+        return [], (EXIT_ALL_DONE, {"action": "stop", "reason": "no-stories"}), []
 
     work: list[dict[str, Any]] = []
     held: dict[str, dict[str, str]] = {}
+    limited: list[str] = []
     waiting_on_deps: list[dict[str, str]] = []
-    reviews: dict[str, list[Artifact]] | None = None      # read on the first Verified story only
-    for s in stories:  # load_all sorts by filename, and ids are time-sortable
-        if s.status == _TERMINAL:
-            continue
-        if s.status not in artifacts.STATUSES:
-            awaiting.append({"story": s.id, "why": f"Status {s.status!r} is not valid -- hand-edited? `nu-sdlc gate` reports it; a human fixes the file"})
-            continue
-        if s.status == "Blocked":
-            awaiting.append({"story": s.id, "why": "Blocked -- a human resolves the deferred decision, then `nu-sdlc transition <id> <status>` and `nu-sdlc resume` if paused"})
-            continue
-        if s.id in open_decisions:
-            awaiting.append({"story": s.id, "why": "open decision -- `nu-sdlc decision list` / `nu-sdlc decision resolve`"})
-            continue
-        if s.fields.get("Epic") in open_decisions:
-            awaiting.append({"story": s.id, "why": f"open decision on its epic {s.fields['Epic']} -- `nu-sdlc decision list`"})
-            continue
-        unmet = [d for d in _depends_on(s) if d not in by_id or by_id[d].status != _TERMINAL]
-        if unmet:
-            unknown = [d for d in unmet if d not in by_id]
-            if unknown:
-                awaiting.append({"story": s.id, "why": f"Depends-On names unknown story {', '.join(unknown)} -- fix with `nu-sdlc depends`"})
-            elif any(by_id[d].status == "Blocked" for d in unmet):
-                awaiting.append({"story": s.id, "why": f"depends on Blocked {', '.join(unmet)}"})
-            else:
-                waiting_on_deps.append({"story": s.id, "why": f"waiting on {', '.join(unmet)}"})
-            continue
-        last = _last_event(root, s.id)
-        if s.status == "Verified":
-            if reviews is None:
-                reviews = status.reviews_by_story(root)
-            problems = status.problems(root, s, "Done", reviews=reviews, open_decisions=open_decisions)
-            if problems and all("Operator-Signoff" in p_ for p_ in problems):
-                awaiting.append({"story": s.id, "why": f"hard-gate: needs `nu-sdlc signoff {s.id} --by <name>` from a human"})
-                continue
-        if (s.status == "Verified" and last and last["stage"] == "12-release"
-                and last["outcome"] == "deferred" and last["note"].startswith("pr:")
-                and profile.effective(root)["integration"] == "pr"):
-            branch = s.fields.get("Branch", "")
-            pushed = gitio.out(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}")
-            if s.fields.get("PR") and pushed and pushed != gitio.branch_tip(root, branch):
-                why = f"pull request open, new commits not pushed -- a human runs `nu-sdlc pr open {s.id}` again"
-            elif s.fields.get("PR"):
-                why = f"pull request open -- run `nu-sdlc pr sync {s.id}` after a review or the merge"
-            else:
-                why = f"pull request -- a human runs `nu-sdlc pr open {s.id}`"
-            awaiting.append({"story": s.id, "why": why})
-            continue
-        if last and last["stage"] == "11-verification" and last["outcome"] == "deferred":
-            pending = [str(ac.n) for ac in s.acs if (not ac.verify or ac.verify == "manual") and not ac.passed]
-            if pending:
-                awaiting.append({"story": s.id, "why": f"manual AC{', AC'.join(pending)} pending -- a human runs `nu-sdlc verify mark {s.id} --ac <n> --by <name>`"})
-                continue
-        if s.id in claimed:
+    for s, reasons in _rows(root, f, claimed, every_reason=False):
+        hold = next((r for r in reasons if r["kind"] != "stale-run"), None)
+        if hold is None:
+            work.append(_work_row(f, s, reasons))
+            if len(work) >= limit:
+                break
+        elif hold["kind"] == "claimed":
             held[s.id] = claimed[s.id]
-            continue
-        work.append({
-            "action": "work",
-            "story": s.id,
-            "title": s.title,
-            "status": s.status,
-            "tier": s.tier or cfg["tier_default"],
-            "epic": s.fields.get("Epic", ""),
-            "resume_at": _resume_at(s, last),
-            "last_event": ({"stage": last["stage"], "outcome": last["outcome"], "ts": last["ts"], "note": last["note"]} if last else None),
-            "max_stories_per_run": cfg.get("max_stories_per_run", DEFAULT_MAX_STORIES_PER_RUN),
-        })
-        if len(work) >= limit:
-            break
+        elif hold["kind"] == "session-limit":
+            limited.append(s.id)
+        elif not hold["human"]:
+            waiting_on_deps.append({"story": s.id, "why": hold["detail"]})
+        else:
+            awaiting.append({"story": s.id, "why": hold["detail"]})
     if work:
-        return work, (EXIT_WORK, work[0])
+        return work, (EXIT_WORK, work[0]), [w["story"] for w in work if w["story"] not in f["handed"]]
+    if limited:
+        b = f["budget"]
+        return [], (EXIT_AWAITING_HUMAN, {"action": "stop", "reason": "session-limit", "stories_handed_out": b["stories_handed_out"],
+                                          "max_stories_per_run": b["max_stories_per_run"]}), []
     if held:
         # work is going on elsewhere; stories waiting on it are not a cycle
-        return [], (EXIT_CLAIMED, {"action": "stop", "reason": "claimed", "claimed": held, "stories": awaiting})
+        return [], (EXIT_CLAIMED, {"action": "stop", "reason": "claimed", "claimed": held, "stories": awaiting}), []
     if waiting_on_deps:
         # nothing workable, yet stories are waiting on each other: a cycle, or deps that can
         # never complete. Never report this as all-done.
         awaiting.extend({"story": w["story"], "why": w["why"] + " -- unresolvable (cycle?); fix with `nu-sdlc depends`"} for w in waiting_on_deps)
     if awaiting:
-        return [], (EXIT_AWAITING_HUMAN, {"action": "stop", "reason": "awaiting-human", "stories": awaiting})
-    return [], (EXIT_ALL_DONE, {"action": "stop", "reason": "all-done"})
+        return [], (EXIT_AWAITING_HUMAN, {"action": "stop", "reason": "awaiting-human", "stories": awaiting}), []
+    return [], (EXIT_ALL_DONE, {"action": "stop", "reason": "all-done"}), []
+
+
+# ---------- plan ----------
+
+def _reach(by_id: dict[str, Artifact], sid: str) -> set[str]:
+    """Every story `sid` depends on, directly or through others."""
+    seen: set[str] = set()
+    stack = list(_depends_on(by_id[sid]))
+    while stack:
+        cur = stack.pop()
+        if cur in seen or cur not in by_id:
+            continue
+        seen.add(cur)
+        stack.extend(_depends_on(by_id[cur]))
+    return seen
+
+
+def _overlap(a: list[str], b: list[str]) -> bool:
+    """Two blast radii overlap on a shared path, or on a folder and a path inside it."""
+    def inside(x: str, y: str) -> bool:
+        return x == y or y.startswith(x.rstrip("/") + "/")
+    return any(inside(x, y) or inside(y, x) for x in a for y in b)
+
+
+def _parallel_groups(by_id: dict[str, Artifact], ready: list[str]) -> list[list[str]]:
+    """Greedy first-fit in `ready` order: a story joins the first group where no member depends on it
+    or it on them, and no blast radius overlaps. Unknown is not safe: a story with no blast radius
+    runs alone."""
+    radius = {sid: _blast_radius(by_id[sid]) for sid in ready}
+    reach = {sid: _reach(by_id, sid) for sid in ready}
+    groups: list[list[str]] = []
+    for sid in ready:
+        home = None
+        if radius[sid]:
+            home = next((g for g in groups if all(radius[o] and not _overlap(radius[sid], radius[o])
+                                                  and o not in reach[sid] and sid not in reach[o] for o in g)), None)
+        if home is None:
+            groups.append([sid])
+        else:
+            home.append(sid)
+    return groups
+
+
+def _human_entries(s: Artifact, r: dict[str, Any]) -> list[str]:
+    """What a reason asks of a human, as `plan` lists it. Decisions are listed from the decisions file."""
+    kind = r["kind"]
+    if kind == "signoff":
+        return [f"sign-off of {s.id}"]
+    if kind == "pull-request":
+        return [f"pull request of {s.id}"]
+    if kind == "manual-criterion":
+        return [f"manual criterion {s.id} AC{n}" for n in r["acs"]]
+    if kind == "blocked":
+        return [f"unblock {s.id}"]
+    if kind == "invalid-status":
+        return [f"fix the Status of {s.id}"]
+    if kind == "dependency" and r["human"]:
+        return [f"{s.id}: {r['detail']}"]
+    return []
+
+
+def plan(root: Path, epic: str | None = None) -> dict[str, Any]:
+    """What can run now, what waits and why, what may run together, what waits for a human, and the
+    session budget; for the repo or one epic. Derived from the same facts as `next` on every call,
+    never stored, and nothing is written."""
+    _require_state(root)
+    if epic is not None and artifacts.find(root, epic).kind != "epic":
+        raise SystemExit(f"{epic} is not an epic; `plan --epic` takes an EP-id")
+    f = _facts(root)
+    owners = {r["stage"]: (r.get("agent") or "").split(" ")[0] for r in load_registry(root).get("stages") or []}
+    lanes = {e.id: e.fields.get("Origin") for e in load_all(root, "epic")}
+    rows: list[dict[str, Any]] = []
+    humans: list[tuple[str, str]] = []                      # (epic, entry), filtered by epic at the end
+    ready: list[str] = []
+    waiting = holding_elsewhere = False
+    for s, reasons in _rows(root, f, f["live"], every_reason=True):
+        ep = s.fields.get("Epic", "")
+        stage = _resume_at(s, f["last"].get(s.id))
+        rows.append({"id": s.id, "title": s.title, "epic": ep, "lane": lanes.get(ep) if lanes.get(ep) in _LANES else "full",
+                     "status": s.status, "tier": s.tier or f["cfg"]["tier_default"], "stage": stage,
+                     "agent": owners.get(stage, ""), "depends_on": _depends_on(s), "blast_radius": _blast_radius(s),
+                     "waits_for": reasons})
+        if not _holds(reasons):
+            ready.append(s.id)
+        holding_elsewhere |= any(r["kind"] in ("claimed", "session-limit") for r in reasons)
+        waiting |= any(r["kind"] == "dependency" and not r["human"] for r in reasons)
+        humans += [(ep, h) for r in reasons for h in _human_entries(s, r)]
+    if waiting and not ready and not holding_elsewhere:     # as `next`: nothing can move, so a cycle
+        humans += [(r["epic"], f"{r['id']}: {w['detail']} -- unresolvable (cycle?); fix with `nu-sdlc depends`")
+                   for r in rows for w in r["waits_for"] if w["kind"] == "dependency" and not w["human"]]
+    if (pz := paused(root)) is not None:
+        humans.append(("", f"resume: paused by {pz.get('by')} since {pz.get('ts')}"))
+    by_id = f["by_id"]
+    for target, ids in f["open"].items():
+        if target in by_id and by_id[target].status == "Abandoned":
+            continue                                        # it holds nothing: the story is closed
+        owner = by_id[target].fields.get("Epic", "") if target in by_id else target
+        humans += [(owner, f"decision {d}") for d in ids]
+    humans += [("", f"cannot parse {p.name}") for p in artifacts.unparsable(root, "story")]
+    if epic is not None:
+        rows = [r for r in rows if r["epic"] == epic]
+        ready = [sid for sid in ready if by_id[sid].fields.get("Epic") == epic]
+        humans = [(e, h) for e, h in humans if e in (epic, "")]
+    return {"state": status.completion(root, epic), "stories": rows, "ready": ready,
+            "parallel_groups": _parallel_groups(by_id, ready), "humans": [h for _, h in humans],
+            "budget": f["budget"]}
+
+
+def stale_runs(root: Path) -> list[dict[str, Any]]:
+    """Each open story whose last stage was left at `started` too long ago (`nu-sdlc status` prints them)."""
+    f = _facts(root)
+    return [{"story": s.id, **st} for s in f["stories"]
+            if s.status not in artifacts.CLOSED and (st := _stale(f, s)) is not None]
+
+
+# ---------- agents ----------
+
+_AGENT_NAME = re.compile(r"\bnu-[a-z0-9-]+")
+
+
+def agents(root: Path) -> list[dict[str, Any]]:
+    """One row per agent file (`agents/`, else `.claude/agents/`), its frontmatter joined at call time
+    with the stage registry and the seat table. Nothing is copied or stored."""
+    reg = load_registry(root)
+    seats = load_seats(root)
+    routing = reg.get("specialist_routing") or {}
+    out = []
+    for p in sorted(scan._agents_dir(Path(root)).glob("nu-*.md")):
+        fm, _ = scan._parse_frontmatter(p.read_text(encoding="utf-8"))
+        name = str(fm.get("name") or p.stem)
+        tools = scan._tool_names(fm)
+        turns = str(fm.get("maxTurns") or "")
+        routed = [st for st, lst in routing.items() if name in (x.split(" ")[0] for x in lst)]
+        out.append({
+            "name": name,
+            "description": fm.get("description") or "",
+            "tools": [str(t) for t in fm.get("tools") or []],
+            "skills": [str(x) for x in fm.get("skills") or []],
+            "model": fm.get("model") or "",
+            "max_turns": int(turns) if turns.isdigit() else None,
+            "seat": next((seat for seat, members in seats.items() if name in members), None),
+            "stages": [r["stage"] for r in reg.get("stages") or []
+                       if name in _AGENT_NAME.findall(r.get("agent") or "") or r["stage"] in routed],
+            "workflows": [k for k, w in (reg.get("workflows") or {}).items()
+                          if name == w.get("agent") or name in (w.get("specialists") or [])],
+            "routed_for": routed,
+            "on_fail_for": [k for k, t in (reg.get("triggers") or {}).items() if name in t.values()],
+            "can_write": bool(tools & {"Write", "Edit"}),
+            "can_run": "Bash" in tools,
+            "may_spawn": scan._agent_specifiers(fm),
+        })
+    return out
 
 
 # ---------- route ----------
 
 def route_failure(root: Path, stage: str, story_id: str, note: str = "") -> dict[str, Any]:
     """Records the failure, then: retry with triggers[stage].on_fail while
-    attempts <= max_retries; otherwise Blocked + a deferred decision."""
+    attempts <= max_retries; otherwise Blocked + a deferred decision. Before the last retry of a
+    stage with 2 or more, a trigger's `reassess` agent diagnoses first, then `then` retries; a
+    reassess is not an extra attempt."""
     story = artifacts.find(root, story_id)
     trig = trigger_for(load_registry(root), stage)
     events = memory.read_events(root, stage=stage, artifact_id=story_id)
@@ -365,9 +665,13 @@ def route_failure(root: Path, stage: str, story_id: str, note: str = "") -> dict
                  and e["note"].startswith(_EXHAUSTED)), default=0)
     attempt = sum(1 for e in events[since:] if e["outcome"] == "fail") + 1
     memory.log_event(root, stage, trig.get("on_fail", "orchestrator"), story_id, "fail", note=note)
-    if attempt <= int(trig.get("max_retries", DEFAULT_MAX_RETRIES)):
-        return {"action": "retry", "stage": stage, "story": story_id, "agent": trig.get("on_fail"),
-                "attempt": attempt, "max_retries": trig.get("max_retries", DEFAULT_MAX_RETRIES)}
+    max_retries = int(trig.get("max_retries", DEFAULT_MAX_RETRIES))
+    if attempt <= max_retries:
+        out = {"action": "retry", "stage": stage, "story": story_id, "agent": trig.get("on_fail"),
+               "attempt": attempt, "max_retries": trig.get("max_retries", DEFAULT_MAX_RETRIES)}
+        if attempt == max_retries >= 2 and trig.get("reassess"):
+            out = {**out, "action": "reassess", "agent": trig["reassess"], "then": trig.get("on_fail")}
+        return out
     errs: list[str] = []
     if story.kind != "story":
         state = f"{story.kind} (not transitioned; decision deferred)"

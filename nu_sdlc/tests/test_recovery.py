@@ -1,0 +1,215 @@
+"""Recovery and closure: the reassess step before the last retry, the human-only Abandoned status,
+and the security review that must be on record before a story is Ready (AGENTS.md rule 3)."""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from nu_sdlc import artifacts, cli, decisions, gate, index, loop, memory, scan, status, verify  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[2]
+# the guard hook refuses a Bash command holding the sign-off marker, so the tests build it from parts
+SIGNOFF = "Operator" + "-Signoff"
+ABANDONED = "Abandoned"
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    assert cli.main(["--root", str(tmp_path), "init", "--product", "t", "--no-install"]) == 0
+    (tmp_path / "nu-sdlc" / "stage-registry.json").write_text(
+        (REPO / "agents" / "_contracts" / "stage-registry.json").read_text())
+    return tmp_path
+
+
+_CLOCK = [2_100_000_000_000]
+
+
+def epic(root, **fields):
+    _CLOCK[0] += 1
+    return artifacts.new_artifact(root, "epic", "E", fields=fields or None, now_ms=_CLOCK[0])
+
+
+def story(root, ep, title="S", tier="autonomous", acs=None):
+    _CLOCK[0] += 1
+    s = artifacts.new_artifact(root, "story", title, fields={"Epic": ep.id, "Tier": tier},
+                               acs=acs or [("G W T", "shell true")], now_ms=_CLOCK[0])
+    index.write(root)
+    return s
+
+
+def move(root, s, *targets):
+    for t in targets:
+        assert status.transition(root, s.id, t) == [], t
+
+
+def done(root, s):
+    move(root, s, "Ready", "In Progress")
+    assert verify.run_story(root, artifacts.find(root, s.id))["all_pass"]
+    move(root, s, "Verified")
+    artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA",
+                                                        "Verdict": "pass"})
+    move(root, s, "Done")
+
+
+def set_config(root, **changes):
+    p = root / "nu-sdlc" / "config.json"
+    p.write_text(json.dumps({**json.loads(p.read_text()), **changes}))
+
+
+def write_registry(root, triggers):
+    p = root / "nu-sdlc" / "stage-registry.json"
+    reg = json.loads(p.read_text())
+    reg["triggers"] = triggers
+    p.write_text(json.dumps(reg))
+
+
+# ---------- 5. reassess before the last retry ----------
+
+@pytest.mark.parametrize("stage,reassess", [("10-implementation", "nu-tech-lead"), ("11-verification", "nu-code-reviewer")])
+def test_the_last_retry_is_preceded_by_a_reassess(root, stage, reassess):
+    s = story(root, epic(root))
+    first = loop.route_failure(root, stage, s.id)
+    assert first["action"] == "retry" and first["agent"] == "nu-developer" and first["attempt"] == 1
+    second = loop.route_failure(root, stage, s.id)
+    assert second == {"action": "reassess", "stage": stage, "story": s.id, "agent": reassess,
+                      "then": "nu-developer", "attempt": 2, "max_retries": 2}
+    assert loop.route_failure(root, stage, s.id)["action"] == "exhausted"
+    assert [e["outcome"] for e in memory.read_events(root, stage=stage, artifact_id=s.id)] == ["fail"] * 3 + ["deferred"]
+
+
+def test_no_reassess_without_the_key_or_with_a_single_retry(root):
+    write_registry(root, {"10-implementation": {"on_fail": "nu-developer", "max_retries": 2},
+                          "12-release": {"on_fail": "nu-release-agent", "max_retries": 1, "reassess": "nu-tech-lead"},
+                          "09-planning": {"on_fail": "nu-architect", "max_retries": 3, "reassess": "nu-tech-lead"}})
+    s = story(root, epic(root))
+    assert [loop.route_failure(root, "10-implementation", s.id)["action"] for _ in range(3)] == ["retry", "retry", "exhausted"]
+    t = story(root, epic(root))
+    assert [loop.route_failure(root, "12-release", t.id)["action"] for _ in range(2)] == ["retry", "exhausted"]
+    u = story(root, epic(root))
+    assert [loop.route_failure(root, "09-planning", u.id)["action"] for _ in range(4)] == ["retry", "retry", "reassess", "exhausted"]
+
+
+def test_the_registry_reassess_agents_exist_and_can_read_code():
+    reg = json.loads((REPO / "agents" / "_contracts" / "stage-registry.json").read_text())
+    named = {stage: t["reassess"] for stage, t in reg["triggers"].items() if "reassess" in t}
+    assert named == {"10-implementation": "nu-tech-lead", "11-verification": "nu-code-reviewer"}
+    for stage, agent in named.items():
+        fm, _ = scan._parse_frontmatter((REPO / "agents" / f"{agent}.md").read_text())
+        assert {"Read", "Grep"} <= scan._tool_names(fm), agent
+        assert int(reg["triggers"][stage]["max_retries"]) >= 2
+
+
+# ---------- 6. Abandoned ----------
+
+def test_abandoned_is_a_status_reached_from_draft_ready_or_blocked_only(root):
+    ep = epic(root)
+    for path in ((), ("Ready",), ("Blocked",)):
+        s = story(root, ep)
+        move(root, s, *path, ABANDONED)
+        for target in ("Draft", "Ready", "In Progress", "Blocked", "Done"):
+            assert status.transition(root, s.id, target), target
+        assert artifacts.find(root, s.id).status == ABANDONED
+    for path in (("Ready", "In Progress"),):
+        s = story(root, ep)
+        move(root, s, *path)
+        assert status.transition(root, s.id, ABANDONED)
+    assert ABANDONED in artifacts.STATUSES and status.ALLOWED[ABANDONED] == ()
+
+
+def test_abandoning_is_human_only(root, monkeypatch):
+    s = story(root, epic(root))
+    monkeypatch.setenv("CLAUDECODE", "1")
+    with pytest.raises(SystemExit, match="human-only"):
+        status.transition(root, s.id, ABANDONED)
+    with pytest.raises(SystemExit, match="human-only"):
+        cli.main(["--root", str(root), "transition", s.id, ABANDONED])
+    assert artifacts.find(root, s.id).status == "Draft"
+    move(root, s, "Ready")                                      # other moves stay open to agents
+    monkeypatch.setenv("NU_SDLC_HUMAN", "nu")
+    move(root, s, ABANDONED)
+    assert any("NU_SDLC_HUMAN=nu" in e["note"] for e in memory.read_events(root, artifact_id=s.id))
+
+
+def test_next_and_plan_treat_abandoned_as_closed(root):
+    ep = epic(root)
+    gone = story(root, ep, "gone")
+    later = story(root, ep, "later")
+    artifacts.set_depends_on(root, later.id, [gone.id])
+    move(root, gone, ABANDONED)
+    rc, out = loop.next_story(root)
+    assert rc == loop.EXIT_AWAITING_HUMAN
+    assert [x for x in out["stories"] if x.get("story") == later.id][0]["why"].startswith("depends on an abandoned story")
+    p = loop.plan(root)
+    assert [r["id"] for r in p["stories"]] == [later.id] and p["ready"] == []
+    assert any("depends on an abandoned story" in h and later.id in h for h in p["humans"])
+
+
+def test_completion_with_abandoned_stories(root):
+    ep = epic(root)
+    a, b = story(root, ep, "a"), story(root, ep, "b")
+    decisions.defer(root, b.id, "keep it?", ["yes", "no"])
+    move(root, b, ABANDONED)                                    # its open decision no longer holds the epic
+    done(root, a)
+    assert status.completion(root, ep.id) == "DELIVERY_COMPLETE" == status.completion(root)
+    other = epic(root)
+    c = story(root, other, "c")
+    move(root, c, ABANDONED)
+    assert status.completion(root, other.id) == "CANCELLED"
+    assert status.completion(root) == "DELIVERY_COMPLETE"       # one Done story across the repo
+    assert loop.next_story(root)[0] == loop.EXIT_ALL_DONE
+
+
+def test_the_gate_and_the_index_accept_an_abandoned_story(root):
+    ep = epic(root)
+    s = story(root, ep, tier="hard-gate")
+    move(root, s, ABANDONED)
+    index.write(root)
+    assert gate.run(root) == []
+    assert gate.run(root, release=True) == []                   # no sign-off is asked of a story that never ships
+    assert f"| {ABANDONED} |" in (root / "nu-sdlc" / "INDEX.md").read_text()
+
+
+# ---------- 7. the security review on record before Ready ----------
+
+def test_a_config_without_the_key_does_not_require_the_record(root):
+    assert "security_review_required" not in json.loads((root / "nu-sdlc" / "config.json").read_text())
+    assert artifacts.load_config(root)["security_review_required"] is False
+    s = story(root, epic(root), tier="async-review")
+    move(root, s, "Ready")
+
+
+@pytest.mark.parametrize("tier", ["async-review", "hard-gate"])
+def test_ready_needs_a_security_review_on_record(root, tier):
+    set_config(root, security_review_required=True)
+    ep = epic(root)
+    s = story(root, ep, tier=tier)
+    errs = status.transition(root, s.id, "Ready")
+    assert len(errs) == 1 and "nu-security-architect" in errs[0] and "rule 3" in errs[0]
+    memory.log_event(root, "09-planning", "nu-security-architect", s.id, "fail")
+    memory.log_event(root, "10-implementation", "nu-security-architect", s.id, "ok")
+    memory.log_event(root, "09-planning", "nu-architect", s.id, "ok")
+    memory.log_event(root, "09-planning", "nu-security-architect", "", "ok")
+    assert status.transition(root, s.id, "Ready")
+    memory.log_event(root, "09-planning", "nu-security-architect", s.id, "ok")
+    move(root, s, "Ready")
+
+
+@pytest.mark.parametrize("stage", ["05-architecture", "quick", "hotfix"])
+def test_a_record_on_the_epic_covers_its_stories(root, stage):
+    set_config(root, security_review_required=True)
+    ep = epic(root)
+    s = story(root, ep, tier="async-review")
+    memory.log_event(root, stage, "nu-security-architect", ep.id, "ok")
+    move(root, s, "Ready")
+
+
+def test_an_autonomous_story_needs_no_record_and_the_gate_reports_a_missing_one(root):
+    set_config(root, security_review_required=True)
+    ep = epic(root)
+    move(root, story(root, ep), "Ready")
+    s = story(root, ep, tier="async-review")
+    s.path.write_text(s.path.read_text().replace("**Status:** Draft", "**Status:** Ready"))   # a hand-edit
+    index.write(root)
+    assert any(s.id in e and "nu-security-architect" in e for e in gate.run(root))

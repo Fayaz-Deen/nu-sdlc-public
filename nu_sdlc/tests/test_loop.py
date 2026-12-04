@@ -112,8 +112,9 @@ def test_pause_and_resume(root, epic):
     assert rc == loop.EXIT_PAUSED and out["by"] == "nu"
     loop.resume(root, "nu")
     assert nxt(root)[0] == loop.EXIT_WORK
-    kinds = [e["outcome"] for e in memory.read_events(root, stage="loop")]
-    assert kinds == ["deferred", "ok"]
+    events = memory.read_events(root, stage="loop")
+    assert [e["outcome"] for e in events] == ["deferred", "ok", "info"]      # pause, resume, `next` handing out
+    assert events[-1]["note"] == "handed out" and events[-1]["agent"] == "nu-sdlc"
 
 
 def test_cli_next_exit_codes(root, epic, capsys):
@@ -150,7 +151,8 @@ def test_route_retries_then_exhausts_into_blocked_and_decision(root, epic):
     r1 = loop.route_failure(root, "11-verification", s.id, note="AC1 failed")
     assert r1["action"] == "retry" and r1["agent"] == "nu-developer" and r1["attempt"] == 1
     r2 = loop.route_failure(root, "11-verification", s.id)
-    assert r2["action"] == "retry" and r2["attempt"] == 2          # max_retries 2 for verification
+    assert r2["action"] == "reassess" and r2["attempt"] == 2       # max_retries 2 for verification: the last retry
+    assert r2["agent"] == "nu-code-reviewer" and r2["then"] == "nu-developer"   # is diagnosed first
     r3 = loop.route_failure(root, "11-verification", s.id)
     assert r3["action"] == "exhausted" and r3["status"] == "Blocked" and r3["transition_errors"] == []
     assert artifacts.find(root, s.id).status == "Blocked"

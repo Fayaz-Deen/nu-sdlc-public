@@ -25,7 +25,8 @@ STATE_DIR = "nu-sdlc"
 KIND_DIRS = {"epic": "epics", "story": "stories", "review": "reviews"}
 _PREFIX = {"epic": "EP", "story": "US", "review": "RV"}
 TIERS = ("autonomous", "async-review", "hard-gate")
-STATUSES = ("Draft", "Ready", "In Progress", "Verified", "Done", "Blocked")
+STATUSES = ("Draft", "Ready", "In Progress", "Verified", "Done", "Blocked", "Abandoned")
+CLOSED = ("Done", "Abandoned")             # nothing waits on a closed story; Abandoned is set by a human only
 SHORT_PATH_ORIGINS = ("hotfix", "quick")   # epics that skip the interview and the planning stages
 QUICK_STORY_CAP = 3
 
@@ -70,6 +71,10 @@ def load_config(root: Path) -> dict:
                             "*crypto*", "*secret*", "*pii*", "*personal*data*", "*.pem", "*.key"],
         "not_quick_paths": ["*migration*", "*schema*", "*.tf", "dockerfile*", "docker-compose*", "k8s", "helm",
                             ".github/workflows/*", "openapi*", "*.proto", "*.graphql"],
+        "stale_started_minutes": 120,      # a stage `started` this long ago with nothing after it: the run died
+        # AGENTS.md rule 3 as a check (status.problems); off unless the config sets it. `nu-sdlc init`
+        # writes true once the stage prompts and the eval setups log the record
+        "security_review_required": False,
     }
     p = state_root(root) / "config.json"
     if p.exists():
@@ -77,8 +82,11 @@ def load_config(root: Path) -> dict:
     if cfg["tier_default"] not in TIERS:
         raise SystemExit(f"config error: tier_default {cfg['tier_default']!r} not in {TIERS}")
     m = cfg.get("max_stories_per_run", 20)
-    if not isinstance(m, int) or isinstance(m, bool) or m < 1:
-        raise SystemExit(f"config error: max_stories_per_run {m!r} must be a positive integer")
+    if not isinstance(m, int) or isinstance(m, bool) or m < 0:
+        raise SystemExit(f"config error: max_stories_per_run {m!r} must be a whole number, 0 for no limit")
+    st = cfg["stale_started_minutes"]
+    if not isinstance(st, int) or isinstance(st, bool) or st < 1:
+        raise SystemExit(f"config error: stale_started_minutes {st!r} must be a positive whole number of minutes")
     if not isinstance(cfg.get("operator_signoff_for", []), list):
         raise SystemExit("config error: operator_signoff_for must be a list of tiers")
     return cfg

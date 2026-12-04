@@ -157,6 +157,25 @@ def test_human_only_cli_blocked_for_agents(cmd):
 
 
 @pytest.mark.parametrize("cmd", [
+    "nu-sdlc transition US-ABCDEFGHIJKL Abandoned",
+    "python3 -m nu_sdlc --root /w/product transition US-ABCDEFGHIJKL 'Abandoned'",
+    'cd /w/product && python3 -m nu_sdlc.cli transition US-ABCDEFGHIJKL "Abandoned"',
+])
+def test_abandoning_a_story_is_human_only(cmd):
+    rc, reason = bash(cmd)
+    assert rc == 2 and "Human-only" in reason and "Abandoned" in reason
+
+
+@pytest.mark.parametrize("cmd", [
+    "python3 -m nu_sdlc transition US-ABCDEFGHIJKL Ready",
+    "nu-sdlc transition US-ABCDEFGHIJKL Blocked",
+    "python3 -m nu_sdlc next",
+])
+def test_other_transitions_stay_with_the_agent(cmd):
+    assert bash(cmd) == (0, "")
+
+
+@pytest.mark.parametrize("cmd", [
     "python3 -m nu_sdlc decision defer US-ABCDEFGHIJKL 'which?' --option a --option b",
     "python3 -m nu_sdlc decision list",
     "python3 -m nu_sdlc next",

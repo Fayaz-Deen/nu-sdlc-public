@@ -4,7 +4,8 @@ Checks: file structure (a file under epics/, stories/ or reviews/ that cannot be
 current status, review independence, and the deterministic scan (agent tool-grant coverage,
 hand-written state lines, secret patterns). `--release` additionally re-executes every Verify: line
 on stories that are Verified/Done, and requires an operator sign-off on EVERY story whose tier needs
-one, regardless of status -- that is the gate for a product release or tag. `--release --story <id>`
+one, regardless of status (an Abandoned story excepted: it never ships) -- that is the gate for a
+product release or tag. `--release --story <id>`
 scopes the re-verify and sign-off check to one story: the per-story release step at Stage 12.
 That form also requires the verify floor to have passed on the story's current commit.
 """
@@ -32,6 +33,7 @@ def run(root: Path, *, release: bool = False, story: str | None = None) -> list[
     # read reviews and decisions once: per-story reads made this quadratic (3 s at 400 stories)
     reviews = status.reviews_by_story(root)
     open_decisions = decisions.open_story_ids(root)
+    security = status.security_reviewed(root) if cfg.get("security_review_required") else set()
     quick = {e.id for e in epic_rows if e.fields.get("Origin") == "quick"}
     fitting = {e for e in quick if interview.fits(root, e)}
     for s in stories:
@@ -44,7 +46,7 @@ def run(root: Path, *, release: bool = False, story: str | None = None) -> list[
             errs.append(f"{s.id}: Tier {s.tier!r} not in {TIERS}")
         if s.fields.get("Epic") not in epics:
             errs.append(f"{s.id}: Epic {s.fields.get('Epic')!r} does not exist")
-        errs += status.problems(root, s, reviews=reviews, open_decisions=open_decisions)
+        errs += status.problems(root, s, reviews=reviews, open_decisions=open_decisions, security=security)
     seats = loop.load_seats(root)
     for r in sorted((r for rs in reviews.values() for r in rs), key=lambda r: r.path):
         if loop.seat_key(seats, r.fields.get("Reviewer", "")) == loop.seat_key(seats, r.fields.get("Author", "")):
@@ -67,6 +69,8 @@ def run(root: Path, *, release: bool = False, story: str | None = None) -> list[
             if not scope:
                 errs.append(f"{story}: no such story")
         for s in scope:
+            if s.status == status.ABANDONED:
+                continue                         # never ships: no re-verify, no sign-off
             if s.status in ("Verified", "Done"):
                 rep = verify.run_story(root, s)
                 if not rep["all_pass"]:

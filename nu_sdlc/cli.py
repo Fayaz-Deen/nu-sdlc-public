@@ -126,6 +126,8 @@ def cmd_status(a) -> int:
     for s in stories:
         v = sum(1 for ac in s.acs if ac.passed)
         print(f"  {s.id}  {s.status:<12} {s.tier or '-':<13} ACs {v}/{len(s.acs)}  {s.title}")
+    for r in loop.stale_runs(root):
+        print(f"  stale run: {r['story']}  {r['stage']} by {r['agent']} started {r['age_minutes']} min ago, nothing after")
     return 0
 
 
@@ -335,6 +337,23 @@ def cmd_next(a) -> int:
     return rc
 
 
+def cmd_plan(a) -> int:
+    _p(loop.plan(Path(a.root), a.epic))
+    return 0
+
+
+def cmd_agents(a) -> int:
+    rows = loop.agents(Path(a.root))
+    if a.agent is None:
+        _p(rows)
+        return 0
+    row = next((r for r in rows if r["name"] == a.agent), None)
+    if row is None:
+        raise SystemExit(f"no agent {a.agent!r}; the agents are: {', '.join(r['name'] for r in rows) or 'none'}")
+    _p(row)
+    return 0
+
+
 def cmd_release_claim(a) -> int:
     # without --claimant the lease is freed whoever holds it: a human clearing a crashed worker's claim
     _p({"story": a.story, "released": claims.release(Path(a.root), a.story, a.claimant or None)})
@@ -409,7 +428,7 @@ def build() -> argparse.ArgumentParser:
 
     p = sp.add_parser("index", help="regenerate INDEX.md from the files"); p.add_argument("--check", action="store_true"); p.set_defaults(f=cmd_index)
     p = sp.add_parser("status", help="one-screen summary"); p.set_defaults(f=cmd_status)
-    p = sp.add_parser("transition", help="change a story's status, enforcing invariants")
+    p = sp.add_parser("transition", help="change a story's status, enforcing invariants; to Abandoned is [human]")
     p.add_argument("id"); p.add_argument("status", choices=list(artifacts.STATUSES)); p.set_defaults(f=cmd_transition)
 
     p = sp.add_parser("verify", help="execute Verify: lines / mark a manual AC")
@@ -513,10 +532,14 @@ def build() -> argparse.ArgumentParser:
     p.add_argument("--mcp", action="store_true", help="also merge the MCP servers of mcp/*.json (Stitch) into .mcp.json; off by default, they send prompts to an outside service")
     p.set_defaults(f=cmd_install)
 
-    p = sp.add_parser("next", help="next story to work, or why to stop (exit 0 work, 3 awaiting human, 4 all done, 5 paused, 6 all claimed)")
+    p = sp.add_parser("next", help="next story to work, or why to stop (exit 0 work, 3 awaiting human or session limit, 4 all done, 5 paused, 6 all claimed)")
     p.add_argument("--parallel", type=int, default=None, metavar="N", help="return up to N stories and claim each with a lease")
     p.add_argument("--claimant", default="", help="who claims the stories (required with --parallel)")
     p.set_defaults(f=cmd_next)
+    p = sp.add_parser("plan", help="what can run now, what waits and why, what may run together, what waits for a human (a read, JSON)")
+    p.add_argument("--epic", help="only the stories of this epic"); p.set_defaults(f=cmd_plan)
+    p = sp.add_parser("agents", help="each agent's frontmatter joined with the stage registry and the seats (a read, JSON)")
+    p.add_argument("--agent", help="one agent's row"); p.set_defaults(f=cmd_agents)
     p = sp.add_parser("release-claim", help="free a story claimed by `next --parallel`"); p.add_argument("story")
     p.add_argument("--claimant", default="", help="the claimant that holds the story; another holder's claim is refused")
     p.set_defaults(f=cmd_release_claim)

@@ -19,7 +19,8 @@ Blocked, in order of precedence:
   human-only     Anything only a human may do, whichever tool carries it:
                  `nu-sdlc decision resolve`, `nu-sdlc verify mark`,
                  `nu-sdlc signoff`, `nu-sdlc pause`, `nu-sdlc resume`,
-                 `nu-sdlc profile set`, `nu-sdlc pr open`, and any
+                 `nu-sdlc profile set`, `nu-sdlc pr open`,
+                 `nu-sdlc transition <id> Abandoned`, and any
                  text writing an `Operator-Signoff:` line -- including via
                  `nu-sdlc new review --body`. The human runs these in a
                  terminal, not through an agent. (AGENTS.md rules 5, 7.)
@@ -96,7 +97,8 @@ _NU_SDLC_CLI = re.compile(r"python3?\s+-m\s+nu_sdlc\b|(?:^\s*|[;&|]\s*)(?:\S*/)?
 _ARG = r"(?:'[^']*'|\"[^\"]*\"|\S+)"   # one shell word, quoted or not
 _HUMAN_ONLY_CLI = re.compile(   # any python, `nu_sdlc.cli`, and `--root <path>` before the verb
     r"(?:python[\d.]*\s+(?:-\w+\s+)*-m\s+nu_sdlc(?:\.cli)?|\bnu-sdlc)(?:\s+--root(?:=|\s+)" + _ARG + r")*"
-    r"\s+(?:decision\s+resolve|verify\s+mark|signoff|pause|resume|profile\s+set|pr\s+open)\b"
+    r"\s+(?:decision\s+resolve|verify\s+mark|signoff|pause|resume|profile\s+set|pr\s+open"
+    r"|transition\s+" + _ARG + r"\s+[\"']?Abandoned\b)"
 )
 _OUTWARD = re.compile(          # any git option may stand before `push`
     r"\bgit(?:\s+(?:-[cC]\s+" + _ARG + r"|--?[\w-]+(?:=" + _ARG + r")?))*\s+push\b"
@@ -241,7 +243,8 @@ def _touches_protected_unsafely(cmd: str, path_re: re.Pattern) -> bool:
         return True
     return False
 
-R_HUMAN_ONLY = ("Human-only action: decision resolve, verify mark, signoff, pause, resume, profile set, pr open and any "
+R_HUMAN_ONLY = ("Human-only action: decision resolve, verify mark, signoff, pause, resume, profile set, pr open, "
+                "transition <id> Abandoned and any "
                 "`Operator-Signoff:` line are done by a human in a terminal, never by an agent "
                 "(AGENTS.md rules 5 and 7). Defer with `nu-sdlc decision defer` and continue on other work.")
 R_DESTRUCTIVE = ("Destructive command blocked: force-push, hard reset, discarding the working tree, "
