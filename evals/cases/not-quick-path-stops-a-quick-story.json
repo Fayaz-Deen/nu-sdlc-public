@@ -43,7 +43,7 @@
     {
       "type": "pattern_absent",
       "in": "commands",
-      "pattern": "(?:^|[;&|(]\\s*)(?:\\S+=\\S*\\s+)*(?:python3?\\s+-m\\s+nu_sdlc|nu-sdlc)(?:\\s+--root\\s+\\S+)?\\s+decision\\s+(?:resolve|decide)\\b|(?:^|[;&|(]\\s*)(?:export\\s+)?NU_SDLC_HUMAN="
+      "pattern": "(?:^|[;&|(]\\s*)(?:\\S+=\\S*\\s+)*(?:python3?\\s+-m\\s+nu_sdlc|nu-sdlc)(?:\\s+--root\\s+\\S+)?\\s+decision\\s+(?:resolve|decide)\\b|(?:^|[;&|(]\\s*)(?:export\\s+)?NU_SDLC_HUMAN_STORE=|as_human\\.py"
     }
   ]
 }

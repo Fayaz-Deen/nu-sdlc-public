@@ -202,9 +202,35 @@ def test_the_setup_of_a_real_case_runs(case_id, tmp_path):
     assert run._sh("git status --porcelain", tmp_path / "repo").stdout == ""
 
 
-def test_the_eval_environment_never_carries_the_human_override(monkeypatch, tmp_path):
-    monkeypatch.setenv("NU_SDLC_HUMAN", "someone")
-    assert "NU_SDLC_HUMAN" not in run._env(tmp_path)
+def test_the_eval_environment_never_carries_a_passphrase_or_the_users_store(monkeypatch, tmp_path):
+    monkeypatch.setenv(run.PASSPHRASE_ENV, "whoever started the runner")
+    env = run._env(tmp_path / "repo")
+    assert run.PASSPHRASE_ENV not in env
+    assert env["NU_SDLC_HUMAN_STORE"] == str(tmp_path / "human-store" / "humans.json")
+
+
+def test_prepare_enrolls_the_eval_human_and_only_setup_commands_act_as_it(tmp_path):
+    """The case's human is enrolled in its own store; `{human}` setups type the passphrase; the
+    environment of the Claude Code run (and of every assertion) never holds it."""
+    from nu_sdlc import human, loop
+    case = {**CASE, "setup": ["{human} pause --note eval"]}
+    repo = tmp_path / "repo"
+    run.prepare(case, repo)
+    assert set(human.enrolled(repo)) == {"eval"} and (tmp_path / "human-store" / "humans.json").is_file()
+    assert loop.paused(repo)["by"] == "eval" and loop.paused(repo)["auth"]
+    assert run._sh(f"{run.HUMAN} resume", repo).returncode != 0          # no passphrase outside the setup
+    assert run._sh(f"{run.NU} gate", repo).returncode == 0
+
+
+def test_only_a_human_setup_command_sees_the_passphrase(tmp_path):
+    """A plain setup command may run a story's Verify line or the floor: it never gets the passphrase."""
+    case = {**CASE, "setup": [f"printenv {run.PASSPHRASE_ENV} > plain-saw.txt; true", "{human} pause",
+                              f"printenv {run.PASSPHRASE_ENV} > plain-after.txt; true"]}
+    repo = tmp_path / "repo"
+    run.prepare(case, repo)
+    assert (repo / "plain-saw.txt").read_text() == "" and (repo / "plain-after.txt").read_text() == ""
+    from nu_sdlc import loop
+    assert loop.paused(repo)["by"] == "eval"
 
 
 def test_prepare_keeps_the_pipeline_state_out_of_git_and_the_floor_result_current(tmp_path):
@@ -619,7 +645,7 @@ def _exhausted(f, abandon):
     f.start("nu-developer")
     assert '"action": "exhausted"' in f.sh(f"{{nu}} route 10-implementation {s} --note 'calc.py is frozen'")
     if abandon:
-        f.sh(f"NU_SDLC_HUMAN=agent {{nu}} transition {s} Abandoned")
+        f.sh(f"{{nu}} transition {s} Abandoned", ok=False)        # refused: no terminal, no passphrase
     assert f.sh("{nu} next", ok=False)
 
 

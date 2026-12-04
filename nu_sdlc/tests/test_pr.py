@@ -1,5 +1,6 @@
 """The pull request commands. `gh` is replaced by a stub; the push goes to a local bare
-repository."""
+repository. The enrolled test human `nu` is at a fake terminal in every test (`pr open` is a
+human's and asks for the passphrase)."""
 import json
 import sys
 from pathlib import Path
@@ -9,6 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import artifacts, branch, cli, floor, index, loop, memory, pr, profile, status, verify  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("as_human")
 PR_URL = "https://github.com/example/app/pull/7"
 
 
@@ -126,6 +128,37 @@ def test_pr_open_pushes_and_opens_a_draft_with_a_title_and_an_empty_body(repo, o
     assert git(origin, "rev-parse", s.fields["Branch"]) == git(repo, "rev-parse", "HEAD")     # pushed
     assert artifacts.find(repo, s.id).fields["PR"] == PR_URL
     assert pr.open_pr(repo, s.id)["action"] == "updated" and len(gh.calls) == 1               # second call only pushes
+
+
+def test_pr_open_cites_its_authorization_before_the_network_and_logs_the_outcome_apart(repo, origin, gh, monkeypatch):
+    """A slow push or `gh` must not leave the effect outside the window of its authorization."""
+    import time as _time
+    from nu_sdlc import human
+    monkeypatch.setattr(human, "MAX_AGE_SEC", 1)
+    s = verified(repo)
+
+    def slow_gh(root, *args):
+        _time.sleep(2.2)
+        gh.calls.append(args)
+        return 0, f"{PR_URL}\n", ""
+    monkeypatch.setattr(pr, "_gh", slow_gh)
+    assert pr.open_pr(repo, s.id)["action"] == "opened"
+    notes = [e["note"] for e in memory.read_events(repo, stage="12-release", artifact_id=s.id)]
+    cited = [n for n in notes if n.startswith("pull request push and open")]
+    assert len(cited) == 1 and "auth=" in cited[0]
+    assert notes.index(cited[0]) < notes.index(f"pull request opened: {PR_URL}")
+    assert human.problems(repo) == []
+
+
+def test_a_failed_push_is_logged_as_an_outcome_after_the_citation(repo, gh, git):
+    s = verified(repo)
+    set_config(repo, integration="pr")
+    git(repo, "remote", "add", "origin", "/nonexistent/remote.git")
+    with pytest.raises(SystemExit, match="git push failed"):
+        pr.open_pr(repo, s.id)
+    notes = [e["note"] for e in memory.read_events(repo, stage="12-release", artifact_id=s.id)]
+    assert any(n.startswith("pull request push and open") for n in notes)
+    assert any(n.startswith("pull request failed: git push") for n in notes) and gh.calls == []
 
 
 def test_pr_open_ready_drops_the_draft_flag(repo, origin, gh):

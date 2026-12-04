@@ -1,8 +1,12 @@
 """`nu-sdlc decision decide`: an agent answers a deferred decision, only with a basis the CLI
-can check. A human can overturn it; an agent cannot."""
+can check. A human can overturn it; an agent cannot. Every test has the enrolled test human `nu`
+at a fake terminal (conftest `as_human`): an interview answer is a basis only when a human
+confirmed the read-back with the passphrase."""
 import pytest
 
 from nu_sdlc import artifacts, cli, decisions, floor, interview, loop, memory
+
+pytestmark = pytest.mark.usefixtures("as_human")
 
 
 @pytest.fixture
@@ -37,7 +41,7 @@ def _close(repo, epic, answered=()):
     for area in interview.AREAS:
         if area not in answered:
             interview.record(repo, epic, area, f"What about {area}?", f"answer for {area}")
-    interview.confirm(repo, epic, by="Fayaz")
+    interview.confirm(repo, epic, by="nu")
     interview.close(repo, epic)
 
 
@@ -63,10 +67,33 @@ def test_decide_on_a_decision_of_the_epic_itself(repo, epic):
 
 
 @pytest.mark.parametrize("folder", ["business-context", "architecture-principles"])
-def test_decide_with_a_context_file_as_basis(repo, open_decision, folder):
+def test_decide_with_a_context_file_as_basis(repo, open_decision, folder, git):
     (repo / folder).mkdir()
     (repo / folder / "refunds.md").write_text("# Refunds\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the owner's rule")
     assert _decide(repo, open_decision, f"{folder}/refunds.md")["basis"] == f"{folder}/refunds.md"
+
+
+def test_a_basis_file_must_be_the_reviewed_version_in_the_base_branch(repo, open_decision, git):
+    """DECISIONS.md D-3: an agent could write the rule it then cites."""
+    ref = "business-context/refunds.md"
+    (repo / "business-context").mkdir()
+    (repo / ref).write_text("# Refunds\nAlways the card.\n")
+    with pytest.raises(SystemExit, match="not tracked"):
+        _decide(repo, open_decision, ref)
+    git(repo, "checkout", "-q", "-b", "feature/x")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "an agent's rule")
+    with pytest.raises(SystemExit, match="not the same as in the base branch main"):
+        _decide(repo, open_decision, ref)
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "feature/x")
+    (repo / ref).write_text("# Refunds\nAlways credit.\n")
+    with pytest.raises(SystemExit, match="not committed"):
+        _decide(repo, open_decision, ref)
+    git(repo, "checkout", "-q", "--", ref)
+    assert _decide(repo, open_decision, ref)["status"] == "resolved"
 
 
 @pytest.mark.parametrize("basis,message", [
@@ -109,11 +136,29 @@ def test_decide_refuses_an_answer_the_human_has_not_confirmed(repo, epic, open_d
     assert _decide(repo, open_decision, f"{epic}#Q01")["status"] == "resolved"
 
 
-def test_decide_takes_a_triage_answer_of_a_hotfix_epic(repo):
+def test_a_triage_answer_of_a_hotfix_epic_is_no_basis(repo):
+    """A hotfix epic's triage answers are recorded by an agent and never read back to a human with
+    the passphrase: the decision stays open for a human (DECISIONS.md D-2)."""
     hotfix = artifacts.new_artifact(repo, "epic", "Checkout is down", fields={"Origin": "hotfix"}).id
     question = decisions.defer(repo, _story(repo, hotfix, "async-review"), "Roll back or fix forward?", ["roll back", "fix forward"])["id"]
     interview.record(repo, hotfix, "constraints", "Roll back or fix forward?", "Roll back first")
-    assert _decide(repo, question, f"{hotfix}#Q01", answer="roll back")["answer"] == "roll back"
+    with pytest.raises(SystemExit, match="without a human's passphrase"):
+        _decide(repo, question, f"{hotfix}#Q01", answer="roll back")
+    assert decisions.load(repo)[0]["status"] == "open"
+
+
+def test_an_answer_confirmed_by_the_reply_count_only_is_no_basis(repo, epic, open_decision, monkeypatch):
+    """The confirmation an agent's session makes (the reply count) can be forged; only one a human
+    made at a terminal with the passphrase makes the answers a basis."""
+    interview.record(repo, epic, "scope", "Where does a refund go?", "Back to the card")
+    for area in (a for a in interview.AREAS if a != "scope"):
+        interview.record(repo, epic, area, f"What about {area}?", f"answer for {area}")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    interview.human_turn(repo)
+    interview.confirm(repo, epic, by="nu")
+    interview.close(repo, epic)
+    with pytest.raises(SystemExit, match="without a human's passphrase"):
+        _decide(repo, open_decision, f"{epic}#Q01")
 
 
 def test_decide_refuses_an_answer_of_a_quick_epic(repo):
@@ -164,14 +209,14 @@ def test_an_agent_can_decide_but_cannot_overturn(repo, epic, open_decision, monk
 def test_a_human_overturns_an_agent_decision(repo, epic, open_decision, story):
     _closed_with_q01(repo, epic)
     _decide(repo, open_decision, f"{epic}#Q01")
-    row = decisions.resolve(repo, open_decision, "credit", by="Fayaz")
-    assert (row["answer"], row["answered_by"]) == ("credit", "Fayaz")
+    row = decisions.resolve(repo, open_decision, "credit", by="nu")
+    assert (row["answer"], row["answered_by"]) == ("credit", "nu") and row["auth"]
     assert "basis" not in row and row["overturned"]["answer"] == "card"
     note = memory.read_events(repo, stage="decision", artifact_id=story)[-1]["note"]
     assert "overturned" in note and "card" in note and "nu-decision-maker" in note
     # a decision a human answered stays answered
     with pytest.raises(SystemExit, match="already resolved"):
-        decisions.resolve(repo, open_decision, "card", by="Fayaz")
+        decisions.resolve(repo, open_decision, "card", by="nu")
 
 
 def _cli_decide(repo, decision_id, basis, by):

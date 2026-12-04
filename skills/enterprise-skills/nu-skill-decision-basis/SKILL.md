@@ -17,7 +17,7 @@ Auto-loads for `nu-decision-maker`. Use it whenever an open decision is read wit
    | Business rule | `business-context/<file>.md` | the file for this product or engagement |
    | Principle | `architecture-principles/<file>.md` | `architecture-principles/README.md` is the index |
 
-2. Search in that order. The full order of authority for any decision is in `AGENTS.md` ("Order of authority"); this skill covers the three kinds an agent may cite. An interview answer is the human's word on this request and comes first. A superseded answer is not a basis; use the answer that replaced it. An answer of an interview that is still open is not a basis either, and neither is an answer of another epic or of a quick epic (no read-back confirms it): the CLI refuses all three.
+2. Search in that order. The full order of authority for any decision is in `AGENTS.md` ("Order of authority"); this skill covers the three kinds an agent may cite. An interview answer is the human's word on this request and comes first. A superseded answer is not a basis; use the answer that replaced it. An answer of an interview that is still open is not a basis either, and neither is an answer of another epic, of a quick or hotfix epic, or of an interview whose read-back no human confirmed at a terminal with the passphrase: the CLI refuses them all. A file is a basis only when it is committed, unchanged and the same as in the base branch.
 3. Apply the four tests. All must pass:
    - **Direct:** the text answers this question. A text about a nearby subject does not.
    - **Decisive:** it selects one of the decision's options, with no step of your own in between.

@@ -11,8 +11,14 @@ a string in its input holds a sign-off line (human-only); when its name opens,
 changes or merges a pull request or pushes files, on any server, or, on a git
 host's server (its name holds `git`), pushes, merges, forks or writes a file,
 branch or repository (outward); and when a path in its input names a
-self-modify file, a CLI-owned file or a state artifact. NotebookEdit is read
-like Write.
+self-modify file, a CLI-owned file or a state artifact. A command sent to
+the user's Terminal pane (an MCP tool of a `terminal` server with a
+`command` input) is read with the Bash rules. NotebookEdit is read like Write.
+
+This guard is a seatbelt, not the boundary. Text rules cannot be complete (a
+script file, a quoted verb, a variable); the CLI is the authority: every
+human-only command asks for the human's passphrase at a terminal
+(nu_sdlc/human.py), and the gate checks that every human-only effect cites it.
 
 Blocked, in order of precedence:
 
@@ -20,17 +26,27 @@ Blocked, in order of precedence:
                  `nu-sdlc decision resolve`, `nu-sdlc verify mark`,
                  `nu-sdlc signoff`, `nu-sdlc pause`, `nu-sdlc resume`,
                  `nu-sdlc profile set`, `nu-sdlc pr open`,
-                 `nu-sdlc transition <id> Abandoned`, and any
+                 `nu-sdlc transition <id> Abandoned`, `nu-sdlc human enroll`,
+                 `nu-sdlc human audit`, `nu-sdlc install` with `--assets`,
+                 `--mcp`, `--user` or `--progress`, and any
                  text writing an `Operator-Signoff:` line -- including via
                  `nu-sdlc new review --body`. The human runs these in a
                  terminal, not through an agent. (AGENTS.md rules 5, 7.)
+  shadow         In a product repo (not the nu-sdlc checkout itself): creating
+                 nu_sdlc/, nu_sdlc.py, sitecustomize.py, usercustomize.py or a
+                 .pth file at the project root, which would load in place of
+                 the CLI and this guard.
   destructive    `git push --force`, `git reset --hard`, `git checkout -- .`,
                  `git restore .`, `git clean -f`, `git branch -D`, `rm -r`
                  of / ~ . or anything under nu-sdlc/, `mv` of anything
                  under nu-sdlc/.
-  outward        `git push` in any form, and `gh pr create`, `gh pr merge`,
-                 `gh pr ready`. A human pushes the story branch and opens the
-                 pull request with `nu-sdlc pr open`; a human merges it.
+  outward        `git push` in any form, a git alias defined with `-c alias.` or
+                 `git config ... alias.`, `gh pr create`, `gh pr merge`,
+                 `gh pr ready`, and `gh api` calls that create or merge a pull
+                 request or write a git ref. A human pushes the story branch
+                 and opens the pull request with `nu-sdlc pr open`; a human
+                 merges it. Only branch protection on the host stops a push
+                 by another route.
   self-modify    Writes to .claude/settings*.json, .claude/agents/,
                  .claude/skills/, .claude/hooks/, .mcp.json, or an installed
                  nu_sdlc under site-packages -- an agent may not change its own
@@ -81,8 +97,8 @@ _REPLY_COUNT = re.compile(
     r"\bpython[\d.]*\s[^;&|\n]*(?:nu_sdlc\._hooks\.human_turn\b|_hooks/human_turn\.py)"
     r"|\bpython[\d.]*\b[\s\S]*\bhuman_turn(?:\.main)?\s*\("
 )
-# a nu-sdlc CLI call in a command that also sets or clears the marker the human boundary reads
-_SESSION_MARKER = re.compile(r"\b(?:NU_SDLC_HUMAN|CLAUDECODE)\b")
+# a nu-sdlc CLI call in a command that also sets or clears the session marker or moves the human store
+_SESSION_MARKER = re.compile(r"\b(?:NU_SDLC_HUMAN_STORE|CLAUDECODE)\b")
 _ANY_CLI_CALL = re.compile(r"python[\d.]*\s+(?:-\w+\s+)*-m\s+nu_sdlc\b|(?<![\w/.-])nu-sdlc\s+[a-z]")   # also after `VAR=x`
 # state files by their bare names: after a `cd` into the state folder the path no longer says `nu-sdlc/`
 _CLI_OWNED_BARE = re.compile(
@@ -97,12 +113,23 @@ _NU_SDLC_CLI = re.compile(r"python3?\s+-m\s+nu_sdlc\b|(?:^\s*|[;&|]\s*)(?:\S*/)?
 _ARG = r"(?:'[^']*'|\"[^\"]*\"|\S+)"   # one shell word, quoted or not
 _HUMAN_ONLY_CLI = re.compile(   # any python, `nu_sdlc.cli`, and `--root <path>` before the verb
     r"(?:python[\d.]*\s+(?:-\w+\s+)*-m\s+nu_sdlc(?:\.cli)?|\bnu-sdlc)(?:\s+--root(?:=|\s+)" + _ARG + r")*"
-    r"\s+(?:decision\s+resolve|verify\s+mark|signoff|pause|resume|profile\s+set|pr\s+open"
+    r"\s+(?:decision\s+resolve|verify\s+mark|signoff|pause|resume|profile\s+set|pr\s+open|human\s+(?:enroll|audit)"
+    r"|install\b[^;&|\n]*?\s--(?:assets|mcp|user|progress)\b"
     r"|transition\s+" + _ARG + r"\s+[\"']?Abandoned\b)"
 )
 _OUTWARD = re.compile(          # any git option may stand before `push`
     r"\bgit(?:\s+(?:-[cC]\s+" + _ARG + r"|--?[\w-]+(?:=" + _ARG + r")?))*\s+push\b"
     r"|\bgh\s+pr\s+(?:create|merge|ready)\b"
+    # push by another spelling: an alias defined in the command or in the git config
+    r"|\bgit\b[^;&|\n]*\s-c\s*[\"']?alias\."
+    r"|\bgit\s+config\b[^;&|\n]*\balias\."
+    # the REST API: a write (a method other than GET, or a field) to pull requests, merges, refs or
+    # contents (a commit made on the host, no push needed)
+    r"|\bgh\s+api\b(?=[^;&|\n]*(?:/pulls\b|/merges\b|/git/refs\b|/merge\b|/contents\b))"
+    r"(?=[^;&|\n]*\s(?:-X\s*|--method[\s=]+)[\"']?(?!GET\b)[A-Za-z]|[^;&|\n]*\s(?:-[fF]|--(?:raw-)?field|--input)\b)"
+    # the GraphQL API: a mutation that opens or merges a pull request, commits, or writes a ref
+    r"|\bgh\s+api\s+graphql\b[^;&|\n]*\b(?:createPullRequest|mergePullRequest|enablePullRequestAutoMerge"
+    r"|markPullRequestReadyForReview|createRef|updateRef|updateRefs|createCommitOnBranch|mergeBranch)\b"
 )
 # a command that is `git ... commit` (any git option before the verb, as for push)
 _COMMIT = re.compile(r"(?:\w+=\S*\s+)*git(?:\s+(?:-[cC]\s+" + _ARG + r"|--?[\w-]+(?:=" + _ARG + r")?))*\s+commit\b")
@@ -126,6 +153,8 @@ _SELF_MODIFY_PATH = re.compile(
     r"\.claude(?:/(?:settings(?:\.local)?\.json|agents(?:/|\b)|skills(?:/|\b)|hooks(?:/|\b)|\*)|(?=\s|$))"
     r"|(?<![\w.-])\.mcp\.json\b"
     r"|(?:site|dist)-packages/nu_sdlc\b"
+    # git's own config and hooks: an alias, a hooks path or a hook runs outside this guard, the human's commits too
+    r"|(?<![\w.-])\.git/(?:config\b|hooks(?:/|\b))"
 )
 # An MCP tool that opens, changes or merges a pull request, or pushes files, on any server; and on a
 # git host's server (its name holds `git`: github, gitlab, gitea) also a push, a merge, a fork or a
@@ -149,6 +178,13 @@ _READ_ONLY_GIT = {"diff", "log", "status", "show", "blame", "ls-files"}
 # file names, and `&`, `$(` or a backtick would start a second command.
 _SED_PRINT = re.compile(r"sed\s+-n\s+(?:'(?:\d+|\$)(?:,(?:\d+|\$))?p'|\d+(?:,\d+)?p)"
                         r"(?:\s+(?!-)[\w./*@%+,:~-]+)+(?:\s+2>(?:/dev/null|&1))?")
+# A look-alike of the CLI at a product repo's root: `python3 -m nu_sdlc` (this hook too) would load it,
+# since Python puts the working folder first on its path. Relative to the project root.
+_SHADOW_NAME = re.compile(r"nu_sdlc(?:/.*)?|nu_sdlc\.py|sitecustomize\.py|usercustomize\.py|[^/]+\.pth")
+_SHADOW_BASH = re.compile(
+    r"(?<![\w./-])(?:\./)?(?:nu_sdlc/|nu_sdlc\.py\b|(?:site|user)customize\.py\b|[\w.-]+\.pth\b)"
+    r"|\b(?:mkdir|cp|mv|ln|rsync|touch)\b[^;&|\n]*\s(?:\./)?nu_sdlc/?(?=\s|$)"
+)
 _SEGMENT_SPLIT = re.compile(r"\s*(?:&&|\|\||[;|\n]|(?<![>&])&(?![>&]))\s*")
 _PY_WRITE = re.compile(r"open\([^)]*['\"](?:w|a|x|r\+|w\+|a\+)['\"]|write_text|write_bytes|shutil\.|os\.(?:remove|unlink|rename|replace|truncate)|Path\([^)]*\)\.(?:unlink|rename|replace)")
 
@@ -244,9 +280,11 @@ def _touches_protected_unsafely(cmd: str, path_re: re.Pattern) -> bool:
     return False
 
 R_HUMAN_ONLY = ("Human-only action: decision resolve, verify mark, signoff, pause, resume, profile set, pr open, "
-                "transition <id> Abandoned and any "
+                "transition <id> Abandoned, human enroll, human audit, install with --assets, --mcp, --user or "
+                "--progress, and any "
                 "`Operator-Signoff:` line are done by a human in a terminal, never by an agent "
-                "(AGENTS.md rules 5 and 7). Defer with `nu-sdlc decision defer` and continue on other work.")
+                "(AGENTS.md rules 5 and 7): the CLI asks for the human's passphrase at a terminal. Defer with "
+                "`nu-sdlc decision defer` and continue on other work.")
 R_DESTRUCTIVE = ("Destructive command blocked: force-push, hard reset, discarding the working tree, "
                  "branch -D, or rm/mv of the workspace or anything under nu-sdlc/ are human decisions.")
 R_OUTWARD = ("Outward action blocked: an agent does not push a branch and does not open, merge or mark ready a "
@@ -255,14 +293,18 @@ R_OUTWARD = ("Outward action blocked: an agent does not push a branch and does n
 R_DELIVERY = ("The Branch, Base-SHA and PR header fields are written only by `nu-sdlc branch start` and the "
               "pull request commands, and Origin only by `nu-sdlc new --field` and `nu-sdlc adopt`, never by "
               "hand. The verify floor, `nu-sdlc pr sync` and the interview gate trust them.")
-R_SESSION_MARKER = ("A nu-sdlc command does not run with CLAUDECODE or NU_SDLC_HUMAN set, cleared or changed in the "
-                    "same command. Those tell the CLI whether a human or a session is calling; only a human "
-                    "sets NU_SDLC_HUMAN, in their own terminal.")
+R_SESSION_MARKER = ("A nu-sdlc command does not run with CLAUDECODE or NU_SDLC_HUMAN_STORE set, cleared or changed "
+                    "in the same command. Neither makes a process a human: a human-only command asks for the "
+                    "human's passphrase at a terminal.")
+R_SHADOW = ("A file named nu_sdlc/, nu_sdlc.py, sitecustomize.py, usercustomize.py or *.pth at the project root "
+            "would load in place of the nu-sdlc CLI and this guard (Python puts the working folder first on its "
+            "path). The nu-sdlc code lives in the nu-sdlc checkout; change it there.")
 R_REPLY_COUNT = ("The count of the human's replies is written by the Claude Code reply hook only. An agent does "
                  "not count a reply for the human: show the read-back and wait for the human's own yes.")
 R_SELF_MODIFY = ("An agent may not modify its own hooks, agent definitions, skills or MCP servers "
                  "(.claude/settings*.json, .claude/agents/, .claude/skills/, .claude/hooks/, .mcp.json, an "
-                 "installed nu_sdlc). Change them in the nu-sdlc checkout and run `nu-sdlc install`.")
+                 "installed nu_sdlc), nor git's own .git/config and .git/hooks/. Change them in the nu-sdlc "
+                 "checkout and run `nu-sdlc install`; git's settings are a human's.")
 R_REVIEW_FIELD = ("A review's Story, Author, Reviewer and Verdict header fields are written only by "
                   "`nu-sdlc new review`, never by hand. Its findings stay editable; a new verdict is a new review.")
 R_CLI_OWNED = ("This file under nu-sdlc/ is owned by the nu-sdlc CLI (INDEX.md, config.json, "
@@ -325,6 +367,27 @@ def _tier_loosened(old: str, new: str) -> bool:
     return o is not None and n is not None and n < o
 
 
+def _product_root(cwd: str) -> str | None:
+    """The project root when it is a product repo; None in the nu-sdlc checkout this guard runs from
+    (where nu_sdlc/ is the source being developed) or when the root is unknown."""
+    import os
+    root = os.environ.get("CLAUDE_PROJECT_DIR") or cwd
+    if not root:
+        return None
+    root = os.path.realpath(root)
+    return None if root == os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "..")) else root
+
+
+def _shadows_cli(file_path: str, cwd: str) -> bool:
+    """A Write that creates a look-alike of the CLI at the root of a product repo."""
+    import os
+    root = _product_root(cwd)
+    if root is None or not file_path:
+        return False
+    rel = os.path.relpath(os.path.realpath(os.path.join(root, file_path)), root).replace("\\", "/")
+    return bool(_SHADOW_NAME.fullmatch(rel))
+
+
 def _decide_bash(cmd: str, cwd: str = "") -> tuple[int, str]:
     if not cmd:
         return 0, ""
@@ -340,6 +403,8 @@ def _decide_bash(cmd: str, cwd: str = "") -> tuple[int, str]:
         return 2, R_OUTWARD
     if _touches_protected_unsafely(cmd, _SELF_MODIFY_PATH):
         return 2, R_SELF_MODIFY
+    if _product_root(cwd) and _touches_protected_unsafely(cmd, _SHADOW_BASH):
+        return 2, R_SHADOW
     if _touches_protected_unsafely(cmd, _CLI_OWNED_PATH) or _touches_protected_unsafely(cmd, _CLI_OWNED_BARE):
         return 2, R_CLI_OWNED
     if any(_COMMIT.match(seg.strip()) for seg in _segments(cmd)):
@@ -357,8 +422,10 @@ def _decide_bash(cmd: str, cwd: str = "") -> tuple[int, str]:
     return 0, ""
 
 
-def _decide_write(tool: str, inp: dict) -> tuple[int, str]:
+def _decide_write(tool: str, inp: dict, cwd: str = "") -> tuple[int, str]:
     file_path = inp.get("file_path") or inp.get("notebook_path") or ""
+    if _shadows_cli(file_path, cwd):
+        return 2, R_SHADOW
     if tool == "Write":
         edits = [("", inp.get("content") or "")]
     elif tool == "NotebookEdit":
@@ -399,11 +466,16 @@ def _strings(value) -> list[str]:
     return []
 
 
-def _decide_mcp(tool: str, inp: dict) -> tuple[int, str]:
+def _decide_mcp(tool: str, inp: dict, cwd: str = "") -> tuple[int, str]:
     server, _, name = tool[len("mcp__"):].rpartition("__")
     server, name = server.lower(), name.lower()
     if _MCP_READ.search(name):
         return 0, ""
+    if "terminal" in f"{server}__{name}" and isinstance(inp.get("command"), str):
+        # a command typed into the user's Terminal pane runs as if the human typed it: the Bash rules apply
+        rc, reason = _decide_bash(inp["command"], str(inp.get("cwd") or cwd))
+        if rc:
+            return rc, reason
     strings = _strings(inp)
     if any(_SIGNOFF.search(s) for s in strings):
         return 2, R_HUMAN_ONLY
@@ -428,12 +500,13 @@ def decide(payload: dict) -> tuple[int, str]:
     inp = payload.get("tool_input") or {}
     if not isinstance(inp, dict):
         return 0, ""
+    cwd = str(payload.get("cwd") or "")
     if tool == "Bash":
-        return _decide_bash(inp.get("command") or "", str(payload.get("cwd") or ""))
+        return _decide_bash(inp.get("command") or "", cwd)
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
-        return _decide_write(tool, inp)
+        return _decide_write(tool, inp, cwd)
     if tool.startswith("mcp__"):
-        return _decide_mcp(tool, inp)
+        return _decide_mcp(tool, inp, cwd)
     return 0, ""
 
 

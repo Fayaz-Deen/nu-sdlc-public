@@ -16,10 +16,11 @@ events does not shift the result.
 from __future__ import annotations
 
 import calendar
+import hashlib
 import json
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import artifacts, locks
 
@@ -44,9 +45,13 @@ def log_event(
     artifact_id: str | None,
     outcome: str,
     note: str = "",
+    seal: Callable[[str, str], str] | None = None,
 ) -> Event:
     """Appends one event. Refuses if `nu-sdlc init` has not created the state
-    root: logging is never allowed to create delivery state on its own."""
+    root: logging is never allowed to create delivery state on its own.
+
+    `seal(ts, prefix)` builds the note from the event's time and the sha256 of the ledger file
+    before this event, read under the same lock as the append (human.authorize uses it)."""
     if outcome not in OUTCOMES:
         raise SystemExit(f"outcome {outcome!r} not in {OUTCOMES}")
     if not (artifacts.state_root(root) / "config.json").is_file():
@@ -70,6 +75,9 @@ def log_event(
             f.seek(-1, 2)
             if f.read(1) != b"\n":
                 f.write(b"\n")
+        if seal is not None:
+            f.seek(0)
+            event["note"] = seal(event["ts"], hashlib.sha256(f.read()).hexdigest())
         f.write((json.dumps(event, sort_keys=True) + "\n").encode("utf-8"))
     return event
 

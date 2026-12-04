@@ -83,7 +83,7 @@ def test_set_is_refused_for_an_agent(repo, monkeypatch):
     assert config(repo) == before
 
 
-def test_null_switches_a_check_off_and_show_reports_it(repo):
+def test_null_switches_a_check_off_and_show_reports_it(repo, as_human):
     profile.set_key(repo, "commands.lint", "null")
     assert rows(profile.show(repo))["commands.lint"]["source"] == "off (human)"
     assert profile.effective(repo)["commands"] == {"lint": None}

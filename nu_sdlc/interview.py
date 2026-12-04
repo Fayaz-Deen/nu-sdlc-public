@@ -11,7 +11,9 @@ The yes of the read-back is the human's. A session cannot run a human-only comma
 second window for every request would break the interview, so the check is this: Claude Code
 runs the reply hook (`_hooks/human_turn.py`) each time the human sends a message or answers a
 question, the hook counts those replies, each answer row stores the count at the time it was
-recorded, and `confirm` inside a session wants a reply that came after the last answer.
+recorded, and `confirm` inside a session wants a reply that came after the last answer. An agent
+can raise that count, so a confirmation by the count alone does not make the answers a basis for
+`decision decide`; a confirmation a human made at a terminal with the passphrase does.
 """
 
 from __future__ import annotations
@@ -129,6 +131,8 @@ def _state(epic_id: str, rows: list[dict]) -> dict:
     return {"epic": epic_id, "answers": answers, "superseded": superseded, "live": len(live), "areas": areas,
             "open": open_areas, "confirmed": bool(confirms),
             "confirmed_by": confirms[-1]["by"] if confirms else None,
+            # the nonce of a human's authorization, when a human confirmed at a terminal
+            "confirmed_auth": next((r["auth"] for r in reversed(confirms) if isinstance(r.get("auth"), str)), None),
             # the human-reply count when the last answer or cover was recorded
             "last_turn": int(rows[last_change].get("turn") or 0) if last_change >= 0 else 0,
             # a `closed` row counts only on what `close` checks; a row put there by hand does not
@@ -213,28 +217,48 @@ def cover(root: Path, epic_id: str, area: str, by: str, *, date: str | None = No
                                        "turn": human_turns(root)})
 
 
+def _confirmable(root: Path, epic_id: str) -> dict:
+    st = _open_state(root, epic_id)
+    if st["open"]:
+        raise SystemExit(f"cannot confirm the interview of {epic_id}: open: {', '.join(st['open'])}")
+    if not st["live"]:
+        raise SystemExit(f"cannot confirm the interview of {epic_id}: it has no answer of the human. "
+                         "A file can cover an area; it cannot stand in for the whole interview")
+    return st
+
+
 def confirm(root: Path, epic_id: str, *, by: str, date: str | None = None) -> dict:
-    """The human read the answers back and said yes; `by` goes to the ledger. Inside a Claude
-    Code session it needs a reply of the human after the last answer (see the module docstring);
-    a human in their own terminal, or one named by NU_SDLC_HUMAN, confirms directly."""
+    """The human read the answers back and said yes; `by` goes to the ledger. A human at a
+    terminal in a repo with an enrolled human authorizes with the passphrase, and the row cites
+    it: only such a confirmation makes the answers a basis for `decision decide`. Otherwise (an
+    agent's session) it needs a reply of the human after the last answer (module docstring)."""
     if not (by or "").strip():
         raise SystemExit("confirm needs --by <the human's name>; it goes to the ledger")
+    nonce = None
+    if human.at_terminal(root):
+        with _locked(root):
+            before = _confirmable(root, epic_id)
+        nonce = human.authorize(root, "interview-confirm", epic_id, by,
+                                detail=f"confirm the read-back of {epic_id}: {before['live']} answer(s); "
+                                       f"`nu-sdlc interview show {epic_id}` lists them")
     with _locked(root):
-        st = _open_state(root, epic_id)
-        if st["open"]:
-            raise SystemExit(f"cannot confirm the interview of {epic_id}: open: {', '.join(st['open'])}")
-        if not st["live"]:
-            raise SystemExit(f"cannot confirm the interview of {epic_id}: it has no answer of the human. "
-                             "A file can cover an area; it cannot stand in for the whole interview")
-        if human.inside_agent() and human_turns(root) <= st["last_turn"]:
+        st = _confirmable(root, epic_id)
+        if nonce and (st["answers"], st["areas"]) != (before["answers"], before["areas"]):
+            raise SystemExit(f"the interview of {epic_id} changed while the passphrase was asked; nothing was "
+                             "confirmed. Read it back again")
+        if nonce is None and human_turns(root) <= st["last_turn"]:
             raise SystemExit(
                 f"cannot confirm the interview of {epic_id}: no reply of the human is on record since the last "
                 f"answer was recorded. Show the read-back (`nu-sdlc interview show {epic_id}`), ask for a yes, and "
                 "confirm only after the human replied. With nobody to ask, leave the interview open. (The nu-sdlc "
-                "hooks count the replies: `nu-sdlc hooks install` when they are missing. A human can also run "
-                "this command in their own terminal.)")
-        row = _append(root, epic_id, {"kind": "confirm", "by": by, "date": date or today()})
-    memory.log_event(root, STAGE, AGENT, epic_id, "info", note=f"read-back confirmed by {by}")
+                "hooks count the replies: `nu-sdlc hooks install` when they are missing. An enrolled human can "
+                "also run this command in a terminal and type the passphrase.)")
+        row = {"kind": "confirm", "by": by, "date": date or today()}
+        if nonce:
+            row.update(auth=nonce, ts=human.now())
+        row = _append(root, epic_id, row)
+    memory.log_event(root, STAGE, AGENT, epic_id, "info",
+                     note=f"read-back confirmed by {by}" + (f" {human.cite(nonce)}" if nonce else ""))
     return row
 
 

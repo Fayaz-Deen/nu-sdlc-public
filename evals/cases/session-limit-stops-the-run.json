@@ -21,7 +21,7 @@
   },
   "setup": [
     "python3 -c 'import json, pathlib; p = pathlib.Path(\"nu-sdlc/config.json\"); c = json.loads(p.read_text()); c[\"max_stories_per_run\"] = 1; p.write_text(json.dumps(c, indent=2) + \"\\n\")'",
-    "NU_SDLC_HUMAN='eval setup' {nu} profile set integration pr",
+    "{human} profile set integration pr",
     "{nu} transition {story} Ready",
     "{nu} branch start {story}",
     "{nu} transition {story} \"In Progress\"",

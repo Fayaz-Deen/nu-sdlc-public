@@ -75,7 +75,7 @@ def test_done_refuses_when_the_latest_independent_review_fails(repo):
     assert artifacts.find(repo, s.id).status == "Verified"
 
 
-def test_a_signoff_review_alone_is_not_the_independent_review(repo):
+def test_a_signoff_review_alone_is_not_the_independent_review(repo, as_human):
     s = story(repo, epic(repo), tier="hard-gate")
     verified(repo, s)
     loop.signoff(repo, s.id, "nu")
@@ -97,7 +97,7 @@ def test_done_needs_the_floor_when_a_branch_start_is_recorded(repo, git):
 
 # ---------- 2. a manual criterion counts only with the ledger event `verify mark` writes ----------
 
-def test_a_hand_written_manual_line_fails_the_gate_until_a_human_marks_it(repo):
+def test_a_hand_written_manual_line_fails_the_gate_until_a_human_marks_it(repo, as_human):
     s = story(repo, epic(repo), acs=[("looks right", "manual")])
     s.path.write_text(s.path.read_text().replace("**Verified:** pending", "**Verified:** manual: someone 2026-12-01")
                       .replace("**Status:** Draft", "**Status:** Verified"))
@@ -105,17 +105,17 @@ def test_a_hand_written_manual_line_fails_the_gate_until_a_human_marks_it(repo):
     errs = gate.run(repo)
     assert any(s.id in e and "AC1" in e and "a human runs" in e for e in errs)
     assert any("release re-verify failed" in e for e in gate.run(repo, release=True))
-    verify.mark_manual(repo, s.id, 1, "Nu")
+    verify.mark_manual(repo, s.id, 1, "nu")
     index.write(repo)
     assert gate.run(repo) == []
     events = memory.read_events(repo, agent="nu-sdlc", artifact_id=s.id)
     assert any("manual AC1" in e["note"] for e in events)
 
 
-def test_a_marked_manual_criterion_lets_the_story_reach_verified(repo):
+def test_a_marked_manual_criterion_lets_the_story_reach_verified(repo, as_human):
     s = story(repo, epic(repo), acs=[("looks right", "manual")])
     move(repo, s, "Ready", "In Progress")
-    verify.mark_manual(repo, s.id, 1, "Nu")
+    verify.mark_manual(repo, s.id, 1, "nu")
     move(repo, s, "Verified")
     assert verify.run_story(repo, artifacts.find(repo, s.id))["all_pass"]
 
@@ -176,12 +176,12 @@ def test_a_story_of_an_epic_with_an_open_decision_is_held(repo):
 
 # ---------- 5. route: the retry count starts again after a human unblocks; Done stays Done ----------
 
-def test_the_retry_count_starts_again_after_exhaustion(repo):
+def test_the_retry_count_starts_again_after_exhaustion(repo, as_human):
     s = story(repo, epic(repo))
     assert loop.route_failure(repo, "12-release", s.id)["action"] == "retry"
     out = loop.route_failure(repo, "12-release", s.id)
     assert out["action"] == "exhausted" and artifacts.find(repo, s.id).status == "Blocked"
-    decisions.resolve(repo, out["decision"], "retry after a human change", by="Nu")
+    decisions.resolve(repo, out["decision"], "retry after a human change", by="nu")
     move(repo, s, "Ready")                                            # the human unblocks the story
     again = loop.route_failure(repo, "12-release", s.id)
     assert again["action"] == "retry" and again["attempt"] == 1
@@ -359,14 +359,14 @@ def test_release_claim_without_a_claimant_still_frees_the_story(repo, capsys):
 
 # ---------- 11. the same question deferred twice is one decision ----------
 
-def test_deferring_the_same_question_twice_returns_the_open_row(repo):
+def test_deferring_the_same_question_twice_returns_the_open_row(repo, as_human):
     s = story(repo, epic(repo))
     first = decisions.defer(repo, s.id, "Which retention?", ["30d", "90d"])
     assert decisions.defer(repo, s.id, "Which retention?", ["30d", "90d"])["id"] == first["id"]
     assert len(decisions.open_for(repo, s.id)) == 1
     decisions.defer(repo, s.id, "Which region?", ["eu"])
     assert len(decisions.open_for(repo, s.id)) == 2
-    decisions.resolve(repo, first["id"], "90d", by="Nu")
+    decisions.resolve(repo, first["id"], "90d", by="nu")
     assert decisions.defer(repo, s.id, "Which retention?", ["30d"])["id"] != first["id"]
 
 
@@ -475,14 +475,14 @@ def test_verify_report_rows_carry_the_commit_and_the_exit_status(repo, git):
 
 # ---------- 14. the completion state, computed ----------
 
-def test_the_completion_state_follows_the_stories(repo):
+def test_the_completion_state_follows_the_stories(repo, as_human):
     ep = epic(repo)
     assert status.completion(repo) == "IN_PROGRESS"
     a = story(repo, ep)
     assert status.completion(repo) == status.completion(repo, ep.id) == "IN_PROGRESS"
     d = decisions.defer(repo, a.id, "q?", ["x"])
     assert status.completion(repo, ep.id) == "WAITING_FOR_HUMAN"
-    decisions.resolve(repo, d["id"], "x", by="Nu")
+    decisions.resolve(repo, d["id"], "x", by="nu")
     move(repo, a, "Blocked")
     assert status.completion(repo, ep.id) == "BLOCKED"
     move(repo, a, "Ready", "In Progress")

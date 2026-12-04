@@ -188,7 +188,7 @@ def adopt(root: Path, product: str | None = None) -> dict[str, Any]:
             continue
         s = artifacts.new_artifact(
             root, "story", title,
-            fields={"Epic": epic.id, "Tier": cfg["tier_default"], "Origin": "in-flight", "Branch": branch},
+            fields={"Epic": epic.id, "Tier": cfg["tier_default"]}, owned={"Origin": "in-flight", "Branch": branch},
             acs=[("A human has decided this in-flight change ships as-is, is re-scoped into new stories, or is dropped", "manual")],
             body="**As a** maintainer\n**I want** the work already in flight understood and decided on before new work starts\n"
                  "**So that** the pipeline continues from where the codebase actually is\n\n"

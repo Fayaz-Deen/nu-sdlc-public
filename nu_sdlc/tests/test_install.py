@@ -6,9 +6,18 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from nu_sdlc import cli, install  # noqa: E402
+from nu_sdlc import cli, gate, human, install, memory  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def root(tmp_path, as_human):
+    """A repo with the enrolled test human at a fake terminal: an install with --mcp, --progress,
+    --assets or --user is a human's and asks for the passphrase."""
+    assert cli.main(["--root", str(tmp_path), "init", "--product", "t", "--no-install", "--no-hooks"]) == 0
+    as_human.enroll(tmp_path)
+    return tmp_path
 
 
 def test_assets_root_is_this_checkout():
@@ -72,38 +81,38 @@ def test_install_without_mcp_never_touches_mcp_json(tmp_path):
     assert (tmp_path / ".mcp.json").read_text() == "not json"
 
 
-def test_install_mcp_merges_keeps_others_and_is_idempotent(tmp_path, capsys):
+def test_install_mcp_merges_keeps_others_and_is_idempotent(root, capsys):
     other = {"type": "stdio", "command": "x"}
-    (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {"jira": other}, "note": "kept"}))
-    assert cli.main(["--root", str(tmp_path), "install", "--no-hooks", "--mcp"]) == 0
+    (root / ".mcp.json").write_text(json.dumps({"mcpServers": {"jira": other}, "note": "kept"}))
+    assert cli.main(["--root", str(root), "install", "--no-hooks", "--mcp"]) == 0
     report = json.loads(capsys.readouterr().out)["mcp"]
     stitch = json.loads((REPO / "mcp" / "stitch.json").read_text())["mcpServers"]["stitch"]
-    assert _mcp(tmp_path) == {"mcpServers": {"jira": other, "stitch": stitch}, "note": "kept"}
+    assert _mcp(root) == {"mcpServers": {"jira": other, "stitch": stitch}, "note": "kept"}
     assert report["added"] == ["stitch"] and report["changed"] is True
-    before = (tmp_path / ".mcp.json").read_bytes()
-    r = install.install(tmp_path, with_hooks=False, with_mcp=True)["mcp"]
+    before = (root / ".mcp.json").read_bytes()
+    r = install.install(root, with_hooks=False, with_mcp=True)["mcp"]
     assert r["changed"] is False and r["added"] == [] and r["skipped"] == []
-    assert (tmp_path / ".mcp.json").read_bytes() == before
+    assert (root / ".mcp.json").read_bytes() == before
 
 
-def test_install_mcp_creates_the_file_when_absent(tmp_path):
-    r = install.install(tmp_path, with_hooks=False, with_mcp=True)["mcp"]
-    assert r["added"] == ["stitch"] and "stitch" in _mcp(tmp_path)["mcpServers"]
+def test_install_mcp_creates_the_file_when_absent(root):
+    r = install.install(root, with_hooks=False, with_mcp=True)["mcp"]
+    assert r["added"] == ["stitch"] and "stitch" in _mcp(root)["mcpServers"]
 
 
-def test_install_mcp_refuses_a_file_that_is_not_valid_json(tmp_path):
-    (tmp_path / ".mcp.json").write_text("{broken")
+def test_install_mcp_refuses_a_file_that_is_not_valid_json(root):
+    (root / ".mcp.json").write_text("{broken")
     with pytest.raises(SystemExit, match="not valid JSON"):
-        install.install(tmp_path, with_hooks=False, with_mcp=True)
-    assert (tmp_path / ".mcp.json").read_text() == "{broken"
+        install.install(root, with_hooks=False, with_mcp=True)
+    assert (root / ".mcp.json").read_text() == "{broken"
 
 
-def test_install_mcp_leaves_a_different_server_of_the_same_name(tmp_path):
+def test_install_mcp_leaves_a_different_server_of_the_same_name(root):
     mine = {"mcpServers": {"stitch": {"type": "http", "url": "https://example.test/mcp"}}}
-    (tmp_path / ".mcp.json").write_text(json.dumps(mine))
-    r = install.install(tmp_path, with_hooks=False, with_mcp=True)["mcp"]
+    (root / ".mcp.json").write_text(json.dumps(mine))
+    r = install.install(root, with_hooks=False, with_mcp=True)["mcp"]
     assert r["skipped"] == ["stitch"] and r["changed"] is False
-    assert _mcp(tmp_path) == mine
+    assert _mcp(root) == mine
 
 
 def test_install_mcp_is_for_a_product_repo_not_user_wide(tmp_path):
@@ -150,11 +159,11 @@ def test_init_writes_no_plugin_and_no_marketplace(tmp_path):
     assert "enabledPlugins" not in s and "extraKnownMarketplaces" not in s
 
 
-def test_install_progress_writes_the_pinned_marketplace_and_enables_the_plugin(tmp_path, capsys):
+def test_install_progress_writes_the_pinned_marketplace_and_enables_the_plugin(root, capsys):
     # Act
-    assert cli.main(["--root", str(tmp_path), "install", "--progress"]) == 0
+    assert cli.main(["--root", str(root), "install", "--progress"]) == 0
     # Assert
-    s = _settings(tmp_path)
+    s = _settings(root)
     assert s["extraKnownMarketplaces"] == {MARKET: PINNED}
     assert s["enabledPlugins"] == {PLUGIN: True}
     progress = json.loads(capsys.readouterr().out)["progress"]
@@ -162,34 +171,34 @@ def test_install_progress_writes_the_pinned_marketplace_and_enables_the_plugin(t
                         "install": INSTALL_CMD, "note": None, "changed": True}
 
 
-def test_second_install_progress_leaves_the_settings_file_unchanged(tmp_path):
+def test_second_install_progress_leaves_the_settings_file_unchanged(root):
     # Arrange
-    install.install(tmp_path, with_progress=True)
-    before = _settings_path(tmp_path).read_bytes()
+    install.install(root, with_progress=True)
+    before = _settings_path(root).read_bytes()
     # Act
-    r = install.install(tmp_path, with_progress=True)
+    r = install.install(root, with_progress=True)
     # Assert
     assert r["hooks"]["changed"] is False and r["progress"]["changed"] is False
-    assert _settings_path(tmp_path).read_bytes() == before
+    assert _settings_path(root).read_bytes() == before
 
 
-def test_install_progress_keeps_a_plugin_switched_off_by_the_owner(tmp_path):
+def test_install_progress_keeps_a_plugin_switched_off_by_the_owner(root):
     # Arrange
-    _write_settings(tmp_path, {"enabledPlugins": {PLUGIN: False}})
+    _write_settings(root, {"enabledPlugins": {PLUGIN: False}})
     # Act
-    r = install.install(tmp_path, with_progress=True)
+    r = install.install(root, with_progress=True)
     # Assert
-    assert _settings(tmp_path)["enabledPlugins"] == {PLUGIN: False}
+    assert _settings(root)["enabledPlugins"] == {PLUGIN: False}
     assert r["progress"]["enabled"] is False and "false" in r["progress"]["note"]
 
 
-def test_install_progress_upgrades_the_old_unpinned_default(tmp_path):
+def test_install_progress_upgrades_the_old_unpinned_default(root):
     # Arrange
-    _write_settings(tmp_path, {"enabledPlugins": {PLUGIN: True}, "extraKnownMarketplaces": {MARKET: OLD_DEFAULT}})
+    _write_settings(root, {"enabledPlugins": {PLUGIN: True}, "extraKnownMarketplaces": {MARKET: OLD_DEFAULT}})
     # Act
-    r = install.install(tmp_path, with_progress=True)
+    r = install.install(root, with_progress=True)
     # Assert
-    assert _settings(tmp_path)["extraKnownMarketplaces"] == {MARKET: PINNED}
+    assert _settings(root)["extraKnownMarketplaces"] == {MARKET: PINNED}
     assert r["progress"]["pinned"] is True and r["progress"]["changed"] is True
 
 
@@ -208,49 +217,49 @@ def test_install_without_progress_leaves_the_old_default_and_reports_it(tmp_path
     assert "--progress" in p["note"] and p["install"] == INSTALL_CMD
 
 
-def test_install_progress_keeps_a_claude_kit_marketplace_with_another_source(tmp_path):
+def test_install_progress_keeps_a_claude_kit_marketplace_with_another_source(root):
     # Arrange
     mine = {"source": {"source": "directory", "path": "/opt/claude-kit"}}
-    _write_settings(tmp_path, {"extraKnownMarketplaces": {MARKET: mine}})
+    _write_settings(root, {"extraKnownMarketplaces": {MARKET: mine}})
     # Act
-    r = install.install(tmp_path, with_progress=True)
+    r = install.install(root, with_progress=True)
     # Assert
-    assert _settings(tmp_path)["extraKnownMarketplaces"] == {MARKET: mine}
+    assert _settings(root)["extraKnownMarketplaces"] == {MARKET: mine}
     assert r["progress"]["pinned"] is False and MARKET in r["progress"]["note"]
 
 
-def test_install_progress_keeps_a_claude_kit_marketplace_with_another_ref(tmp_path):
+def test_install_progress_keeps_a_claude_kit_marketplace_with_another_ref(root):
     # Arrange
     other = {"source": {"source": "github", "repo": "johnnyvizz/claude-kit", "ref": "main"}}
-    _write_settings(tmp_path, {"extraKnownMarketplaces": {MARKET: other}})
+    _write_settings(root, {"extraKnownMarketplaces": {MARKET: other}})
     # Act
-    r = install.install(tmp_path, with_progress=True)
+    r = install.install(root, with_progress=True)
     # Assert
-    assert _settings(tmp_path)["extraKnownMarketplaces"] == {MARKET: other}
+    assert _settings(root)["extraKnownMarketplaces"] == {MARKET: other}
     assert r["progress"]["ref"] == "main" and r["progress"]["pinned"] is False and r["progress"]["note"]
 
 
-def test_install_progress_keeps_the_users_other_plugins_and_marketplaces(tmp_path):
+def test_install_progress_keeps_the_users_other_plugins_and_marketplaces(root):
     # Arrange
     other_market = {"source": {"source": "github", "repo": "someone/else"}}
-    _write_settings(tmp_path, {"enabledPlugins": {"tool@else": True},
+    _write_settings(root, {"enabledPlugins": {"tool@else": True},
                                "extraKnownMarketplaces": {"else": other_market}})
     # Act
-    install.install(tmp_path, with_progress=True)
+    install.install(root, with_progress=True)
     # Assert
-    s = _settings(tmp_path)
+    s = _settings(root)
     assert s["enabledPlugins"] == {"tool@else": True, PLUGIN: True}
     assert s["extraKnownMarketplaces"] == {"else": other_market, MARKET: PINNED}
 
 
 @pytest.mark.parametrize("key", ["enabledPlugins", "extraKnownMarketplaces"])
-def test_install_progress_refuses_plugin_settings_that_are_not_an_object(tmp_path, key):
+def test_install_progress_refuses_plugin_settings_that_are_not_an_object(root, key):
     # Arrange
-    _write_settings(tmp_path, {key: [PLUGIN]})
+    _write_settings(root, {key: [PLUGIN]})
     # Act / Assert
     with pytest.raises(SystemExit, match=key):
-        install.install(tmp_path, with_progress=True)
-    assert _settings(tmp_path) == {key: [PLUGIN]}
+        install.install(root, with_progress=True)
+    assert _settings(root) == {key: [PLUGIN]}
 
 
 def test_install_progress_is_for_a_product_repo_not_user_wide(tmp_path):
@@ -303,6 +312,48 @@ def test_delivery_commands_do_not_depend_on_the_progress_plugin(tmp_path, capsys
     assert without[1:] == with_plugin[1:]
     assert "progress" not in init_without and '"progress"' in init_with   # only the report names the leftover
     assert _settings(enabled)["enabledPlugins"] == {PLUGIN: True}
+
+
+def test_an_install_that_needs_a_human_refuses_without_a_terminal(tmp_path, monkeypatch):
+    """--mcp, --progress, --assets, --user, or a source that is not this package's own checkout
+    (NU_SDLC_ASSETS counts): refused at once, and nothing is written."""
+    assert cli.main(["--root", str(tmp_path), "init", "--product", "t", "--no-install", "--no-hooks"]) == 0
+    other = tmp_path / "other-checkout"
+    (other / "agents").mkdir(parents=True)
+    (other / install.WORKFLOW_SRC).mkdir(parents=True)
+    (other / install.WORKFLOW_SRC / "SKILL.md").write_text("x")
+    for kw in ({"with_mcp": True}, {"with_progress": True}, {"assets": REPO}, {"assets": other}):
+        with pytest.raises(SystemExit, match="human-only"):
+            install.install(tmp_path, with_hooks=False, **kw)
+    with pytest.raises(SystemExit, match="human-only"):
+        install.install_user(REPO, root=tmp_path)
+    monkeypatch.setenv("NU_SDLC_ASSETS", str(other))
+    with pytest.raises(SystemExit, match="human-only"):
+        install.install(tmp_path, with_hooks=False)
+    assert not (tmp_path / ".claude").exists() and not (tmp_path / ".mcp.json").exists()
+
+
+def test_a_plain_install_from_this_checkout_asks_nobody(tmp_path, monkeypatch):
+    monkeypatch.setenv("NU_SDLC_ASSETS", str(REPO))         # the package's own checkout: no human needed
+    r = install.install(tmp_path)
+    assert r["agents"] > 0 and r["registry"] is True
+
+
+def test_an_authorized_install_cites_its_authorization(root, as_human):
+    install.install(root, with_hooks=False, with_mcp=True)
+    (event,) = [e for e in memory.read_events(root, stage="human") if e["note"].startswith("install ")]
+    assert "mcp=yes" in event["note"] and "auth=" in event["note"]
+    assert "with the MCP servers" in as_human.shown
+    assert human.problems(root) == [] and not [e for e in gate.run(root) if "install" in e]
+
+
+def test_init_with_a_terminal_offers_to_enroll_and_without_one_says_how(tmp_path, as_human, monkeypatch, capsys):
+    monkeypatch.setattr(human, "_interactive", lambda: True)
+    assert cli.main(["--root", str(tmp_path / "a"), "init", "--no-install", "--no-hooks"]) == 0
+    assert human.enrolled(tmp_path / "a") and "enrolled nu" in capsys.readouterr().out
+    monkeypatch.setattr(human, "_interactive", lambda: False)
+    assert cli.main(["--root", str(tmp_path / "b"), "init", "--no-install", "--no-hooks"]) == 0
+    assert not human.enrolled(tmp_path / "b") and "human enroll --name" in capsys.readouterr().out
 
 
 def test_install_into_the_checkout_itself_only_touches_hooks():

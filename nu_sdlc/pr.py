@@ -28,6 +28,7 @@ from .artifacts import Artifact, state_root
 
 STAGE = "12-release"
 PR_HOLD_NOTE = "pr: preview written, awaiting pull request"
+PR_OPEN_NOTE = "pull request push and open"   # the event `pr open` cites its authorization in (human.problems)
 # shortcut: any https host, so GitHub Enterprise works; narrow to one host if a repo needs it
 _PR_URL = re.compile(r"^https://[\w.-]+/[\w.-]+/[\w.-]+/pull/\d+$")
 
@@ -93,8 +94,9 @@ def preview(root: Path, story_id: str) -> dict[str, Any]:
     return {"story": story_id, "preview": str(path), "integration": prof["integration"], "next": nxt}
 
 
-def open_pr(root: Path, story_id: str, *, ready: bool = False) -> dict[str, Any]:
-    human.require_human("pr open")
+def open_pr(root: Path, story_id: str, *, ready: bool = False, by: str | None = None) -> dict[str, Any]:
+    """A human pushes and opens the pull request, after the passphrase at a terminal; the event
+    cites the authorization. Without `gh` it only prints the steps and asks nothing."""
     root = Path(root)
     story = _story(root, story_id)
     prof = profile.effective(root)
@@ -116,9 +118,20 @@ def open_pr(root: Path, story_id: str, *, ready: bool = False) -> dict[str, Any]
             f"title `{title(story)}`, empty body",
             f"after the merge: nu-sdlc transition {story_id} Done",
         ]}
+    by = human.default_name(root, by)
+    nonce = human.authorize(root, "pr-open", story_id, by,
+                            detail=f"push {human.show(branch)} and open a {'ready' if ready else 'draft'} pull request "
+                                   f"for {story_id} \"{human.show(story.title)}\" into {human.show(base)}")
+    # the effect that cites the authorization comes first: a slow push or `gh` must not leave it outside the
+    # window the gate allows. The outcome is a second event, with no citation.
+    memory.log_event(root, STAGE, by, story_id, "info", note=f"{PR_OPEN_NOTE} {branch} {human.cite(nonce)}")
+
+    def failed(what: str, err: str) -> SystemExit:
+        memory.log_event(root, STAGE, by, story_id, "info", note=f"pull request failed: {what}: {err.strip()[:200]}")
+        return SystemExit(f"{what} failed: {err.strip()}")
     rc, _, err = gitio.run(root, "push", "-u", "origin", branch)
     if rc != 0:
-        raise SystemExit(f"git push failed: {err.strip()}")
+        raise failed("git push", err)
     url = story.fields.get("PR", "")
     action = "updated"
     if not url:
@@ -129,10 +142,9 @@ def open_pr(root: Path, story_id: str, *, ready: bool = False) -> dict[str, Any]
         if not _PR_URL.match(url):               # no url printed, or the branch already has a pull request
             url, action = _existing(root, branch), "linked"
         if not url:
-            raise SystemExit(f"gh pr create failed: {err.strip() or 'it printed no pull request URL'}")
+            raise failed("gh pr create", err.strip() or "it printed no pull request URL")
         artifacts.set_field(story, "PR", url)
-    who = f" [NU_SDLC_HUMAN={human.override_name()}]" if human.override_name() else ""
-    memory.log_event(root, STAGE, "human", story_id, "info", note=f"pull request {action}: {url}{who}")
+    memory.log_event(root, STAGE, by, story_id, "info", note=f"pull request {action}: {url}")
     return {"story": story_id, "action": action, "pr": url, "branch": branch}
 
 

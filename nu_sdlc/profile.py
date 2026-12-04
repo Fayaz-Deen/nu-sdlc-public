@@ -21,7 +21,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import adopt, human, memory
+from . import adopt, human, locks, memory
 from .artifacts import state_root
 
 COMMANDS = ("test", "lint", "format", "typecheck")
@@ -163,24 +163,27 @@ def _row(key: str, value: Any, source: str) -> dict[str, str]:
 
 
 def detect(root: Path) -> list[dict[str, str]]:
-    """Fill the keys that are not set. A key that is set, also to null, is never overwritten."""
+    """Fill the keys that are not set. A key that is set, also to null, is never overwritten.
+    The file is read and written under the config lock `human.enroll` takes, so an enrollment
+    that lands while the repo is scanned is not lost."""
     root = Path(root)
-    cfg = _load(root)
     found = _detected(root)
     rows: list[dict[str, str]] = []
-    new = cfg
-    for key in KEYS:
-        current = _get(cfg, key)
-        if current is not _ABSENT:
-            rows.append(_row(key, current, "off (human)" if current is None else "set"))
-        elif key in found:
-            value, source = found[key]
-            new = _with(new, key, value)
-            rows.append(_row(key, value, f"detected ({source})"))
-        else:
-            rows.append(_default_row(root, key))
-    if new != cfg:
-        _save(root, new)
+    with locks.locked(root, "config"):
+        cfg = _load(root)
+        new = cfg
+        for key in KEYS:
+            current = _get(cfg, key)
+            if current is not _ABSENT:
+                rows.append(_row(key, current, "off (human)" if current is None else "set"))
+            elif key in found:
+                value, source = found[key]
+                new = _with(new, key, value)
+                rows.append(_row(key, value, f"detected ({source})"))
+            else:
+                rows.append(_default_row(root, key))
+        if new != cfg:
+            _save(root, new)
     return rows
 
 
@@ -221,8 +224,9 @@ def effective(root: Path) -> dict[str, Any]:
     }
 
 
-def set_key(root: Path, key: str, value: str) -> dict[str, Any]:
-    human.require_human("profile set")
+def set_key(root: Path, key: str, value: str, by: str | None = None) -> dict[str, Any]:
+    """A human sets one key, after the passphrase at a terminal; the event cites the authorization,
+    whose scope is the key and the stored value."""
     root = Path(root)
     if key not in KEYS:
         raise SystemExit(f"unknown profile key {key!r}; one of: {', '.join(KEYS)}")
@@ -237,7 +241,11 @@ def set_key(root: Path, key: str, value: str) -> dict[str, Any]:
         raise SystemExit(f"integration is one of: {', '.join(INTEGRATIONS)}")
     elif key == "branch_pattern" and "{id}" not in value:
         raise SystemExit("branch_pattern must contain {id}")
-    _save(root, _with(_load(root), key, stored))
-    who = f" [NU_SDLC_HUMAN={human.override_name()}]" if human.override_name() else ""
-    memory.log_event(root, "profile", "human", "", "info", note=f"profile set {key}{who}")
+    scope = f"{key}={json.dumps(stored)}"
+    by = human.default_name(root, by)
+    nonce = human.authorize(root, "profile-set", scope, by,
+                            detail=f"set the profile key {key} to {human.show(json.dumps(stored), 200)}")
+    with locks.locked(root, "config"):                     # re-read inside: an enrollment may have written meanwhile
+        _save(root, _with(_load(root), key, stored))
+    memory.log_event(root, "profile", by, "", "info", note=f"profile set {scope} {human.cite(nonce)}")
     return {"key": key, "value": stored}

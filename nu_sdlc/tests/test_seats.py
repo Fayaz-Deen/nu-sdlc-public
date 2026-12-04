@@ -67,10 +67,10 @@ def test_an_unknown_name_is_its_own_seat(repo):
     assert loop.seat_key(seats, "QA") == loop.seat_key(seats, "nu-code-reviewer") == loop.seat_key(seats, "qa")
 
 
-def test_the_human_signoff_review_still_works(repo):
+def test_the_human_signoff_review_still_works(repo, as_human):
     s = epic_and_story(repo)
-    r = loop.signoff(repo, s.id, "fayaz")
-    assert r.signoffs() and r.fields["Reviewer"] == "fayaz"
+    r = loop.signoff(repo, s.id, "nu")
+    assert r.signoffs() and r.fields["Reviewer"] == "nu"
     index.write(repo)
     assert not [e for e in gate.run(repo) if r.id in e]
 

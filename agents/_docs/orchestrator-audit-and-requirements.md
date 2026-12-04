@@ -439,10 +439,12 @@ found: `python -m nu_sdlc.cli signoff`, and `python -c` calling `loop.signoff()`
 moved into the code paths: `nu_sdlc/human.py` -- Claude Code sets `CLAUDECODE=1` in every process it
 spawns (verified against the env-vars docs), a human's terminal does not; the five human-only
 operations (and a review body carrying `Operator-Signoff:`) refuse under it whichever route
-reaches them. `NU_SDLC_HUMAN=<name>` is the deliberate override and is written into the ledger next
-to the action. The suite was then found to fail under `CLAUDECODE=1` -- exactly the environment
-when Claude Code runs pytest -- so `conftest.py` makes every test act as the human unless it opts
-into the agent environment; the suite now passes identically in both.
+reaches them. An override variable then let a human inside a Claude Code terminal act; it was
+removed on 2026-12-04, when a security audit showed every environment signal can be forged: each
+human-only command now asks for the enrolled human's passphrase at a terminal (`nu_sdlc/human.py`).
+The suite was then found to fail under `CLAUDECODE=1` -- exactly the environment when Claude Code
+runs pytest -- so `conftest.py` gives no test a terminal and lets a test that acts as the human ask
+for a fake one (`as_human`); the suite passes identically in both.
 
 Fault injection on state: a crashed writer's partial ledger line swallowed the next event (writer
 now starts on a fresh line); one garbage line in `decisions.jsonl` crashed `nu-sdlc next` (reader

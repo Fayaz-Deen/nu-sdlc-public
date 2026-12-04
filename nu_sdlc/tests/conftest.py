@@ -1,7 +1,11 @@
-"""Tests run the same whether pytest is launched from a human terminal or from
-inside Claude Code (which exports CLAUDECODE=1). Tests that exercise a
-human-only path act as the human unless they set the agent environment
-themselves (see test_human_boundary.py)."""
+"""Tests run the same whether pytest is launched from a human terminal or from inside Claude Code
+(which exports CLAUDECODE=1). No test reaches the real terminal or the user's human store: by
+default there is no terminal, so every human-only action is refused. A test that acts as the
+human requests `as_human`: a test human enrolled in a temporary store with a low iteration count,
+and a fake terminal that answers the passphrase prompt (test_human_auth.py also runs the real
+terminal code under a pseudo-terminal)."""
+import io
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -10,13 +14,77 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+# a throwaway string for test stores only
+TEST_PASSPHRASE = "test passphrase, not a secret"
+
+
+def _no_terminal():
+    raise OSError("no terminal in a test")
+
 
 @pytest.fixture(autouse=True)
-def _act_as_human(monkeypatch):
+def _hermetic(monkeypatch, tmp_path_factory):
+    from nu_sdlc import human
     monkeypatch.delenv("CLAUDECODE", raising=False)
-    monkeypatch.delenv("NU_SDLC_HUMAN", raising=False)
     monkeypatch.delenv("NU_SDLC_STATE", raising=False)
     monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)   # the guard's commit check reads it
+    monkeypatch.delenv("NU_SDLC_EVAL_PASSPHRASE", raising=False)
+    monkeypatch.setenv(human.STORE_ENV, str(tmp_path_factory.mktemp("store") / "humans.json"))
+    monkeypatch.setattr(human, "_open_tty", _no_terminal)
+    monkeypatch.setattr(human, "_interactive", lambda: False)
+
+
+class _Screen(io.BytesIO):
+    def close(self):        # keep what was shown for the test to read
+        pass
+
+
+class FakeHuman:
+    """The human at a fake terminal. `passphrases` answers each prompt by the name in it; `shown`
+    is what each prompt put on the terminal."""
+
+    def __init__(self, monkeypatch):
+        from nu_sdlc import human
+        self.module = human
+        self.name = "nu"
+        self.passphrases = {"nu": TEST_PASSPHRASE}
+        self.prompts: list[str] = []
+        self.screens: list[_Screen] = []
+        monkeypatch.setattr(human, "ITERATIONS", 1000)
+        monkeypatch.setattr(human, "_open_tty", self._open)
+        monkeypatch.setattr(human, "_read_secret", self._read)
+
+    def _open(self):
+        s = _Screen()
+        self.screens.append(s)
+        return s
+
+    def _read(self, tty, prompt, *, echo=False):
+        self.prompts.append(prompt)
+        if echo:
+            return self.name
+        m = re.search(r"for ([^\s:,]+)", prompt)
+        return self.passphrases.get(m.group(1) if m else self.name, TEST_PASSPHRASE)
+
+    @property
+    def shown(self) -> str:
+        return "".join(s.getvalue().decode() for s in self.screens)
+
+    def enroll(self, root, name="nu", by=None):
+        self.passphrases.setdefault(name, TEST_PASSPHRASE + " " + name)
+        return self.module.enroll(root, name, by=by)
+
+
+@pytest.fixture
+def as_human(monkeypatch):
+    return FakeHuman(monkeypatch)
+
+
+def enroll_if_requested(request, root):
+    """A repo fixture's last step: when the test requests `as_human`, enroll the test human `nu`."""
+    if "as_human" in request.fixturenames:
+        request.getfixturevalue("as_human").enroll(root)
+    return root
 
 
 def run_git(path, *args):
@@ -33,9 +101,9 @@ def git():
 
 
 @pytest.fixture
-def repo(tmp_path, git):
+def repo(tmp_path, git, request):
     """A product repo: a git repository on `main` with one commit, one test file and an
-    initialised state root."""
+    initialised state root. With `as_human` in the test, the test human `nu` is enrolled."""
     from nu_sdlc import cli
     git(tmp_path, "init", "-q", "-b", "main")
     (tmp_path / "app.py").write_text("VALUE = 1\n")
@@ -45,4 +113,4 @@ def repo(tmp_path, git):
     git(tmp_path, "add", "-A")
     git(tmp_path, "commit", "-q", "-m", "init")
     assert cli.main(["--root", str(tmp_path), "init", "--product", "t", "--no-install"]) == 0
-    return tmp_path
+    return enroll_if_requested(request, tmp_path)

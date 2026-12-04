@@ -18,6 +18,12 @@ def _answer_all(repo, epic, skip=()):
             interview.record(repo, epic, area, f"What about {area}?", f"answer for {area}")
 
 
+def _yes(repo, epic):
+    """The human replies yes in the session (the reply hook counts it), then the read-back is confirmed."""
+    interview.human_turn(repo)
+    return interview.confirm(repo, epic, by="Fayaz")
+
+
 def test_record_assigns_ids_in_order(repo, epic):
     first = interview.record(repo, epic, "users", "Who uses it?", "Store staff")
     second = interview.record(repo, epic, "scope", "Which refunds?", "Full refunds only")
@@ -72,7 +78,7 @@ def test_close_needs_the_read_back(repo, epic):
     _answer_all(repo, epic)
     with pytest.raises(SystemExit, match="not confirmed"):
         interview.close(repo, epic)
-    interview.confirm(repo, epic, by="Fayaz")
+    _yes(repo, epic)
     assert interview.close(repo, epic)["closed"] is True
     events = memory.read_events(repo, stage="01-clarify", artifact_id=epic)
     assert [e["outcome"] for e in events] == ["info", "ok"]
@@ -87,11 +93,11 @@ def test_confirm_refuses_while_an_area_is_open(repo, epic):
 
 def test_an_answer_after_the_read_back_makes_it_stale(repo, epic):
     _answer_all(repo, epic)
-    interview.confirm(repo, epic, by="Fayaz")
+    _yes(repo, epic)
     interview.record(repo, epic, "scope", "Partial refunds too?", "No")
     with pytest.raises(SystemExit, match="not confirmed"):
         interview.close(repo, epic)
-    interview.confirm(repo, epic, by="Fayaz")
+    _yes(repo, epic)
     assert interview.close(repo, epic)["closed"] is True
 
 
@@ -108,7 +114,7 @@ def test_a_correction_replaces_the_old_answer(repo, epic):
 
 def test_a_closed_interview_takes_no_more_answers(repo, epic):
     _answer_all(repo, epic)
-    interview.confirm(repo, epic, by="Fayaz")
+    _yes(repo, epic)
     interview.close(repo, epic)
     with pytest.raises(SystemExit, match="closed"):
         interview.record(repo, epic, "scope", "Late question", "late answer")
@@ -128,6 +134,7 @@ def test_the_cli_runs_the_whole_interview(repo, epic, capsys):
     main = lambda *args: cli.main(["--root", str(repo), "interview", *args])  # noqa: E731
     for area in interview.AREAS:
         assert main("record", epic, "--area", area, "--q", f"About {area}?", "--a", "fine") == 0
+    interview.human_turn(repo)
     assert main("confirm", epic, "--by", "Fayaz") == 0
     assert main("close", epic) == 0
     capsys.readouterr()
@@ -149,7 +156,7 @@ def test_status_is_open_then_closed(repo, epic, capsys):
     assert cli.main(["--root", str(repo), "interview", "status", epic]) == 1
     assert capsys.readouterr().out.strip() == "open"
     _answer_all(repo, epic)
-    interview.confirm(repo, epic, by="Fayaz")
+    _yes(repo, epic)
     interview.close(repo, epic)
     assert cli.main(["--root", str(repo), "interview", "status", epic]) == 0
     assert capsys.readouterr().out.strip() == "closed"
@@ -175,7 +182,7 @@ def test_stage_02_cannot_start_on_an_open_interview(repo, epic):
     with pytest.raises(SystemExit, match="interview of .* is open"):
         _log(repo, "02-brd", "nu-prd-creator", epic, "started")
     _answer_all(repo, epic)
-    interview.confirm(repo, epic, by="Fayaz")
+    _yes(repo, epic)
     interview.close(repo, epic)
     assert _log(repo, "02-brd", "nu-prd-creator", epic, "started") == 0
 
@@ -265,11 +272,39 @@ def test_the_reply_that_carried_the_last_answer_is_not_the_yes(repo, epic, monke
         interview.confirm(repo, epic, by="Fayaz")
 
 
-def test_a_named_human_confirms_inside_a_session(repo, epic, monkeypatch):
-    monkeypatch.setenv("CLAUDECODE", "1")
-    monkeypatch.setenv("NU_SDLC_HUMAN", "Fayaz")
+def test_without_a_terminal_confirm_waits_for_a_reply_even_with_no_session_marker(repo, epic):
+    """An environment variable no longer makes a process the human: with no terminal (the Bash
+    tool, a script) the reply count decides, CLAUDECODE or not."""
     _answer_all(repo, epic)
-    assert interview.confirm(repo, epic, by="Fayaz")["by"] == "Fayaz"
+    with pytest.raises(SystemExit, match=NO_REPLY):
+        interview.confirm(repo, epic, by="Fayaz")
+
+
+def test_an_enrolled_human_at_a_terminal_confirms_with_the_passphrase(repo, epic, as_human):
+    _answer_all(repo, epic)
+    row = interview.confirm(repo, epic, by="nu")           # no reply counted: the passphrase stands for the yes
+    assert row["by"] == "nu" and row["auth"] and row["ts"]
+    assert interview.state(repo, epic)["confirmed_auth"] == row["auth"]
+    assert "auth=" + row["auth"] in memory.read_events(repo, stage="01-clarify", artifact_id=epic)[-1]["note"]
+    assert "confirm the read-back" in as_human.shown
+
+
+def test_a_wrong_passphrase_does_not_fall_back_to_the_reply_count(repo, epic, as_human):
+    _answer_all(repo, epic)
+    interview.human_turn(repo)
+    as_human.passphrases["nu"] = "not the passphrase at all"
+    with pytest.raises(SystemExit, match="wrong passphrase"):
+        interview.confirm(repo, epic, by="nu")
+    assert interview.state(repo, epic)["confirmed"] is False
+
+
+def test_under_claude_code_the_reply_count_decides_even_with_a_terminal(repo, epic, as_human, monkeypatch):
+    monkeypatch.setenv("CLAUDECODE", "1")
+    _answer_all(repo, epic)
+    with pytest.raises(SystemExit, match=NO_REPLY):
+        interview.confirm(repo, epic, by="nu")
+    interview.human_turn(repo)
+    assert "auth" not in interview.confirm(repo, epic, by="nu")
 
 
 def test_confirm_refuses_an_interview_without_an_answer(repo, epic):

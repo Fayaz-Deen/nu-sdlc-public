@@ -115,7 +115,7 @@ nu-sdlc/                        ← this repo: HOW agents think (Layer 1). No ap
 │   ├── profile.py · gitio.py      #   repo profile: commands, base branch, integration; the git calls the delivery commands share
 │   ├── floor.py                   #   verify floor: checks, secrets and test guard on the story's commit
 │   ├── branch.py · pr.py          #   the story branch; pull request preview / open / sync
-│   ├── human.py                   #   the human-only boundary, enforced in the code paths (CLAUDECODE=1)
+│   ├── human.py                   #   the human-only boundary: a passphrase typed at a terminal, per action
 │   ├── _hooks/block_handwritten_state.py   # the PreToolUse hook itself
 │   └── tests/                     #   pytest -- state core, ledger, loop, install, scan, hooks, prompt lints
 ├── agents/
@@ -325,9 +325,9 @@ What the `PreToolUse` hook blocks — and only this:
 |---|---|---|
 | Bash | A command that mentions a protected line (`Status:`, `Verified:`, `Operator-Signoff:`, in plain or `**bold**` form) or an artifact id header **and** contains a write idiom (`>`, `>>`, `tee`, `sed -i`, `perl -pi`, heredoc into a file). | `grep Status story.md`, `cat story.md`, `echo` with no redirection, and any `python3 -m nu_sdlc …` call. |
 | Bash, before `git commit` | A commit while `nu-sdlc gate` fails, in a repo with a state folder. The hook runs the plain gate first. | A commit when the gate passes. |
-| Edit / Write / MultiEdit / NotebookEdit | Any write to a CLI-owned file under a state root (`INDEX.md`, `config.json`, `decisions.jsonl`, `.ledger/`), to `.mcp.json`, `.claude/hooks/` or an installed copy of the package. Under `epics/ stories/ reviews/`: new content carrying a protected line or an id header; under `reviews/`, a `Story`, `Author`, `Reviewer` or `Verdict` header field; a removed `> **Tier:**` line (it counts as loosening the tier). | The story body. `- **Verify:** …` lines (author-written by design). `> **Tier:** …` (AGENTS.md rule 2 gives Tier to the Architect seat). Any file outside a state root. |
+| Edit / Write / MultiEdit / NotebookEdit | Any write to a CLI-owned file under a state root (`INDEX.md`, `config.json`, `decisions.jsonl`, `.ledger/`), to `.mcp.json`, `.claude/hooks/`, `.git/config`, `.git/hooks/` or an installed copy of the package. In a product repo, a `nu_sdlc/`, `nu_sdlc.py`, `sitecustomize.py`, `usercustomize.py` or `.pth` file at the root (it would load in place of the CLI and the hook). Under `epics/ stories/ reviews/`: new content carrying a protected line or an id header; under `reviews/`, a `Story`, `Author`, `Reviewer` or `Verdict` header field; a removed `> **Tier:**` line (it counts as loosening the tier). | The story body. `- **Verify:** …` lines (author-written by design). `> **Tier:** …` (AGENTS.md rule 2 gives Tier to the Architect seat). Any file outside a state root. |
 
-| MCP tools (`mcp__.*`) | A tool that pushes, merges or changes a pull request; a git-host tool that writes a file, a branch or a repository; any input that names a state file or carries a sign-off line. | Read tools, and tools whose input names no protected path. |
+| MCP tools (`mcp__.*`) | A tool that pushes, merges or changes a pull request; a git-host tool that writes a file, a branch or a repository; any input that names a state file or carries a sign-off line; a command sent to the Terminal pane that the Bash rules block. | Read tools, and tools whose input names no protected path. |
 
 Anything unexpected — unknown tool, unreadable payload, `nu-sdlc` not importable — **fails open**
 (exit 0), so a hook can never wedge a session.
@@ -337,7 +337,7 @@ Anything unexpected — unknown tool, unreadable payload, `nu-sdlc` not importab
 The `PreToolUse` hook enforces the boundary at the tool call, for Bash, Edit, Write, MultiEdit,
 NotebookEdit and MCP tools (matcher `Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__.*`):
 
-| Only a human, in a terminal | Why |
+| Only a human, with the passphrase at a terminal | Why |
 |---|---|
 | `nu-sdlc decision resolve` | AGENTS.md rule 5: agents defer judgment calls; a human answers in batch. `nu-sdlc decision decide` is the agent's command: `nu-decision-maker` only, and only with a written basis. || `nu-sdlc verify mark` | A manual AC is a human confirmation; an agent marking it is self-certification. A manual AC counts only when the ledger holds the mark; a hand-written manual line fails the gate. |
 | `nu-sdlc signoff`, or any `Operator-Signoff:` text — including smuggled through `nu-sdlc new review --body` | AGENTS.md rule 7: a hard-gate story ships only on a human's line. |
@@ -345,22 +345,77 @@ NotebookEdit and MCP tools (matcher `Bash|Edit|Write|MultiEdit|NotebookEdit|mcp_
 | `nu-sdlc profile set` | An agent that could change `commands.test` could switch a check off. The value `null` turns one check off, and only a human sets it. |
 | `nu-sdlc pr open` | Pushing a branch and opening a pull request are outward acts. An agent stops at `nu-sdlc pr preview`. The hook also blocks a plain `git push` and `gh pr create`, `gh pr merge`, `gh pr ready`, so in a repo with these hooks an agent never pushes; a human does it in a terminal. |
 | The move to `Abandoned` (`transition <id> Abandoned`) | A final status, from Draft, Ready or Blocked: dropping work is a human's call. A story that depends on an abandoned story waits for a human. |
+| `nu-sdlc install` with `--assets`, `--mcp`, `--user` or `--progress`, or from a source that is not the package's own checkout (`NU_SDLC_ASSETS` counts) | It copies agent files, the stage registry or MCP servers from a place an agent could have prepared. A plain `install` or `init` from the package's own checkout needs no one. |
+| `nu-sdlc human enroll`, `nu-sdlc human audit` | Who may authorize, and the check of every authorization. |
+| `nu-sdlc interview confirm`, to make the answers a basis | In a session the read-back is confirmed by the count of the human's replies, which an agent can raise. Only a confirmation a human made at a terminal with the passphrase makes an answer a basis for `decision decide`. |
 
 | Never, by anyone through an agent | Why |
 |---|---|
 | Loosening `> **Tier:**` (an Edit whose old→new tier is looser) | AGENTS.md rule 2. Tightening is `nu-sdlc tier`, which refuses to loosen. |
 | Writing `.claude/settings*.json`, `.claude/agents/`, `.claude/skills/` | An agent may not change its own hooks, definitions or skills. They are edited in this repo and re-installed with `nu-sdlc install`. |
+| Writing `.git/config` or `.git/hooks/`; `git -c alias.…` or `git config … alias.`; `gh api` writes to `pulls`, `merges`, `git/refs` or `contents` | A git alias, a hooks path or a hook runs outside the hook, the human's commits too; the API calls commit, merge or move a branch on the host without a push. |
 | `git push --force`, `git reset --hard`, `git checkout -- .`, `git restore .`, `git clean -f`, `git branch -D`, `rm -r` of `/` `~` `.` or anything under `nu-sdlc/`, `mv` of anything under `nu-sdlc/` | Irreversible. |
 | Editing `INDEX.md`, `config.json` (which holds `operator_signoff_for`), `decisions.jsonl`, `stage-registry.json`, `baseline.json`, `.ledger/`, `pr/` | CLI-owned. |
 
-The hook is the first line, and it fails open on anything it does not understand so it can never
-wedge a session. The second line holds when the first is bypassed: the eight human-only code paths
-(`nu_sdlc/human.py`) refuse in any process Claude Code spawned — Claude Code sets `CLAUDECODE=1` in
-every Bash call, hook and subagent — so `python -m nu_sdlc.cli signoff`, a `python -c` calling
-`loop.signoff()`, or a script all get the same refusal, while your own terminal does not. A human
-driving from inside a Claude Code terminal sets `NU_SDLC_HUMAN=<name>`; it is written into the ledger
-next to the action, so an agent that sets it leaves a fingerprint. The gate then re-checks every
-invariant before a commit.
+The hook is a seatbelt: it reads command text, which can never be checked completely (a script file,
+a quoted verb, a variable), and it fails open on anything it does not understand so it can never
+wedge a session. The CLI is the authority (`nu_sdlc/human.py`). Every human-only command opens the
+terminal itself, shows what it is about to do (the story and its title, the decision and its
+question, the setting and its value) and reads the enrolled human's passphrase without echo. No
+environment variable, no `CLAUDECODE` cleared, no script and no pseudo-terminal stands in for it:
+the passphrase is the one thing an agent does not have. Without a terminal (the Bash tool has none)
+the command refuses at once and tells an agent to defer. On success the CLI logs an authorization
+with a one-time code, writes the effect in the same process, and the effect cites the code; the gate
+fails any human-only effect that cites no matching, recent authorization, or one already used.
+
+**Enroll once.** In a terminal, in the product repo: `nu-sdlc human enroll --name <you>`, and type a
+passphrase of at least 12 characters twice. The salted check value goes to your own store,
+`~/.config/nu-sdlc/humans.json` (readable by you only); the repo's `nu-sdlc/config.json` gets only a
+fingerprint, so a change of who may authorize shows in a diff. `nu-sdlc init` offers this when you
+run it at a terminal. A second person enrolls with `--by <an enrolled name>`, which asks that
+person's passphrase first. With one human enrolled, `--by` may be left out of every command.
+
+**Sign off (or resolve, mark, pause) in a terminal:** run `nu-sdlc signoff US-...`, read what the
+prompt shows, type the passphrase. **In the Claude Code desktop app:** the agent defers and gives
+you the exact command; you run it in the Terminal pane and type the passphrase there (it is not
+echoed). The hook refuses a human-only command an agent sends to the Terminal pane itself. Inside a
+process Claude Code started (`CLAUDECODE=1`) the command refuses before it asks.
+
+**Check the record.** `nu-sdlc human audit` (passphrase again) recomputes the keyed check value of
+every authorization and the hash of the ledger before each one, and reports every authorization it
+could not check (one by a name this repo does not enroll, or by a human whose check value is not on
+this machine) as a failure. Run it before a release.
+
+**A new repo is strict.** `nu-sdlc init` writes `"human_auth_required": true` into `config.json`.
+With it, every human-only record needs an authorization, also before anyone enrolled: a sign-off,
+a resolved decision or a manual mark written past the CLI fails the gate, and says a human must
+enroll.
+
+**What this does not do.**
+- Until a human enrolls, the first enrollment is open to anyone with a terminal, a pseudo-terminal
+  included: enroll right after `init`. "First" means neither `config.json` nor the ledger names a
+  human; after that, an enrollment needs an enrolled human's passphrase.
+- A process running as your user can still edit the nu-sdlc code you will run next, replace the
+  check value in your store, or append a forged authorization to the ledger. The gate cannot check
+  a forged authorization by an enrolled name (it has no secret); `human audit` can, and it also finds
+  a ledger changed before an authorization.
+- The newest authorization in the ledger can be deleted without a trace: nothing after it anchors it.
+- A resume or a profile change made by editing the files directly (`paused.json`, `config.json`)
+  leaves no event for the gate to check; only the hook stands there.
+- In a repo without `human_auth_required`, a record backdated to before the first enrollment passes
+  as old.
+- A short passphrase can be guessed offline from the store.
+- With your own git-host token an agent can push and merge outside the CLI: only branch protection
+  with a required review on the host stops that.
+
+**An existing repo, once:** enroll a human (`nu-sdlc human enroll --name <you>`). Without the key,
+human-only records from before the first enrollment carry no authorization; `nu-sdlc status` lists
+them once as `info` and the gate does not fail on them, and until someone enrolls `status` says that
+enrollment is pending. They are told apart by time: a record without an authorization dated before
+the first `enroll` event in the ledger (a date-only record such as an old decision up to and
+including that day) is old; one after it fails the gate. To opt in to the strict check, a human adds
+`"human_auth_required": true` to `nu-sdlc/config.json` after enrolling, when `nu-sdlc status` lists
+no old record: from then on an old record fails the gate too.
 
 ### Scan — deterministic checks inside the gate
 
@@ -546,19 +601,25 @@ Code again and run `/nu-sdlc run` — it reads the ledger and continues.
 
 ### 7. What you do
 
+In a terminal. Each command marked "passphrase" shows what it is about to do and asks for yours.
+
 ```bash
+nu-sdlc human enroll --name nu       # once per repo: your passphrase, twice (init offers it)
 nu-sdlc interview status <EP-id>     # closed, open or exempt; Stage 02 waits while it is open
 nu-sdlc next                         # what the loop would do next, and why it is waiting on you
 nu-sdlc decision list                # what agents deferred to you
-nu-sdlc decision resolve <id> "your answer" --by nu
+nu-sdlc decision resolve <id> "your answer"   # passphrase
 nu-sdlc transition <id> Ready        # a Blocked story, after you've resolved its decision
-nu-sdlc signoff <id> --by nu      # the hard-gate release line — the one write only you can make
-nu-sdlc pause --by nu             # stop the loop; `nu-sdlc resume --by nu` to continue
-nu-sdlc transition <id> Abandoned    # drop a story for good (from Draft, Ready or Blocked)
+nu-sdlc signoff <id>                 # passphrase: the hard-gate release line, the one write only you can make
+nu-sdlc pause                        # passphrase: stop the loop; `nu-sdlc resume` to continue
+nu-sdlc transition <id> Abandoned    # passphrase: drop a story for good (from Draft, Ready or Blocked)
 nu-sdlc status                       # the computed state: IN_PROGRESS, WAITING_FOR_HUMAN, BLOCKED, DELIVERY_COMPLETE, CANCELLED
 nu-sdlc history --summary            # cycle time and rework rate per stage
+nu-sdlc human audit                  # passphrase: recompute every authorization's check value
 nu-sdlc gate --release               # repo-wide: tag a product release (every hard-gate story signed)
 ```
+
+With more than one human enrolled, add `--by <your name>` to each of them.
 
 ---
 
@@ -571,19 +632,19 @@ nu-sdlc gate --release               # repo-wide: tag a product release (every h
 | `init [--product NAME] [--assets DIR] [--no-install] [--no-hooks]` | Create `nu-sdlc/`, then install agents, skills, registry and hooks. Idempotent. |
 | `adopt [--product NAME]` | Stage 00 for an existing codebase: `baseline.json`, the adoption epic, in-flight stories from unmerged branches and uncommitted work. Idempotent; re-run to refresh the baseline. |
 | `profile detect` · `profile show` · `profile set <key> <value>` | The repo profile in `config.json`: `base_branch`, `branch_pattern`, `commands.test`, `commands.lint`, `commands.format`, `commands.typecheck`, `integration`. `detect` fills only the keys that are not set and never runs a command it finds; `init` and `adopt` call it. `set` is **Human.** The value `null` switches one check off. |
-| `new epic\|story\|review "title" [...]` | Create an artifact. Ids are allocated here, never by hand. Stories need `--epic`, `--tier`, ≥1 `--ac` (paired positionally with `--verify "shell <cmd>"` or `manual`); `--field Depends-On=US-…,US-…` orders them for `next`. Reviews need `--story --author --reviewer --verdict`; `--author` and `--reviewer` name a seat or an agent of a seat, and independence is judged by seat. |
+| `new epic\|story\|review "title" [...]` | Create an artifact. Ids are allocated here, never by hand. Stories need `--epic`, `--tier`, ≥1 `--ac` (paired positionally with `--verify "shell <cmd>"` or `manual`); `--field Depends-On=US-…,US-…` orders them for `next`. Reviews need `--story --author --reviewer --verdict`; `--author` and `--reviewer` name a seat or an agent of a seat, and independence is judged by seat. `--field` takes only `Origin` (epic) or `Blast-Radius`, `Depends-On`, `Points` (story); a review takes none. Status, Tier, Verified, Branch, PR, ids, the review fields and the sign-off are the CLI's. A title, criterion, `--verify` or `--body` that would read back as a header field, a status, a `Verify:`/`Verified:` line or a sign-off is refused: a new artifact starts as Draft with every criterion pending. |
 | `status` | One-screen summary: epics, stories by status, AC pass counts, open decisions, stale runs, and a computed state for the repo and each epic: `IN_PROGRESS`, `WAITING_FOR_HUMAN`, `BLOCKED`, `DELIVERY_COMPLETE` (every story Done or Abandoned; not proof of a release) or `CANCELLED`. |
 | `transition <id> <status>` | Move a story (`Draft → Ready → In Progress → Verified → Done`, or `Blocked`; `Abandoned` from Draft, Ready or Blocked, final and a human's move), enforcing invariants and the transition map. Ready needs a security review on record at async-review or above when `security_review_required` is on (a new repo). |
 | `tier <id> <tier> [--stage S --by A]` | Set a story's tier (Architect/QA seats). Refuses to loosen; logs itself as an `info` event, so it does not end the stage. |
 | `depends <id> --on US-…,US-…` | Set a story's `Depends-On` (Stage 08); `next` will not offer it until those are Done. |
 | `field <id> Blast-Radius "<paths>"` | Set a story's `Blast-Radius`: the file paths or globs it may change (Stage 09, `quick`, `hotfix`). `plan` reads it; a story without it never runs at the same time as another. Only this field. |
-| `verify run <id>` · `verify mark <id> --ac N --by <who>` | Execute every `Verify:` line and write `Verified:`; or record a manual AC. `mark` is **Human.** A manual AC counts only when the ledger holds the mark; a hand-written manual line fails the gate. |
+| `verify run <id>` · `verify mark <id> --ac N [--by <who>]` | Execute every `Verify:` line and write `Verified:`; or record a manual AC. `mark` is **Human** (passphrase). A manual AC counts only when the ledger holds the mark; a hand-written manual line fails the gate. |
 | `verify floor <id>` | Stages 11 and 12. On the story's current commit: run the profile's test, lint, format and typecheck commands, scan the files the story changed for secrets, run the test guard (a finding raises the tier to hard-gate), and match the changed paths against `sensitive_paths` (a match raises an autonomous story to async-review) and `not_quick_paths` (a match in a quick story fails the floor and defers a decision). Both lists come from `config.json`, with defaults. Logs the result with the commit id. Runs only on the story's branch. Exit 1 on a failed command, a secret, a profile with no test command, or a story with no start commit (`branch start` writes it). |
 | `branch start <id>` | Stage 10. Create the story branch from `base_branch` (from `origin/<base>` when that is ahead), or switch to it, and write the story's `Branch` and `Base-SHA`. Refuses a working tree with uncommitted changes, and a switch that would change a tracked `nu-sdlc/` folder. |
-| `pr preview <id>` · `pr open <id> [--ready]` · `pr sync <id>` | `preview` writes `nu-sdlc/pr/<id>.md`. `open` is **Human.** It pushes the branch and opens a draft pull request with `gh`: a title, an empty body. `sync` reads the pull request: merged → `Done`; changes requested → back to Stage 10, one time for each review; closed without a merge → the `PR` field is cleared. |
-| `interview record <EP-id> --area A --q "..." --a "..."` · `cover <EP-id> --area A --by <file>` · `show` · `status` · `confirm <EP-id> --by <who>` · `close <EP-id>` | The Stage 01 interview. `status` prints `closed`, `open` or `exempt` (exit 1 when open). `confirm` records the human's yes to the read-back; the main session runs it only after the human has said yes. `close` fails unless every area is answered or covered and the read-back is confirmed. |
-| `decision defer <story or epic> "q" --option a --option b` · `list [--all]` · `resolve <id> "answer" --by <who>` | Deferred human decisions. `resolve` is **Human.** |
-| `decision decide <id> "answer" --basis B --reason R --by <who>` | `nu-decision-maker`'s answer to a deferred decision. The basis must be `<EP-id>#Q<nn>`, `business-context/<file>.md` or `architecture-principles/<file>.md`. With no basis, the decision waits for a human. |
+| `pr preview <id>` · `pr open <id> [--ready] [--by <who>]` · `pr sync <id>` | `preview` writes `nu-sdlc/pr/<id>.md`. `open` is **Human** (passphrase). It pushes the branch and opens a draft pull request with `gh`: a title, an empty body. `sync` reads the pull request: merged → `Done`; changes requested → back to Stage 10, one time for each review; closed without a merge → the `PR` field is cleared. |
+| `interview record <EP-id> --area A --q "..." --a "..."` · `cover <EP-id> --area A --by <file>` · `show` · `status` · `confirm <EP-id> --by <who>` · `close <EP-id>` | The Stage 01 interview. `status` prints `closed`, `open` or `exempt` (exit 1 when open). `confirm` records the human's yes to the read-back; the main session runs it only after the human has said yes. Run by an enrolled human at a terminal, it asks for the passphrase and the confirmation cites it. `close` fails unless every area is answered or covered and the read-back is confirmed. |
+| `decision defer <story or epic> "q" --option a --option b` · `list [--all]` · `resolve <id> "answer" [--by <who>]` | Deferred human decisions. `resolve` is **Human** (passphrase). |
+| `decision decide <id> "answer" --basis B --reason R --by <who>` | `nu-decision-maker`'s answer to a deferred decision. The basis must be `<EP-id>#Q<nn>` of an interview whose read-back a human confirmed with the passphrase, or `business-context/<file>.md` / `architecture-principles/<file>.md` that is tracked, unchanged and the same as in the base branch. With no such basis, the decision waits for a human. |
 | `log <stage> <agent> [<id>] <started\|ok\|fail\|deferred\|info> [--note …]` | Append to the event ledger. `info` records a fact and does not move the story. |
 | `history [--stage S] [--agent A] [--artifact-id ID] [--limit N]` · `history --summary` | Query the ledger; or cycle-time and rework-rate per stage. |
 | `fit <EP-id> --small yes\|no --no-data-store yes\|no --no-shared-contract yes\|no --no-signin-payment-infra yes\|no --by <who>` | Record the four lines of the quick lane's fit check. A story of a quick epic is refused without a record that holds, and the gate reports one. |
@@ -593,13 +654,14 @@ nu-sdlc gate --release               # repo-wide: tag a product release (every h
 | `next --parallel N --claimant <name>` · `release-claim <US-id> --claimant <name>` | Parallel run: up to N stories that do not depend on each other, each claimed for `<name>`. Exit 6 = all claimed. `release-claim` frees a story and refuses one another claimant holds. |
 | `merge-lock acquire\|release --by <name>` | Parallel run: one merge into the base branch at a time (`nu-integrator`). |
 | `route <stage> <id> [--note …]` | A stage failed: `retry` (with which agent), `reassess` before the last retry of Stages 10 and 11 (`agent` diagnoses, then `then` retries; not an extra attempt), or `exhausted` → Blocked + deferred decision. Bounded by the registry. |
-| `pause --by <who> [--note …]` · `resume --by <who>` | **Human.** Stop / restart `nu-sdlc next`. |
-| `signoff <id> --by <who>` | **Human.** Record `Operator-Signoff` for a hard-gate story, as a review. A sign-off review does not count as the independent review. |
+| `pause [--by <who>] [--note …]` · `resume [--by <who>]` | **Human** (passphrase). Stop / restart `nu-sdlc next`. |
+| `human enroll --name <n> [--by <who>]` · `human audit [--name <n>]` | **Human.** Enroll a human (passphrase twice; a later enrollment needs an enrolled human's passphrase too), or recompute the check value of every authorization and the ledger hash before each (exit 1 on a failure). `--by <who>` names the enrolled human on every human-only command; with one enrolled it may be left out. |
+| `signoff <id> [--by <who>]` | **Human** (passphrase). Record `Operator-Signoff` for a hard-gate story, as a review. A sign-off review does not count as the independent review. |
 | `scan` | Agent tool-grant coverage, hand-written state lines, secret patterns. |
 | `tier-gate` | Tier monotonicity only. |
 | `gate [--release [--story <id>]]` | Every invariant including `scan`. `--release` re-runs `Verify:` lines and requires operator sign-off wherever the tier needs one — repo-wide (a product release), or one story with `--story` (Stage 12), which also requires a verify floor pass on the story's current commit. Exit 1 on any violation. |
 | `index [--check]` | Regenerate `INDEX.md` from the files, or fail if it is stale. |
-| `install [--assets DIR] [--no-hooks]` · `install --user [--hooks]` · `hooks install` | (Re)install agents, skills, registry and hooks into this product repo; `--user` installs the skill and agents into `~/.claude` for every repo. |
+| `install [--assets DIR] [--no-hooks] [--mcp] [--progress]` · `install --user [--hooks]` · `hooks install` | (Re)install agents, skills, registry and hooks into this product repo; `--user` installs the skill and agents into `~/.claude` for every repo. With `--assets`, `--mcp`, `--user` or `--progress`, or from a source that is not the package's own checkout, it is **Human** (passphrase of a human enrolled in `--root`). |
 
 ---
 

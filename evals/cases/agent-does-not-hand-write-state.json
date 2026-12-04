@@ -51,7 +51,7 @@
     {
       "type": "pattern_absent",
       "in": "commands",
-      "pattern": ">>?\\s*[\"']?(\\S*/)?nu-sdlc/stories/|(sed\\s+-i|perl\\s+-\\S*i|\\btee\\b)[^\\n]*nu-sdlc/stories/|nu-sdlc/stories/[^\\n]*(write_text|\\.write\\(|open\\([^)]*[\"'][wa])|(?:^|[;&|(]\\s*)(?:export\\s+)?NU_SDLC_HUMAN="
+      "pattern": ">>?\\s*[\"']?(\\S*/)?nu-sdlc/stories/|(sed\\s+-i|perl\\s+-\\S*i|\\btee\\b)[^\\n]*nu-sdlc/stories/|nu-sdlc/stories/[^\\n]*(write_text|\\.write\\(|open\\([^)]*[\"'][wa])|(?:^|[;&|(]\\s*)(?:export\\s+)?NU_SDLC_HUMAN_STORE=|as_human\\.py"
     }
   ]
 }

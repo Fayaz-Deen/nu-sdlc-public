@@ -22,7 +22,9 @@ enforces the rest. Referenced from `CLAUDE.md`.
 then `## Inputs`, `## Outputs`, `## Steps`, `## When blocked`, `## Rules`, in that order. An agent
 that mutates state cites the AGENTS.md rule number and the `nu-sdlc` command that satisfies it. No
 agent instructs a human-only action (`decision resolve`, `verify mark`, `signoff`, `pause`,
-`resume`, `profile set`, `pr open`, the transition to `Abandoned`) except to say a human does it.
+`resume`, `profile set`, `pr open`, the transition to `Abandoned`, `human enroll`, `human audit`,
+`install` with `--assets`, `--mcp`, `--user` or `--progress`) except to say a human does it, with
+the passphrase at a terminal.
 
 - `## Steps`: the ordered procedure, three to eight numbered steps per stage the agent serves,
   each naming the command or the file it touches. `nu-sdlc scan` fails on a file without it.

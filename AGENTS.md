@@ -3,7 +3,9 @@
 1. State is decided by `python3 -m nu_sdlc`. Never hand-write an id, a `Status:`, a `Verified:` line,
    or an `Operator-Signoff:` line. `nu-sdlc gate` runs before every commit and catches all of them.
    A manual criterion counts only when a human marked it with `nu-sdlc verify mark`; a hand-written
-   manual line fails the gate.
+   manual line fails the gate. Every human-only command asks for the enrolled human's passphrase at a
+   terminal, and the gate fails a human-only record that cites no such authorization. An agent never
+   has the passphrase: it defers and goes on.
 2. Every story carries `> **Tier:** autonomous | async-review | hard-gate`, set by the Architect seat
    (`seats/architect.md`). Tier only tightens.
 3. Async-review or above, or anything touching auth / payments / PII / a shared contract: the Security
@@ -16,13 +18,16 @@
    rationale. Never invent a retention period, a tenancy default or a business rule.
 5. A judgment call is deferred with `nu-sdlc decision defer`, never guessed. Work continues on everything
    else. `nu-decision-maker` may then answer it with `nu-sdlc decision decide`, only with a basis the CLI
-   accepts. Everything else waits for a human, who answers in batch with `nu-sdlc decision list` / `resolve`.
+   accepts: an interview answer only when a human confirmed the read-back with the passphrase, a
+   context file only when it is committed and the same as in the base branch. Everything else waits for
+   a human, who answers in batch with `nu-sdlc decision list` / `resolve` (passphrase at a terminal).
 6. A seat never reviews its own work. Reviews are `nu-sdlc new review`; `--author` and `--reviewer` name
    a seat or an agent of a seat, and independence is judged by seat. Done needs an independent review
    with `Verdict: pass`, and the latest independent review must not be a fail. A sign-off review does
    not count as the independent review.
 7. Release is `nu-sdlc gate --release`. A hard-gate story ships only with a human-written
    `Operator-Signoff: <name> <date>` line in a review. Agents never write that line.
+   The human writes it with `nu-sdlc signoff`, which asks for the passphrase at a terminal.
 8. Python 3.10+ and nothing else for `nu-sdlc`. No dependencies are added to it without a decision record.
 9. A story is released only when `nu-sdlc verify floor` passed on its current commit. A commit made
    after the floor ran needs the floor again; `nu-sdlc gate --release --story` checks it.

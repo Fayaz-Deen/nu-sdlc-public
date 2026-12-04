@@ -57,7 +57,9 @@ The read-back:
    The command refuses when the human has not replied since the last recorded answer, and when
    the interview has no answer at all. Do not retry a refused confirm and do not count a reply
    yourself: show the read-back, ask, and wait for the reply. A correction after a yes needs a
-   new yes.
+   new yes. This confirmation closes the interview, but its answers are not yet a basis for
+   `nu-sdlc decision decide` (an agent can raise the reply count). Tell the human that for that
+   they run `nu-sdlc interview confirm <EP-id>` in a terminal, where it asks for the passphrase.
 9. Then run `nu-sdlc interview close <EP-id>`. It fails while an area is open or the
    confirmation is missing or stale, and it logs `01-clarify ok` itself. Do not log `ok` by hand.
 

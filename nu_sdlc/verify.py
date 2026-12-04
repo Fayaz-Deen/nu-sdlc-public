@@ -2,10 +2,11 @@
 
 Verify forms:
     shell <command>      run in the repo root; exit 0 = pass
-    manual               a human confirms with `nu-sdlc verify mark <story> --ac N --by <name>`
+    manual               a human confirms with `nu-sdlc verify mark <story> --ac N [--by <name>]`
 
 A manual criterion counts only when the ledger holds the event `verify mark` writes under the
 reserved agent name `nu-sdlc` (which `nu-sdlc log` refuses): a hand-written `manual:` line does not.
+That event cites the human's authorization, which the gate checks (human.problems).
 Each row of the report carries the commit it ran on and the command's exit status.
 """
 
@@ -68,15 +69,23 @@ def run_story(root: Path, story: Artifact, *, date: str | None = None) -> dict:
     return report
 
 
-def mark_manual(root: Path, story_id: str, n: int, by: str, *, date: str | None = None) -> None:
-    human.require_human("verify mark")
-    if human.override_name():
-        by = f"{by} [NU_SDLC_HUMAN={human.override_name()}]"
+def _manual_ac(root: Path, story_id: str, n: int) -> tuple[Artifact, object]:
     story = find(root, story_id)
     ac = next((a for a in story.acs if a.n == n), None)
     if ac is None:
         raise SystemExit(f"{story_id} has no AC{n}")
     if ac.verify and ac.verify != "manual":
         raise SystemExit(f"AC{n} has an executable Verify line; run `nu-sdlc verify run` instead of marking it by hand")
+    return story, ac
+
+
+def mark_manual(root: Path, story_id: str, n: int, by: str | None = None, *, date: str | None = None) -> None:
+    """A human confirms a manual criterion, after the passphrase at a terminal; the ledger event
+    cites the authorization."""
+    story, ac = _manual_ac(root, story_id, n)
+    by = human.default_name(root, by)
+    nonce = human.authorize(root, "verify-mark", f"{story_id}#AC{n}", by,
+                            detail=f"mark {story_id} AC{n} as passed by hand: {human.show(ac.text)}")
+    story, _ = _manual_ac(root, story_id, n)        # read again: the prompt may have waited
     set_verified(story, n, f"manual: {by} {date or today()}")
-    memory.log_event(root, STAGE, AGENT, story_id, "info", note=f"manual AC{n} marked by {by}")
+    memory.log_event(root, STAGE, AGENT, story_id, "info", note=f"manual AC{n} marked by {by} {human.cite(nonce)}")

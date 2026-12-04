@@ -348,12 +348,12 @@ def test_a_quick_story_that_changes_a_migration_is_not_quick(repo, git):
     assert rows[0]["options"] == ["move to the full pipeline", "a human accepts it as quick"]
 
 
-def test_a_human_who_accepts_it_as_quick_lets_the_floor_pass(repo, git):
+def test_a_human_who_accepts_it_as_quick_lets_the_floor_pass(repo, git, as_human):
     from nu_sdlc import decisions
     s = _quick_story(repo)
     _change(repo, git, "Dockerfile", "FROM scratch\n")
     floor.run(repo, s.id)
-    decisions.resolve(repo, decisions.open_for(repo, s.id)[0]["id"], "a human accepts it as quick", by="fayaz")
+    decisions.resolve(repo, decisions.open_for(repo, s.id)[0]["id"], "a human accepts it as quick", by="nu")
     assert floor.run(repo, s.id)["ok"] is True
 
 

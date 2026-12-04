@@ -15,7 +15,7 @@ import json
 import re
 from pathlib import Path
 
-from . import human, memory
+from . import gitio, human, memory
 from .artifacts import find, state_root, today
 from .ids import new_id
 
@@ -114,23 +114,31 @@ _CONTEXT_KINDS = ("business-context", "architecture-principles")
 _AGENT_ANSWER = ("answer", "answered_by", "answered", "basis", "reason")
 
 
-def resolve(root: Path, decision_id: str, answer: str, *, by: str, date: str | None = None) -> dict:
-    """A human's answer. It also overturns an answer an agent gave with `decide` (a row that
-    carries a basis): the agent's answer goes to the ledger and stays on the row."""
-    human.require_human("decision resolve")
-    if human.override_name():
-        by = f"{by} [NU_SDLC_HUMAN={human.override_name()}]"
+def _resolvable(root: Path, decision_id: str) -> tuple[list[dict], dict]:
+    rows = load(root)
+    r = next((x for x in rows if x["id"] == decision_id), None)
+    if r is None:
+        raise SystemExit(f"no decision {decision_id}")
+    if r["status"] != "open" and "basis" not in r:
+        raise SystemExit(f"{decision_id} already resolved")
+    return rows, r
+
+
+def resolve(root: Path, decision_id: str, answer: str, *, by: str | None = None, date: str | None = None) -> dict:
+    """A human's answer, after the passphrase at a terminal; the row cites the authorization. It
+    also overturns an answer an agent gave with `decide` (a row that carries a basis): the agent's
+    answer goes to the ledger and stays on the row."""
+    _, seen = _resolvable(root, decision_id)
+    by = human.default_name(root, by)
+    nonce = human.authorize(root, "decision-resolve", decision_id, by,
+                            detail=f"answer {decision_id} ({human.show(seen['question'])}) with: {human.show(answer)}")
     with _locked(root):
-        rows = load(root)
-        r = next((x for x in rows if x["id"] == decision_id), None)
-        if r is None:
-            raise SystemExit(f"no decision {decision_id}")
-        if r["status"] != "open" and "basis" not in r:
-            raise SystemExit(f"{decision_id} already resolved")
+        rows, r = _resolvable(root, decision_id)
         overturned = {k: r.pop(k, None) for k in _AGENT_ANSWER} if r["status"] != "open" else None
         if overturned:
             r["overturned"] = overturned
-        r.update(status="resolved", answer=answer, answered_by=by, answered=date or today())
+        r.update(status="resolved", answer=answer, answered_by=by, answered=date or today(),
+                 auth=nonce, answered_at=human.now())
         _save(root, rows)
     if overturned:
         memory.log_event(root, LEDGER_STAGE, by, r["story"], "info",
@@ -171,11 +179,39 @@ def _basis_problem(root: Path, basis: str, artifact_id: str) -> str | None:
         if interview.status(root, epic_id) == "open":
             return (f"the interview of {epic_id} is not closed; an answer is a basis once the human "
                     "confirmed the read-back")
+        problem = human.cited_problem(root, interview.state(root, epic_id)["confirmed_auth"], "interview-confirm", epic_id)
+        if problem:   # the reply count alone can be raised by an agent (DECISIONS.md D-2)
+            return (f"the read-back of {epic_id} was confirmed without a human's passphrase ({problem}); an answer "
+                    f"is a basis only when a human ran `nu-sdlc interview confirm {epic_id}` at a terminal. The "
+                    "decision stays open for a human")
         return None
     if (basis or "").split("/", 1)[0] in _CONTEXT_KINDS:
-        return interview.context_file_problem(root, basis, _CONTEXT_KINDS)
+        return interview.context_file_problem(root, basis, _CONTEXT_KINDS) or _reviewed_file_problem(root, basis)
     return (f"{basis!r} is not a basis; give an interview answer (<EP-id>#Q<nn>), "
             "business-context/<file>.md or architecture-principles/<file>.md")
+
+
+def _reviewed_file_problem(root: Path, ref: str) -> str | None:
+    """A basis file is tracked, unchanged in the working tree and equal to its version in the base
+    branch the profile names (DECISIONS.md D-3): an agent could write the rule it then cites. A file
+    only in the nu-sdlc checkout this package runs from is tracked and unchanged there."""
+    from . import install, profile
+    if (Path(root) / ref).is_file():
+        home, base = Path(root), profile.effective(root)["base_branch"]
+        if not base:
+            return "the profile names no base branch, so the file cannot be compared with it; a human sets `base_branch`"
+    else:
+        home, base = install.own_checkout(), None
+        if home is None or not (home / ref).is_file():
+            return f"{ref} is not in this repo or in the nu-sdlc checkout this package runs from"
+    if gitio.run(home, "ls-files", "--error-unmatch", "--", ref)[0] != 0:
+        return f"{ref} is not tracked by git; a basis is a file a human reviewed and committed"
+    if gitio.out(home, "status", "--porcelain", "--", ref):
+        return f"{ref} has changes that are not committed; a basis is the reviewed version"
+    if base is not None and gitio.out(home, "rev-parse", "--verify", "--quiet", f"{base}:{ref}") != gitio.out(
+            home, "hash-object", "--", ref):
+        return f"{ref} is not the same as in the base branch {base}; a basis is the version a human merged there"
+    return None
 
 
 def decide(root: Path, decision_id: str, answer: str, *, basis: str, reason: str, by: str,

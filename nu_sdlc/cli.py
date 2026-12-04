@@ -8,8 +8,8 @@ import re
 import sys
 from pathlib import Path
 
-from . import (adopt, artifacts, branch, claims, decisions, floor, gate, hooks, index, install, interview, loop, memory, pr,
-               profile, scan, status, tier, verify)
+from . import (adopt, artifacts, branch, claims, decisions, floor, gate, hooks, human, index, install, interview, loop,
+               memory, pr, profile, scan, status, tier, verify)
 
 
 def _p(obj) -> None:
@@ -31,10 +31,13 @@ def cmd_init(a) -> int:
             "operator_signoff_for": ["hard-gate"],
             "max_stories_per_run": loop.DEFAULT_MAX_STORIES_PER_RUN,
             "security_review_required": True,
+            "human_auth_required": True,     # no exemption for old records: every human-only effect cites a passphrase
         }, indent=2) + "\n")
     index.write(root)
     found = [r["key"] for r in profile.detect(root) if r["source"].startswith("detected")]
     print(f"profile: {len(found)} key(s) detected ({', '.join(found) or 'none'}); see `nu-sdlc profile show`")
+    if (said := human.offer_enrollment(root)):      # before the install: an install from --assets needs the human
+        print(said)
     print(f"initialised {sr}")
     if not a.no_install:
         _p(install.install(root, a.assets, with_hooks=not a.no_hooks))
@@ -52,7 +55,7 @@ def _print_profile(rows) -> None:
 def cmd_profile(a) -> int:
     root = Path(a.root)
     if a.sub == "set":
-        _p(profile.set_key(root, a.key, a.value))
+        _p(profile.set_key(root, a.key, a.value, by=a.by))
         return 0
     _print_profile(profile.detect(root) if a.sub == "detect" else profile.show(root))
     return 0
@@ -68,7 +71,7 @@ def cmd_pr(a) -> int:
     if a.sub == "preview":
         out = pr.preview(root, a.id)
     elif a.sub == "open":
-        out = pr.open_pr(root, a.id, ready=a.ready)
+        out = pr.open_pr(root, a.id, ready=a.ready, by=a.by)
     else:
         out = pr.sync(root, a.id)
     _p(out)
@@ -79,6 +82,8 @@ def cmd_new(a) -> int:
     fields = {}
     for kv in a.field or []:
         k, _, v = kv.partition("=")
+        if (problem := artifacts.extra_field_problem(a.kind, k)):
+            raise SystemExit(problem)
         fields[k] = v
     if a.epic:
         fields["Epic"] = a.epic
@@ -123,6 +128,14 @@ def cmd_status(a) -> int:
           f"{' '.join(f'{k}={v}' for k, v in sorted(by.items()))} reviews={len(artifacts.load_all(root, 'review'))} "
           f"open_decisions={len(open_dec)}")
     print(f"state: {status.completion(root)}")   # computed from the files; never stored, never "released"
+    if not human.enrolled(root):
+        strict = artifacts.load_config(root).get("human_auth_required")
+        print("info: no human is enrolled; a human runs `nu-sdlc human enroll --name <name>` in a terminal. Until "
+              + ("then every human-only record fails the gate" if strict else
+                 "then human-only records are not checked"))
+    if (old := human.legacy(root)):
+        print(f"info: {len(old)} human-only record(s) from before the first enrollment cite no authorization "
+              f"(not a gate failure): {', '.join(old[:5])}{' ...' if len(old) > 5 else ''}")
     for e in artifacts.load_all(root, "epic"):
         print(f"  {e.id}  {status.completion(root, e.id):<18} {e.title}")
     for s in stories:
@@ -134,7 +147,7 @@ def cmd_status(a) -> int:
 
 
 def cmd_transition(a) -> int:
-    errs = status.transition(Path(a.root), a.id, a.status)
+    errs = status.transition(Path(a.root), a.id, a.status, by=a.by)
     for e in errs:
         print(f"  [FAIL] {e}")
     if not errs:
@@ -148,7 +161,7 @@ def cmd_verify(a) -> int:
     if a.sub == "mark":
         verify.mark_manual(root, a.id, a.ac, a.by)
         index.write(root)
-        print(f"{a.id} AC{a.ac} marked by {a.by}")
+        print(f"{a.id} AC{a.ac} marked by {human.default_name(root, a.by)}")
         return 0
     if a.sub == "floor":
         rep = floor.run(root, a.id)
@@ -341,10 +354,24 @@ def cmd_install(a) -> int:
     if a.user and a.progress:
         raise SystemExit("--progress writes a product repo's .claude/settings.json; run `nu-sdlc install --progress` in that repo, without --user")
     if a.user:
-        _p(install.install_user(a.assets, with_hooks=a.hooks))
+        _p(install.install_user(a.assets, with_hooks=a.hooks, root=Path(a.root), by=a.by))
         return 0
-    _p(install.install(Path(a.root), a.assets, with_hooks=not a.no_hooks, with_mcp=a.mcp, with_progress=a.progress))
+    _p(install.install(Path(a.root), a.assets, with_hooks=not a.no_hooks, with_mcp=a.mcp, with_progress=a.progress,
+                       by=a.by))
     return 0
+
+
+def cmd_human(a) -> int:
+    root = Path(a.root)
+    if a.sub == "enroll":
+        _p(human.enroll(root, a.name, by=a.by))
+        return 0
+    failures, checked = human.audit(root, a.name)
+    for f in failures:
+        print(f"  [FAIL] {f}")
+    print(f"human audit: {'PASS' if not failures else 'FAIL'} ({checked} authorization(s) checked, "
+          f"{len(failures)} failure(s))")
+    return 1 if failures else 0
 
 
 def cmd_next(a) -> int:
@@ -427,6 +454,9 @@ def cmd_scan(a) -> int:
     return 1 if errs else 0
 
 
+_BY = "the enrolled human (default: the only one); the passphrase is asked at the terminal"
+
+
 def build() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="nu-sdlc", description=__doc__)
     ap.add_argument("--root", default=".", help="product repo root (default: .)")
@@ -450,12 +480,13 @@ def build() -> argparse.ArgumentParser:
     p = sp.add_parser("index", help="regenerate INDEX.md from the files"); p.add_argument("--check", action="store_true"); p.set_defaults(f=cmd_index)
     p = sp.add_parser("status", help="one-screen summary"); p.set_defaults(f=cmd_status)
     p = sp.add_parser("transition", help="change a story's status, enforcing invariants; to Abandoned is [human]")
-    p.add_argument("id"); p.add_argument("status", choices=list(artifacts.STATUSES)); p.set_defaults(f=cmd_transition)
+    p.add_argument("id"); p.add_argument("status", choices=list(artifacts.STATUSES))
+    p.add_argument("--by", help=_BY); p.set_defaults(f=cmd_transition)
 
     p = sp.add_parser("verify", help="execute Verify: lines / mark a manual AC")
     v = p.add_subparsers(dest="sub", required=True)
     r = v.add_parser("run"); r.add_argument("id")
-    m = v.add_parser("mark"); m.add_argument("id"); m.add_argument("--ac", type=int, required=True); m.add_argument("--by", required=True)
+    m = v.add_parser("mark"); m.add_argument("id"); m.add_argument("--ac", type=int, required=True); m.add_argument("--by", help=_BY)
     fl = v.add_parser("floor", help="tests, lint, format, typecheck, secrets and the test guard on the story's current commit")
     fl.add_argument("id")
     p.set_defaults(f=cmd_verify)
@@ -464,6 +495,7 @@ def build() -> argparse.ArgumentParser:
     q = p.add_subparsers(dest="sub", required=True)
     q.add_parser("detect"); q.add_parser("show")
     x = q.add_parser("set"); x.add_argument("key", choices=list(profile.KEYS)); x.add_argument("value")
+    x.add_argument("--by", help=_BY)
     p.set_defaults(f=cmd_profile)
 
     p = sp.add_parser("branch", help="start: put the working tree on the story's branch")
@@ -475,6 +507,7 @@ def build() -> argparse.ArgumentParser:
     q = p.add_subparsers(dest="sub", required=True)
     x = q.add_parser("preview"); x.add_argument("id")
     x = q.add_parser("open"); x.add_argument("id"); x.add_argument("--ready", action="store_true", help="open it ready for review, not as a draft")
+    x.add_argument("--by", help=_BY)
     x = q.add_parser("sync"); x.add_argument("id")
     p.set_defaults(f=cmd_pr)
 
@@ -511,7 +544,8 @@ def build() -> argparse.ArgumentParser:
     x = d.add_parser("decide", help="an agent's answer, only with a basis: <EP-id>#Q<nn>, business-context/<file>.md or architecture-principles/<file>.md")
     x.add_argument("id"); x.add_argument("answer"); x.add_argument("--basis", required=True)
     x.add_argument("--reason", required=True); x.add_argument("--by", required=True)
-    x = d.add_parser("resolve"); x.add_argument("id"); x.add_argument("answer"); x.add_argument("--by", required=True)
+    x = d.add_parser("resolve", help="[human] answer a decision; asks for the passphrase at the terminal")
+    x.add_argument("id"); x.add_argument("answer"); x.add_argument("--by", help=_BY)
     p.set_defaults(f=cmd_decision)
 
     p = sp.add_parser("tier-gate", help="tier monotonicity check"); p.set_defaults(f=cmd_tier_gate)
@@ -555,7 +589,16 @@ def build() -> argparse.ArgumentParser:
     p.add_argument("--hooks", action="store_true", help="with --user: also install the hooks user-wide (they then guard every repo)")
     p.add_argument("--mcp", action="store_true", help="also merge the MCP servers of mcp/*.json (Stitch) into .mcp.json; off by default, they send prompts to an outside service")
     p.add_argument("--progress", action="store_true", help="also enable the third-party savvy-progress plugin in .claude/settings.json, pinned to a reviewed commit; off by default")
+    p.add_argument("--by", help=f"with --assets, --mcp, --user or --progress, which are [human]: {_BY}")
     p.set_defaults(f=cmd_install)
+
+    p = sp.add_parser("human", help="[human] enroll a human for the human-only actions, or audit the authorizations")
+    q = p.add_subparsers(dest="sub", required=True)
+    x = q.add_parser("enroll", help="once per human and repo, at a terminal; a later one needs an enrolled human (--by)")
+    x.add_argument("--name", required=True); x.add_argument("--by", help=_BY)
+    x = q.add_parser("audit", help="recompute the check value of every authorization (needs the passphrase); exit 1 on a failure")
+    x.add_argument("--name", help="one human (default: every enrolled human)")
+    p.set_defaults(f=cmd_human)
 
     p = sp.add_parser("next", help="next story to work, or why to stop (exit 0 work, 3 awaiting human or session limit, 4 all done, 5 paused, 6 all claimed)")
     p.add_argument("--parallel", type=int, default=None, metavar="N", help="return up to N stories and claim each with a lease")
@@ -576,9 +619,9 @@ def build() -> argparse.ArgumentParser:
     p.add_argument("stage"); p.set_defaults(f=cmd_routing)
     p = sp.add_parser("route", help="a stage failed for a story: retry (with which agent) or Blocked + deferred decision")
     p.add_argument("stage"); p.add_argument("story"); p.add_argument("--note", default=""); p.set_defaults(f=cmd_route)
-    p = sp.add_parser("pause", help="[human] stop `nu-sdlc next` until resume"); p.add_argument("--by", required=True); p.add_argument("--note", default=""); p.set_defaults(f=cmd_pause)
-    p = sp.add_parser("resume", help="[human] lift a pause"); p.add_argument("--by", required=True); p.set_defaults(f=cmd_resume)
-    p = sp.add_parser("signoff", help="[human] record Operator-Signoff for a hard-gate story"); p.add_argument("story"); p.add_argument("--by", required=True); p.set_defaults(f=cmd_signoff)
+    p = sp.add_parser("pause", help="[human] stop `nu-sdlc next` until resume"); p.add_argument("--by", help=_BY); p.add_argument("--note", default=""); p.set_defaults(f=cmd_pause)
+    p = sp.add_parser("resume", help="[human] lift a pause"); p.add_argument("--by", help=_BY); p.set_defaults(f=cmd_resume)
+    p = sp.add_parser("signoff", help="[human] record Operator-Signoff for a hard-gate story"); p.add_argument("story"); p.add_argument("--by", help=_BY); p.set_defaults(f=cmd_signoff)
 
     return ap
 

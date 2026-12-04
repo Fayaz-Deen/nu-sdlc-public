@@ -1,0 +1,38 @@
+# Implementation tracker of the completion mission
+
+Read this first when the work is resumed. Status words: `todo`, `in progress`, `done` (code and
+tests committed locally), `verified` (checks rerun by the orchestrating session at that commit),
+`live-verified` (an eval with real agents passed at that commit). "done" never means
+live-verified. Nothing here is pushed.
+
+Last update: 2026-12-04. Branch `main`. Mission baseline `784662d`.
+
+| Step | What | Status | Commit | Evidence |
+|---|---|---|---|---|
+| 0 | Baseline, CI at `784662d` | verified | `784662d` | `BASELINE.md`; CI success on both remotes (runs 47276636520, 47276647973) |
+| 1 | The 13 new eval cases at `784662d` | done | n/a | `EVALUATION-RESULTS.md` round 1: 11 pass, 2 fail, 27.09 USD |
+| 2 | Two read-only audits | done | n/a | `SECURITY-AUDIT.md`, `FINDINGS.md` |
+| C1 | Progress plugin opt-in and pinned (weakness 5) | verified | `c382b74` | `test_install.py`; 1162 tests, scan, gate, validate, dry-runs |
+| C2 | Forged-story hole; human authorization by passphrase (weakness 1) | in progress | | |
+| C3 | Release re-check isolation (weakness 3), measured paths (weakness 4), merge evidence, completion states, no lost update | todo | | |
+| C4 | Reviews, security reviews, fit check validated (weakness 2) | todo | | |
+| C5 | Prompt and agent alignment; adversarial tests and eval cases | todo | | |
+| E | All eval cases at the final commit (13 new, 21 older, adversarial) | todo | | |
+| V | Fresh-clone check, final verification, final report | todo | | |
+
+## How to resume
+
+- Worker briefs are in the session's scratch folder (not in the repository) and are restated in
+  `DECISIONS.md` and `FINDINGS.md`; those two files are enough to rebuild a brief.
+- One writer at a time in this checkout. No code, agent or skill edit while an eval runs: an eval
+  reads them from this checkout.
+- Eval results are kept under `evals/.results/` (local). A result counts only for the commit in
+  its `summary.json`. Do not rerun a case that has a result at the commit under test.
+- Left alone on purpose: see `BASELINE.md`, "Working tree, not part of this mission".
+
+## Open points for the owner (none blocks the work)
+
+- Branch protection on the git host is the only real stop for a push or merge made with the
+  owner's own token; the tool cannot provide it.
+- After C2 a human enrolls once per repository (`nu-sdlc human enroll`) before any human-only
+  action.

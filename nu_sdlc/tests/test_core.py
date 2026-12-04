@@ -5,15 +5,16 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from nu_sdlc import artifacts, cli, decisions, gate, ids, index, memory, status, tier, verify  # noqa: E402
+from nu_sdlc import artifacts, cli, decisions, gate, ids, index, loop, memory, status, tier, verify  # noqa: E402
+from conftest import enroll_if_requested  # noqa: E402
 
 
 # ---------- fixtures ----------
 
 @pytest.fixture
-def root(tmp_path: Path) -> Path:
+def root(tmp_path: Path, request) -> Path:
     assert cli.main(["--root", str(tmp_path), "init", "--product", "t"]) == 0
-    return tmp_path
+    return enroll_if_requested(request, tmp_path)
 
 
 @pytest.fixture
@@ -30,10 +31,10 @@ def story(root, epic, *, tier="async-review", acs=None, title="Do thing"):
     return s
 
 
-def review(root, s, *, author="engineering", reviewer="qa", signoff=None):
+def review(root, s, *, author="engineering", reviewer="qa"):
     r = artifacts.new_artifact(root, "review", f"Review {s.id}",
                                fields={"Story": s.id, "Author": author, "Reviewer": reviewer, "Verdict": "pass"},
-                               body="Fine.\n" + (f"\nOperator-Signoff: {signoff} 2026-09-19\n" if signoff else ""))
+                               body="Fine.\n")
     index.write(root)
     return r
 
@@ -122,10 +123,10 @@ def test_manual_mark_refused_on_executable_ac(root, epic):
         verify.mark_manual(root, s.id, 1, "Nu")
 
 
-def test_manual_mark_on_manual_ac(root, epic):
+def test_manual_mark_on_manual_ac(root, epic, as_human):
     s = story(root, epic, acs=[("a", None)])
-    verify.mark_manual(root, s.id, 1, "Nu", date="2026-09-19")
-    assert reload(s).acs[0].verified == "manual: Nu 2026-09-19"
+    verify.mark_manual(root, s.id, 1, "nu", date="2026-09-19")
+    assert reload(s).acs[0].verified == "manual: nu 2026-09-19"
 
 
 # ---------- status ----------
@@ -157,25 +158,25 @@ def test_done_needs_independent_review(root, epic):
     assert reload(s).status == "Done"
 
 
-def test_done_hard_gate_needs_operator_signoff(root, epic):
+def test_done_hard_gate_needs_operator_signoff(root, epic, as_human):
     s = story(root, epic, tier="hard-gate")
     verify.run_story(root, s)
     advance(root, s)
     review(root, s)
     errs = status.transition(root, s.id, "Done")
     assert errs and "Operator-Signoff" in errs[0]
-    review(root, s, signoff="Nu")
+    loop.signoff(root, s.id)
     assert status.transition(root, s.id, "Done") == []
 
 
-def test_done_blocked_by_open_decision(root, epic):
+def test_done_blocked_by_open_decision(root, epic, as_human):
     s = story(root, epic)
     verify.run_story(root, s)
     advance(root, s)
     review(root, s)
     d = decisions.defer(root, s.id, "Which retention?", ["30d", "90d"])
     assert any("open decisions" in e for e in status.transition(root, s.id, "Done"))
-    decisions.resolve(root, d["id"], "90d", by="Nu")
+    decisions.resolve(root, d["id"], "90d", by="nu")
     assert status.transition(root, s.id, "Done") == []
 
 
@@ -223,12 +224,12 @@ def test_gate_catches_hand_edited_verified(root, epic):
     assert any("release re-verify failed" in e for e in errs)
 
 
-def test_gate_release_requires_signoff_regardless_of_status(root, epic):
+def test_gate_release_requires_signoff_regardless_of_status(root, epic, as_human):
     s = story(root, epic, tier="hard-gate")
     assert gate.run(root) == []
     errs = gate.run(root, release=True)
     assert errs and "cannot release" in errs[0]
-    review(root, s, signoff="Nu")
+    loop.signoff(root, s.id)
     assert gate.run(root, release=True) == []
 
 
@@ -247,7 +248,7 @@ def test_gate_catches_index_drift_and_missing_epic(root, epic):
 
 # ---------- cli ----------
 
-def test_cli_end_to_end(root, capsys):
+def test_cli_end_to_end(root, capsys, as_human):
     r = str(root)
     assert cli.main(["--root", r, "new", "epic", "E"]) == 0
     ep = json.loads(capsys.readouterr().out)["id"]
@@ -265,8 +266,10 @@ def test_cli_end_to_end(root, capsys):
     # the independent review of the work; the sign-off review below records the release decision only
     assert cli.main(["--root", r, "new", "review", "Code", "--story", us, "--author", "engineering",
                      "--reviewer", "nu-code-reviewer", "--verdict", "pass"]) == 0
-    assert cli.main(["--root", r, "new", "review", "R", "--story", us, "--author", "engineering",
-                     "--reviewer", "qa", "--verdict", "pass", "--body", "ok\n\nOperator-Signoff: Nu 2026-09-19"]) == 0
+    with pytest.raises(SystemExit, match="human-only"):    # a sign-off line is never written by `new`
+        cli.main(["--root", r, "new", "review", "R", "--story", us, "--author", "engineering",
+                  "--reviewer", "qa", "--verdict", "pass", "--body", "ok\n\nOperator" + "-Signoff: Nu 2026-09-19"])
+    assert cli.main(["--root", r, "sign" + "off", us]) == 0
     capsys.readouterr()
     assert cli.main(["--root", r, "transition", us, "Done"]) == 0
     assert cli.main(["--root", r, "gate", "--release"]) == 0

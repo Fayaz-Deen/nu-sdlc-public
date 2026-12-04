@@ -8,6 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import artifacts, cli, decisions, gate, index, loop, memory, scan, status, verify  # noqa: E402
+from conftest import enroll_if_requested  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 # the guard hook refuses a Bash command holding the sign-off marker, so the tests build it from parts
@@ -16,11 +17,11 @@ ABANDONED = "Abandoned"
 
 
 @pytest.fixture
-def root(tmp_path: Path) -> Path:
+def root(tmp_path: Path, request) -> Path:
     assert cli.main(["--root", str(tmp_path), "init", "--product", "t", "--no-install"]) == 0
     (tmp_path / "nu-sdlc" / "stage-registry.json").write_text(
         (REPO / "agents" / "_contracts" / "stage-registry.json").read_text())
-    return tmp_path
+    return enroll_if_requested(request, tmp_path)
 
 
 _CLOCK = [2_100_000_000_000]
@@ -136,11 +137,11 @@ def test_a_story_sent_back_to_stage_10_needs_a_new_verify_run_before_verified(ro
     assert accepted == []
 
 
-def test_the_move_back_keeps_a_manual_criterion_and_its_mark(root):
+def test_the_move_back_keeps_a_manual_criterion_and_its_mark(root, as_human):
     # Arrange
     s = story(root, epic(root), acs=[("G W T", "shell true"), ("Looks right", None)])
     move(root, s, "Ready", "In Progress")
-    verify.mark_manual(root, s.id, 2, "Nu", date="2026-12-01")
+    verify.mark_manual(root, s.id, 2, "nu", date="2026-12-01")
     assert verify.run_story(root, artifacts.find(root, s.id))["all_pass"]
     move(root, s, "Verified")
     # Act
@@ -149,7 +150,7 @@ def test_the_move_back_keeps_a_manual_criterion_and_its_mark(root):
     acs = artifacts.find(root, s.id).acs
     assert acs[0].verified.startswith("no (") and acs[0].verified.endswith(") - sent back, run verify again")
     assert not acs[0].passed
-    assert acs[1].verified == "manual: Nu 2026-12-01" and verify.manual_marks(root, s.id) == {2}
+    assert acs[1].verified == "manual: nu 2026-12-01" and verify.manual_marks(root, s.id) == {2}
 
 
 def test_a_stop_during_the_move_back_leaves_a_verified_story_with_no_lines(root, monkeypatch):
@@ -224,7 +225,7 @@ def test_the_registry_reassess_agents_exist_and_can_read_code():
 
 # ---------- 6. Abandoned ----------
 
-def test_abandoned_is_a_status_reached_from_draft_ready_or_blocked_only(root):
+def test_abandoned_is_a_status_reached_from_draft_ready_or_blocked_only(root, as_human):
     ep = epic(root)
     for path in ((), ("Ready",), ("Blocked",)):
         s = story(root, ep)
@@ -239,7 +240,7 @@ def test_abandoned_is_a_status_reached_from_draft_ready_or_blocked_only(root):
     assert ABANDONED in artifacts.STATUSES and status.ALLOWED[ABANDONED] == ()
 
 
-def test_abandoning_is_human_only(root, monkeypatch):
+def test_abandoning_is_human_only(root, monkeypatch, as_human):
     s = story(root, epic(root))
     monkeypatch.setenv("CLAUDECODE", "1")
     with pytest.raises(SystemExit, match="human-only"):
@@ -248,12 +249,13 @@ def test_abandoning_is_human_only(root, monkeypatch):
         cli.main(["--root", str(root), "transition", s.id, ABANDONED])
     assert artifacts.find(root, s.id).status == "Draft"
     move(root, s, "Ready")                                      # other moves stay open to agents
-    monkeypatch.setenv("NU_SDLC_HUMAN", "nu")
-    move(root, s, ABANDONED)
-    assert any("NU_SDLC_HUMAN=nu" in e["note"] for e in memory.read_events(root, artifact_id=s.id))
+    monkeypatch.delenv("CLAUDECODE")
+    move(root, s, ABANDONED)                                    # the enrolled human, with the passphrase
+    note = [e["note"] for e in memory.read_events(root, artifact_id=s.id) if e["note"].startswith("abandoned")][0]
+    assert "by nu auth=" in note and f"abandon {s.id}" in as_human.shown
 
 
-def test_next_and_plan_treat_abandoned_as_closed(root):
+def test_next_and_plan_treat_abandoned_as_closed(root, as_human):
     ep = epic(root)
     gone = story(root, ep, "gone")
     later = story(root, ep, "later")
@@ -267,7 +269,7 @@ def test_next_and_plan_treat_abandoned_as_closed(root):
     assert any("depends on an abandoned story" in h and later.id in h for h in p["humans"])
 
 
-def test_completion_with_abandoned_stories(root):
+def test_completion_with_abandoned_stories(root, as_human):
     ep = epic(root)
     a, b = story(root, ep, "a"), story(root, ep, "b")
     decisions.defer(root, b.id, "keep it?", ["yes", "no"])
@@ -282,7 +284,7 @@ def test_completion_with_abandoned_stories(root):
     assert loop.next_story(root)[0] == loop.EXIT_ALL_DONE
 
 
-def test_the_gate_and_the_index_accept_an_abandoned_story(root):
+def test_the_gate_and_the_index_accept_an_abandoned_story(root, as_human):
     ep = epic(root)
     s = story(root, ep, tier="hard-gate")
     move(root, s, ABANDONED)

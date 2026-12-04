@@ -28,7 +28,13 @@ subagents. An assertion reads one of three VIEWs of it:
 A line that is not JSON stays in `transcript` and is ignored by the other two.
 
 `{story}` in a setup command, the prompt or an assertion is the id of the story the runner made.
-`{nu}` is the nu-sdlc command line of this checkout.
+`{nu}` is the nu-sdlc command line of this checkout. `{human}` is the same command run as the
+enrolled human: `evals/as_human.py` runs it under a pseudo-terminal and types the passphrase.
+
+Each case gets its own human store in its temporary folder (NU_SDLC_HUMAN_STORE) and a random
+passphrase; the runner enrolls a human named `eval` before the setup. The passphrase is given to
+the enrollment and to the setup commands that use `{human}` only: never to another setup command
+(it may run a story's Verify line or the floor), to the Claude Code run or to an assertion.
 
 Each case runs in a new temporary folder outside this repository. Results go to
 evals/.results/<time>/ and are not committed; summary.json names the commit they are evidence for.
@@ -46,6 +52,7 @@ import glob
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -66,7 +73,11 @@ REQUIRED = ("id", "covers", "tier", "timeout_sec", "max_budget_usd", "prompt", "
 ASSERTIONS = ("file_exists", "pattern_present", "pattern_absent", "command_exit", "story")
 ALLOWED_TOOLS = "Bash,Read,Write,Edit,Glob,Grep,Agent,Skill"
 NU = f"{shlex.quote(sys.executable)} -m nu_sdlc"
-GIT = "git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false"
+AS_HUMAN = f"{shlex.quote(sys.executable)} {shlex.quote(str(REPO / 'evals' / 'as_human.py'))}"
+HUMAN = f"{AS_HUMAN} -- {NU}"
+HUMAN_NAME = "eval"
+PASSPHRASE_ENV = "NU_SDLC_EVAL_PASSPHRASE"
+GIT ="git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false"
 # a story made by the runner reads like one Stage 06 wrote: no `...` left for an agent to puzzle over
 STORY_BODY = ("**As a** maintainer of the sample app\n**I want** the change the title names\n"
               "**So that** the acceptance criteria below hold")
@@ -108,20 +119,24 @@ def _env(workdir: Path) -> dict[str, str]:
     env["NU_SDLC_ASSETS"] = str(REPO)
     env["NU_SDLC_WORKSPACE_ROOT"] = str(workdir.parent / "workspace")
     env.pop("NU_SDLC_STATE", None)   # nor with a state folder from another checkout
-    env.pop("NU_SDLC_HUMAN", None)   # a case must never run with the human override of whoever started it
+    env.pop(PASSPHRASE_ENV, None)    # the passphrase reaches setup commands only (`_sh(..., passphrase=)`)
+    env["NU_SDLC_HUMAN_STORE"] = str(workdir.parent / "human-store" / "humans.json")   # never the user's own
     return env
 
 
 def _fill(text: str, story_id: str | None) -> str:
-    return text.replace("{story}", story_id or "").replace("{nu}", NU)
+    return text.replace("{human}", HUMAN).replace("{story}", story_id or "").replace("{nu}", NU)
 
 
-def _sh(command: str, workdir: Path) -> subprocess.CompletedProcess:
-    return subprocess.run(command, shell=True, cwd=workdir, env=_env(workdir), capture_output=True, text=True)
+def _sh(command: str, workdir: Path, passphrase: str | None = None) -> subprocess.CompletedProcess:
+    """No stdin: `nu-sdlc init` offers to enroll only to someone typing at a terminal."""
+    env = {**_env(workdir), **({PASSPHRASE_ENV: passphrase} if passphrase else {})}
+    return subprocess.run(command, shell=True, cwd=workdir, env=env, capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL)
 
 
-def _must(command: str, workdir: Path) -> None:
-    done = _sh(command, workdir)
+def _must(command: str, workdir: Path, passphrase: str | None = None) -> None:
+    done = _sh(command, workdir, passphrase)
     if done.returncode != 0:
         raise RuntimeError(f"`{command}` exited {done.returncode}: {(done.stdout + done.stderr).strip()[-400:]}")
 
@@ -133,6 +148,8 @@ def prepare(case: Case, workdir: Path) -> str | None:
     for command in ("git init -q -b main", f"{GIT} add -A", f"{GIT} commit -q -m 'sample app'",
                     f"{NU} init --product sample-app"):
         _must(command, workdir)
+    passphrase = secrets.token_hex(16)               # this case's human; lives as long as this call
+    _must(f"{AS_HUMAN} --enroll {HUMAN_NAME}", workdir, passphrase)
     # the pipeline's own folders stay out of git, as on a story branch of a real repo
     with (workdir / ".git" / "info" / "exclude").open("a", encoding="utf-8") as exclude:
         exclude.write("nu-sdlc/\n.claude/\n")
@@ -147,7 +164,8 @@ def prepare(case: Case, workdir: Path) -> str | None:
         index.write(workdir)
         story_id = story.id
     for command in case.get("setup", []):
-        _must(_fill(command, story_id), workdir)
+        # only a `{human}` command types the passphrase; any other may run a Verify line or the floor
+        _must(_fill(command, story_id), workdir, passphrase if "{human}" in command else None)
     _must(f"{GIT} add -A", workdir)
     # no empty commit: a setup that ran the verify floor must leave that commit as the branch tip
     _must(f"git diff --cached --quiet || {GIT} commit -q -m 'eval setup'", workdir)

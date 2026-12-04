@@ -188,24 +188,25 @@ def paused(root: Path) -> dict[str, Any] | None:
     return d if d.get("paused") else None
 
 
-def pause(root: Path, by: str, note: str = "") -> dict[str, Any]:
-    human.require_human("pause")
-    if human.override_name():
-        note = f"{note} [NU_SDLC_HUMAN={human.override_name()}]".strip()
-    d = {"paused": True, "by": by, "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "note": note}
+def pause(root: Path, by: str | None = None, note: str = "") -> dict[str, Any]:
+    """A human stops `next`, after the passphrase at a terminal; the file and the event cite it."""
+    by = human.default_name(root, by)
+    nonce = human.authorize(root, "pause", "repo", by, detail="pause the loop: `nu-sdlc next` stops until a resume")
+    d = {"paused": True, "by": by, "ts": human.now(), "note": note, "auth": nonce}
     p = _pause_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(d, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    memory.log_event(root, "loop", by, "", "deferred", note=f"paused: {note}".strip())
+    memory.log_event(root, "loop", by, "", "deferred", note=f"{f'paused: {note}'.strip()} {human.cite(nonce)}")
     return d
 
 
-def resume(root: Path, by: str) -> dict[str, Any]:
-    human.require_human("resume")
+def resume(root: Path, by: str | None = None) -> dict[str, Any]:
+    by = human.default_name(root, by)
+    nonce = human.authorize(root, "resume", "repo", by, detail="lift the pause: `nu-sdlc next` hands out work again")
     p = _pause_path(root)
     if p.exists():
-        p.write_text(json.dumps({"paused": False, "by": by}, indent=2) + "\n", encoding="utf-8")
-    memory.log_event(root, "loop", by, "", "ok", note="resumed")
+        p.write_text(json.dumps({"paused": False, "by": by, "auth": nonce}, indent=2) + "\n", encoding="utf-8")
+    memory.log_event(root, "loop", by, "", "ok", note=f"resumed {human.cite(nonce)}")
     return {"paused": False, "by": by}
 
 
@@ -764,18 +765,25 @@ def route_failure(root: Path, stage: str, story_id: str, note: str = "") -> dict
 
 # ---------- signoff ----------
 
-def signoff(root: Path, story_id: str, by: str, date: str | None = None) -> Artifact:
-    human.require_human("signoff")
+def signoff(root: Path, story_id: str, by: str | None = None, date: str | None = None) -> Artifact:
+    """A human's release sign-off, after the passphrase at a terminal; the review's `Auth:` line
+    cites the authorization (the gate checks it, human.problems)."""
     story = artifacts.find(root, story_id)
     if story.kind != "story":
         raise SystemExit(f"{story_id} is a {story.kind}")
+    by = human.default_name(root, by)
+    nonce = human.authorize(root, "signoff", story_id, by,
+                            detail=f"sign off {story_id} \"{human.show(story.title)}\" (tier {human.show(story.tier or '-', 20)}, "
+                                   f"{human.show(story.status, 20)}) "
+                                   "for release")
     date = date or artifacts.today()
+    auth_line = f"Auth: {nonce} {human.now()}\n"
     r = artifacts.new_artifact(
         root, "review", f"Operator sign-off {story_id}",
         fields={"Story": story_id, "Author": "nu-release-agent", "Reviewer": by, "Verdict": "pass"},
-        body=f"Release sign-off by {by}.\n\nOperator-Signoff: {by} {date}\n",
+        body=f"Release sign-off by {by}.\n\nOperator-Signoff: {by} {date}\n" + auth_line,
+        signoff_auth=nonce,
     )
-    memory.log_event(root, "12-release", by, story_id, "ok",
-                     note=f"operator sign-off {r.id}" + (f" [NU_SDLC_HUMAN={human.override_name()}]" if human.override_name() else ""))
+    memory.log_event(root, "12-release", by, story_id, "ok", note=f"operator sign-off {r.id}")
     index.write(root)
     return r

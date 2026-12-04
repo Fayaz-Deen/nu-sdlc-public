@@ -86,11 +86,15 @@ def test_baseline_is_cli_owned_for_the_hook():
     assert h.decide({"tool_name": "Bash", "tool_input": {"command": "python3 -m nu_sdlc adopt --product p"}}) == (0, "")
 
 
-def test_install_user_puts_skill_and_agents_in_claude_home(tmp_path, monkeypatch):
+def test_install_user_puts_skill_and_agents_in_claude_home(tmp_path, monkeypatch, as_human):
+    """`install --user` is a human's: authorized by a human enrolled in the repo given as --root."""
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
-    r = install.install_user()
+    repo = tmp_path / "repo"
+    assert cli.main(["--root", str(repo), "init", "--no-install", "--no-hooks"]) == 0
+    as_human.enroll(repo)
+    r = install.install_user(root=repo)
     assert r["agents"] == 42 and (tmp_path / "claude" / "skills" / "nu-sdlc" / "SKILL.md").is_file()
     assert not (tmp_path / "claude" / "settings.json").exists()          # hooks stay per-project by default
-    r2 = install.install_user(with_hooks=True)
+    r2 = install.install_user(with_hooks=True, root=repo)
     assert r2["agents"] == 0 and r2["hooks"]["changed"] and (tmp_path / "claude" / "settings.json").is_file()
-    assert cli.main(["install", "--user"]) == 0
+    assert cli.main(["--root", str(repo), "install", "--user"]) == 0

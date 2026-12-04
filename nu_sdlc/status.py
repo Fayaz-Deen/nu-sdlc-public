@@ -144,15 +144,15 @@ def problems(root: Path, story: Artifact, target: str | None = None, *,
     return out
 
 
-def transition(root: Path, story_id: str, target: str, *, floor_checked: bool = False) -> list[str]:
+def transition(root: Path, story_id: str, target: str, *, floor_checked: bool = False,
+               by: str | None = None) -> list[str]:
     """`floor_checked`: the caller already held the release to the floor (`pr sync` after a merge of
-    what `pr open` pushed); the move to Done then skips the floor, and every other condition holds."""
+    what `pr open` pushed); the move to Done then skips the floor, and every other condition holds.
+    A move to Abandoned is a human's: it asks for the passphrase at a terminal (`by`)."""
     story = find(root, story_id)
     if story.kind != "story":
         raise SystemExit(f"{story_id} is a {story.kind}; only stories transition")
     current = story.status
-    if target == ABANDONED and current != ABANDONED:
-        human.require_human(f"transition {story_id} {ABANDONED}")
     if target != current and target not in ALLOWED.get(current, ()):
         allowed = ", ".join(ALLOWED.get(current, ())) or "none"
         return [f"{story_id}: {current} -> {target} is not an allowed move; from {current} the allowed targets "
@@ -162,6 +162,14 @@ def transition(root: Path, story_id: str, target: str, *, floor_checked: bool = 
         errs += floor.release_problems(root, story_id)   # AGENTS.md rule 9: the floor passed on this commit
     if errs:
         return errs
+    nonce = None
+    if target == ABANDONED and current != ABANDONED:
+        by = human.default_name(root, by)
+        nonce = human.authorize(root, "abandon", story_id, by,
+                                detail=f"abandon {story_id} \"{human.show(story.title)}\" (now {current}); it never ships")
+        story = find(root, story_id)                  # read again: the prompt may have waited
+        if story.status != current:
+            return [f"{story_id} moved to {story.status} while the passphrase was asked; nothing was changed"]
     if current == "Verified" and target == "In Progress":
         # the old evidence is for an old commit: Stage 11 runs `verify run` again. A manual mark stays (a human made it).
         # Lines first, status last: a stop in between leaves a Verified story with `no` lines, which the gate refuses.
@@ -169,9 +177,9 @@ def transition(root: Path, story_id: str, target: str, *, floor_checked: bool = 
             if ac.verify and ac.verify.startswith("shell "):
                 set_verified(story, ac.n, f"no ({today()}) - {SENT_BACK}")
     set_field(story, "Status", target)
-    if target == ABANDONED and current != ABANDONED:   # who closed it, as the other human-only acts record
-        who = f" [NU_SDLC_HUMAN={human.override_name()}]" if human.override_name() else ""
-        memory.log_event(root, "loop", "nu-sdlc", story_id, "info", note=f"abandoned (was {current}){who}")
+    if nonce:   # who closed it, citing the authorization, as the other human-only acts do
+        memory.log_event(root, "loop", "nu-sdlc", story_id, "info",
+                         note=f"abandoned (was {current}) by {by} {human.cite(nonce)}")
     return []
 
 

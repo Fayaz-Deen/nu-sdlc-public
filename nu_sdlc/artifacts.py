@@ -18,7 +18,6 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import human
 from .ids import new_id
 
 STATE_DIR = "nu-sdlc"
@@ -40,6 +39,23 @@ _AC = re.compile(
     re.M,
 )
 _SIGNOFF = re.compile(r"^Operator-Signoff:\s*(?P<who>\S.*?)\s+(?P<date>\d{4}-\d{2}-\d{2})\s*$", re.M)
+
+
+# The header fields `nu-sdlc new` takes from `--field`, per kind. Every other field is the CLI's:
+# Status, Tier, Verified, Branch, PR, ids, the review fields and the sign-off.
+FIELD_EXTRAS = {"epic": ("Origin",), "story": ("Blast-Radius", "Depends-On", "Points"), "review": ()}
+# the fields `new` fills from its own options: --epic, --tier, --story, --author, --reviewer, --verdict
+FIELD_OPTIONS = {"epic": (), "story": ("Epic", "Tier"), "review": ("Story", "Author", "Reviewer", "Verdict")}
+_CLI_OWNED_NOTE = "Status, Tier, Verified, Branch, PR, ids, the review fields and the sign-off are set by the CLI"
+
+
+def extra_field_problem(kind: str, key: str) -> str | None:
+    """Why `new <kind> --field <key>=...` is refused, or None."""
+    extras = FIELD_EXTRAS.get(kind, ())
+    if key in extras:
+        return None
+    takes = f"--field {', '.join(extras)}" if extras else "no --field"
+    return f"--field {key} is not allowed: a {kind} takes {takes} ({_CLI_OWNED_NOTE})"
 
 
 def today() -> str:
@@ -75,6 +91,9 @@ def load_config(root: Path) -> dict:
         # AGENTS.md rule 3 as a check (status.problems); off unless the config sets it. `nu-sdlc init`
         # writes true once the stage prompts and the eval setups log the record
         "security_review_required": False,
+        # human.problems: every human-only effect cites an authorization, with no exemption for records
+        # from before the first enrollment; off unless the config sets it. `nu-sdlc init` writes true
+        "human_auth_required": False,
     }
     p = state_root(root) / "config.json"
     if p.exists():
@@ -127,7 +146,10 @@ class Artifact:
 
 
 def parse(path: Path) -> Artifact | None:
-    text = path.read_text(encoding="utf-8")
+    return _parse_text(path.read_text(encoding="utf-8"), path)
+
+
+def _parse_text(text: str, path: Path) -> Artifact | None:
     m = _H1.search(text)
     if not m:
         return None
@@ -284,21 +306,48 @@ def _require_seats(root: Path, *names: str) -> None:
                              f"{', '.join(seats)} (or an agent that sits in one)")
 
 
+def _readback_problem(parsed: Artifact | None, aid: str, title: str, fields: dict[str, str],
+                      acs: list[tuple[str, str]] | None, signoff: bool) -> str | None:
+    """What reads back from the rendered file differently from what `new` was given, or None."""
+    if parsed is None or parsed.id != aid or parsed.title != title:
+        return "the title"
+    if parsed.fields != fields:
+        return "the header fields"
+    if acs is not None and [(a.n, a.text, a.verify, a.verified) for a in parsed.acs] != [
+            (i, text, verify, "pending") for i, (text, verify) in enumerate(acs, 1)]:
+        return "the acceptance criteria"
+    if bool(parsed.signoffs()) != signoff:
+        return "a sign-off line"
+    return None
+
+
 def new_artifact(root: Path, kind: str, title: str, *, fields: dict[str, str] | None = None,
                  acs: list[tuple[str, str | None]] | None = None, body: str = "", date: str | None = None,
-                 now_ms: int | None = None) -> Artifact:
+                 now_ms: int | None = None, owned: dict[str, str] | None = None,
+                 signoff_auth: str | None = None) -> Artifact:
+    """A new artifact in its first state. `fields` are the ones an author gives (FIELD_OPTIONS and
+    FIELD_EXTRAS); `owned` are fields the CLI itself sets (adopt's Origin and Branch). A sign-off
+    line is written only by `loop.signoff`, which passes the nonce of the human's authorization."""
     if kind not in KIND_DIRS:
         raise SystemExit(f"unknown kind {kind}; one of {sorted(KIND_DIRS)}")
-    fields = dict(fields or {})
-    # one line each: a line break would start a line of its own, a sign-off line among them
-    for what in (title, *fields, *fields.values()):
-        if "".join(str(what).splitlines()) != str(what):
-            raise SystemExit(f"a newline is not allowed in a title, a field name or a field value: {what!r}")
+    given = {k: str(v).strip() for k, v in (fields or {}).items()}
+    title = str(title).strip()
+    acs = None if acs is None else [(str(t).strip(), str(v or "").strip() or "manual") for t, v in acs]
+    # one line each: a line break would start a line of its own, a Verified: or sign-off line among them
+    for what in (title, *given, *given.values(), *(x for ac in acs or [] for x in ac)):
+        if "".join(what.splitlines()) != what:
+            raise SystemExit(f"a newline is not allowed in a title, a field, a criterion or a Verify line: {what!r}")
+    allowed = FIELD_OPTIONS[kind] + FIELD_EXTRAS[kind]
+    for k in given:
+        if k not in allowed:
+            raise SystemExit(f"{k} is not a field `nu-sdlc new` sets on a {kind}; it takes "
+                             f"{', '.join(allowed) or 'none'} ({_CLI_OWNED_NOTE})")
+    fields = {**given, **(owned or {})}
     cfg = load_config(root)
     aid = new_id(kind, now_ms=now_ms)
     date = date or today()
     if kind == "story":
-        fields.setdefault("Status", "Draft")
+        fields["Status"] = "Draft"
         fields.setdefault("Tier", cfg["tier_default"])
         if fields["Tier"] not in TIERS:
             raise SystemExit(f"Tier {fields['Tier']!r} not in {TIERS}")
@@ -321,7 +370,7 @@ def new_artifact(root: Path, kind: str, title: str, *, fields: dict[str, str] | 
         if not acs:
             raise SystemExit("a story needs at least one acceptance criterion (--ac)")
     elif kind == "epic":
-        fields.setdefault("Status", "Draft")
+        fields["Status"] = "Draft"
     elif kind == "review":
         for k in ("Story", "Author", "Reviewer", "Verdict"):
             if k not in fields:
@@ -346,12 +395,19 @@ def new_artifact(root: Path, kind: str, title: str, *, fields: dict[str, str] | 
     else:
         lines += ["## Findings", "", body or "...", ""]
     text = "\n".join(lines)
-    if _SIGNOFF.search(text):   # the whole rendered file, not the body only
-        human.require_human("new review (with a sign-off line)")   # a human names themself as Reviewer
-    elif kind == "review":
-        _require_seats(root, fields["Author"], fields["Reviewer"])
     d = state_root(root) / KIND_DIRS[kind]
-    d.mkdir(parents=True, exist_ok=True)
     p = d / f"{aid}-{_slug(title)}.md"
+    if _SIGNOFF.search(text) and not signoff_auth:   # the whole rendered file, not the body only
+        raise SystemExit("a sign-off line is human-only: `nu-sdlc signoff` writes it after the human typed the "
+                         "passphrase at a terminal; `nu-sdlc new` never does")
+    what = _readback_problem(_parse_text(text, p), aid, title, fields, acs if kind == "story" else None,
+                             signoff=bool(signoff_auth))
+    if what:
+        raise SystemExit(f"refused: {what} of this {kind} reads back differently from what was given. A new {kind} "
+                         "starts as Draft with every criterion pending; Status, Verify, Verified and sign-off lines and "
+                         "header fields come only from the options of `nu-sdlc new` and the CLI")
+    if kind == "review" and not signoff_auth:
+        _require_seats(root, fields["Author"], fields["Reviewer"])
+    d.mkdir(parents=True, exist_ok=True)
     _write(p, text)
     return parse(p)

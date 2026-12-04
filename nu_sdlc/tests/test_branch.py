@@ -10,8 +10,9 @@ from nu_sdlc import artifacts, branch, index  # noqa: E402
 
 
 def make_story(repo, tier="autonomous", fields=None):
+    """`fields` are the in-flight story's Origin and Branch, which only `adopt` sets."""
     epic = artifacts.new_artifact(repo, "epic", "E")
-    story = artifacts.new_artifact(repo, "story", "Do thing", fields={"Epic": epic.id, "Tier": tier, **(fields or {})},
+    story = artifacts.new_artifact(repo, "story", "Do thing", fields={"Epic": epic.id, "Tier": tier}, owned=fields,
                                    acs=[("G W T", "shell true")])
     index.write(repo)
     return story

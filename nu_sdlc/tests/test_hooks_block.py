@@ -612,18 +612,19 @@ def test_a_relative_path_after_cd_does_not_reach_a_state_file(cmd):
     assert bash(cmd)[0] == 2
 
 
-# The reply check of `interview confirm` reads the session marker; a command does not change it.
+# A CLI call does not change the session marker or move the human store in the same command. A
+# seatbelt only: the CLI's own check is the passphrase at a terminal (test_guard_probes.py).
 @pytest.mark.parametrize("cmd", [
-    "NU_SDLC_HUMAN=alice python3 -m nu_sdlc interview confirm EP-1 --by alice",
+    "NU_SDLC_HUMAN_STORE=/tmp/mine.json python3 -m nu_sdlc interview confirm EP-1 --by alice",
     "env -u CLAUDECODE python3 -m nu_sdlc interview confirm EP-1 --by alice",
     "CLAUDECODE=0 nu-sdlc interview confirm EP-1 --by alice",
-    "export NU_SDLC_HUMAN=a; python3 -m nu_sdlc interview confirm EP-1 --by a",
+    "export NU_SDLC_HUMAN_STORE=/tmp/a; python3 -m nu_sdlc interview confirm EP-1 --by a",
     "unset CLAUDECODE && nu-sdlc interview confirm EP-1 --by a",
     "env -u CLAUDECODE python3 -m nu_sdlc decision list",
 ])
 def test_a_cli_call_does_not_come_with_a_changed_session_marker(cmd):
     rc, reason = bash(cmd)
-    assert rc == 2 and "NU_SDLC_HUMAN" in reason
+    assert rc == 2 and "CLAUDECODE" in reason and "NU_SDLC_HUMAN=" not in reason
 
 
 def test_the_origin_of_an_epic_is_not_edited_by_hand():

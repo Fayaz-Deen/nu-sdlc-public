@@ -1,4 +1,5 @@
-"""The human-only boundary holds in the code paths, not just in the hook."""
+"""The human-only boundary holds in the code paths, not just in the hook: a human-only action needs
+the enrolled human's passphrase typed at a terminal, and nothing in the environment stands in for it."""
 import sys
 from pathlib import Path
 
@@ -6,14 +7,14 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import artifacts, cli, decisions, human, index, loop, memory, status, verify  # noqa: E402
+from conftest import enroll_if_requested  # noqa: E402
 
 
 @pytest.fixture
-def root(tmp_path, monkeypatch):
+def root(tmp_path, monkeypatch, request):
     monkeypatch.delenv("CLAUDECODE", raising=False)
-    monkeypatch.delenv("NU_SDLC_HUMAN", raising=False)
     assert cli.main(["--root", str(tmp_path), "init", "--product", "t", "--no-install"]) == 0
-    return tmp_path
+    return enroll_if_requested(request, tmp_path)
 
 
 @pytest.fixture
@@ -26,15 +27,17 @@ def story(root):
 
 def _as_agent(monkeypatch):
     monkeypatch.setenv("CLAUDECODE", "1")
-    monkeypatch.delenv("NU_SDLC_HUMAN", raising=False)
 
 
-def test_human_terminal_allows_everything(root, story):
+def test_the_enrolled_human_at_a_terminal_can_do_everything(root, story, as_human):
     d = decisions.defer(root, story.id, "q", ["a"])
     assert decisions.resolve(root, d["id"], "a", by="nu")["status"] == "resolved"
     verify.mark_manual(root, story.id, 1, "nu")
     assert loop.signoff(root, story.id, "nu").signoffs()
     loop.pause(root, "nu"); loop.resume(root, "nu")
+    index.write(root)
+    assert human.problems(root) == []                    # every effect cites its authorization
+    assert len([p for p in as_human.prompts if p == "passphrase for nu: "]) == 5
 
 
 @pytest.mark.parametrize("action", ["resolve", "mark", "signoff", "pause", "resume", "review-with-signoff"])
@@ -70,13 +73,21 @@ def test_agent_side_verbs_still_work_under_claudecode(root, story, monkeypatch):
     artifacts.new_artifact(root, "review", "r", fields={"Story": story.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"}, body="fine")
 
 
-def test_override_is_recorded_in_the_ledger(root, story, monkeypatch):
-    monkeypatch.setenv("CLAUDECODE", "1"); monkeypatch.setenv("NU_SDLC_HUMAN", "nu")
-    r = loop.signoff(root, story.id, "nu")
-    assert r.signoffs()
-    assert "[NU_SDLC_HUMAN=nu]" in memory.read_events(root, stage="12-release")[-1]["note"]
+@pytest.mark.parametrize("marker", [None, "1"])
+def test_no_environment_variable_makes_a_process_the_human(root, story, as_human, monkeypatch, marker):
+    """The removed override, a cleared marker or a fresh child environment grant nothing: without a
+    terminal every human-only action refuses, even with an enrolled human."""
+    monkeypatch.setenv("NU_SDLC_HUMAN", "nu")
+    if marker:
+        monkeypatch.setenv("CLAUDECODE", marker)
+    monkeypatch.setattr(human, "_open_tty", lambda: (_ for _ in ()).throw(OSError("no tty")))
     d = decisions.defer(root, story.id, "q", ["a"])
-    assert "[NU_SDLC_HUMAN=nu]" in decisions.resolve(root, d["id"], "a", by="nu")["answered_by"]
+    for act in (lambda: loop.signoff(root, story.id, "nu"), lambda: decisions.resolve(root, d["id"], "a", by="nu"),
+                lambda: verify.mark_manual(root, story.id, 1, "nu"), lambda: loop.pause(root, "nu")):
+        with pytest.raises(SystemExit, match="human-only"):
+            act()
+    assert not [r for r in artifacts.load_all(root, "review") if r.signoffs()] and loop.paused(root) is None
+    assert decisions.open_for(root, story.id)
 
 
 def test_cli_exit_and_message_under_agent(root, story, monkeypatch, capsys):

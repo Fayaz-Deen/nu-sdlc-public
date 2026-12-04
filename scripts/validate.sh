@@ -18,7 +18,7 @@ for p in files:
         if m.group(2) not in verbs: problems.append(f"{p.name}: unknown verb {m.group(2)}")
         c = m.group(1); c = c if c.startswith("python3") else "python3 -m " + c
         rc, _ = h.decide({"tool_name": "Bash", "tool_input": {"command": c}})
-        if (rc == 2) != bool(re.search(r"nu[-_]sdlc (decision resolve|verify mark|signoff|pause|resume|profile set|pr open)\b", c)): problems.append(f"{p.name}: hook mismatch on {c[:50]}")
+        if (rc == 2) != bool(re.search(r"nu[-_]sdlc (decision resolve|verify mark|signoff|pause|resume|profile set|pr open|human (enroll|audit))\b|nu[-_]sdlc install\b.*--(assets|mcp|user|progress)\b", c)): problems.append(f"{p.name}: hook mismatch on {c[:50]}")
 print("  " + ("; ".join(problems) if problems else "consistent")); sys.exit(1 if problems else 0)
 PYEOF
 echo "== stale text (excluding the Status section's history) =="
@@ -36,19 +36,29 @@ PYEOF
 echo "== fresh install + end-to-end with a hard-gate story =="
 # the installed command when there is one: `python3` on PATH may be an interpreter nu-sdlc was never installed into
 FA="python3 -m nu_sdlc"; command -v nu-sdlc >/dev/null && FA="nu-sdlc"
-T=$(mktemp -d); ( cd "$T" && git init -q . && git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q --allow-empty -m init && env -u PYTHONPATH $FA init --product t >/dev/null ) || bad "init ($FA)"
-id(){ python3 -c "import json,sys;print(json.load(sys.stdin)['id'])"; }; fa(){ ( cd "$T" && env -u CLAUDECODE $FA "$@" ); }
+# the human of this throwaway repo: a store of its own and a random passphrase that only `hu` types
+T=$(mktemp -d); export NU_SDLC_HUMAN_STORE="$T.human/humans.json"; PW=$(python3 -c "import secrets;print(secrets.token_hex(16))")
+H="$PWD/evals/as_human.py"; hu(){ ( cd "$T" && NU_SDLC_EVAL_PASSPHRASE=$PW python3 "$H" -- $FA "$@" ); }
+# no terminal at all (a new session, stdin closed): what an agent's Bash tool has, even with CLAUDECODE cleared
+nt(){ ( cd "$T" && env -u CLAUDECODE python3 -c 'import subprocess,sys; sys.exit(subprocess.run(sys.argv[1:], start_new_session=True, stdin=subprocess.DEVNULL).returncode)' $FA "$@" ); }
+( cd "$T" && git init -q . && git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q --allow-empty -m init && env -u PYTHONPATH $FA init --product t >/dev/null </dev/null ) || bad "init ($FA)"
+( cd "$T" && NU_SDLC_EVAL_PASSPHRASE=$PW python3 "$H" --enroll human >/dev/null ) || bad "enroll the human"
+id(){ python3 -c "import json,sys;print(json.load(sys.stdin)['id'])"; }; fa(){ ( cd "$T" && env -u CLAUDECODE $FA "$@" </dev/null ); }
 EP=$(fa new epic E | id); A=$(fa new story A --epic "$EP" --tier hard-gate --ac a --verify "shell true" | id)
 fa log 09-planning nu-security-architect "$A" ok >/dev/null   # AGENTS.md rule 3 record: init turns the check on
 fa transition "$A" Ready >/dev/null; fa transition "$A" "In Progress" >/dev/null; fa verify run "$A" >/dev/null
 fa new review r --story "$A" --author nu-backend-engineer --reviewer nu-qa-reviewer --verdict pass >/dev/null; fa transition "$A" Verified >/dev/null
 fa next >/dev/null; [ $? -eq 3 ] || bad "hard-gate story handed to an agent"
-( cd "$T" && CLAUDECODE=1 $FA signoff "$A" --by agent >/dev/null 2>&1 ) && bad "agent signed off"
+( cd "$T" && CLAUDECODE=1 $FA signoff "$A" --by human >/dev/null 2>&1 ) && bad "agent signed off"
 ( cd "$T" && CLAUDECODE=1 $FA profile set commands.test null >/dev/null 2>&1 ) && bad "agent changed the profile"
-fa signoff "$A" --by human >/dev/null; fa gate --release --story "$A" >/dev/null 2>&1 && bad "released without a floor pass"
+nt signoff "$A" >/dev/null 2>&1 && bad "signed off with no terminal"
+nt profile set commands.test null >/dev/null 2>&1 && bad "changed the profile with no terminal"
+( cd "$T" && NU_SDLC_EVAL_PASSPHRASE=not-the-passphrase python3 "$H" -- $FA signoff "$A" >/dev/null 2>&1 ) && bad "signed off with a wrong passphrase"
+hu signoff "$A" --by human >/dev/null || bad "human signoff"; fa gate --release --story "$A" >/dev/null 2>&1 && bad "released without a floor pass"
 fa verify floor "$A" >/dev/null 2>&1 && bad "floor passed with no start commit and no test command"
-fa branch start "$A" >/dev/null || bad "branch start"; fa profile set commands.test null >/dev/null || bad "human profile set"
+fa branch start "$A" >/dev/null || bad "branch start"; hu profile set commands.test null >/dev/null || bad "human profile set"
 fa verify floor "$A" >/dev/null && fa gate --release --story "$A" >/dev/null && fa transition "$A" Done >/dev/null || bad "human release path"
 fa next >/dev/null; [ $? -eq 4 ] || bad "not all-done after release"
-fa gate >/dev/null || bad "product gate"; rm -rf "$T"; echo "  ok"
+fa gate >/dev/null || bad "product gate"
+hu human audit >/dev/null || bad "human audit"; rm -rf "$T" "$T.human"; echo "  ok"
 echo "== RESULT: $F finding(s) =="; exit $F

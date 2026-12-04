@@ -24,6 +24,12 @@ MCP servers are opt-in: a design tool such as Stitch sends prompts to an outside
 service, so `nu-sdlc install` writes .mcp.json only when `--mcp` is given.
 The progress plugin is third-party code, so it is opt-in too and pinned to a
 reviewed commit; without `--progress` the report only describes an entry already there.
+
+An install with `--assets`, `--mcp`, `--user` or `--progress`, or from a source that is
+not this package's own checkout (NU_SDLC_ASSETS counts), copies agent files, the stage
+registry or MCP servers from a place an agent could have prepared: it is a human's, and
+asks for the passphrase at a terminal (human.authorize). A plain install from the
+package's own checkout is not.
 """
 
 from __future__ import annotations
@@ -43,6 +49,39 @@ WORKFLOW_DST_NAME = "nu-sdlc"
 
 def _is_checkout(p: Path) -> bool:
     return (p / "agents").is_dir() and (p / WORKFLOW_SRC / "SKILL.md").is_file()
+
+
+def own_checkout() -> Path | None:
+    """The nu-sdlc checkout this package runs from, or None for an installed copy."""
+    p = Path(__file__).resolve().parent.parent
+    return p if _is_checkout(p) else None
+
+
+def _authorize(root: Path, src: Path | None, by: str | None, *, user: bool = False, given: bool = False,
+               mcp: bool = False, progress: bool = False) -> tuple[str, str] | None:
+    """An install that copies from a place an agent could have prepared (`--assets`, or a source
+    that is not this package's own checkout: NU_SDLC_ASSETS counts), or that writes MCP servers,
+    the progress plugin or ~/.claude, is a human's: (nonce, scope) of the authorization, else None."""
+    own = own_checkout()
+    outside = src is not None and (own is None or src.resolve() != own)
+    if not (user or given or mcp or progress or outside):
+        return None
+    from . import human
+    scope = (f"{'user' if user else 'repo'} assets={src.resolve() if src else '-'}"
+             f" mcp={'yes' if mcp else 'no'} progress={'yes' if progress else 'no'}")
+    nonce = human.authorize(root, "install", scope, human.default_name(root, by),
+                            detail=f"install agents, skills and the stage registry from {human.show(src, 200)} into "
+                                   f"{'~/.claude (every repo)' if user else human.show(Path(root).resolve(), 200)}"
+                                   + (", with the MCP servers" if mcp else "")
+                                   + (", with the progress plugin" if progress else ""))
+    return nonce, scope
+
+
+def _record(root: Path, auth: tuple[str, str] | None) -> None:
+    """The install's effect event, citing its authorization."""
+    if auth:
+        from . import human, memory
+        memory.log_event(root, human.STAGE, human.AGENT, "", "info", note=f"install {auth[1]} {human.cite(auth[0])}")
 
 
 def assets_root() -> Path | None:
@@ -107,14 +146,19 @@ def user_claude_dir() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or (Path.home() / ".claude"))
 
 
-def install_user(assets: Path | None = None, *, with_hooks: bool = False) -> dict:
+def install_user(assets: Path | None = None, *, with_hooks: bool = False, root: Path = Path("."),
+                 by: str | None = None) -> dict:
     """Agents and skills into ~/.claude/ so `/nu-sdlc` and the `nu-*` subagents are
     visible in every repo on this machine (Claude Code reads ~/.claude/agents and
     ~/.claude/skills as personal ones). Hooks stay per-project by default -- they are
-    installed by `nu-sdlc init` into the repo they guard -- unless with_hooks=True."""
+    installed by `nu-sdlc init` into the repo they guard -- unless with_hooks=True.
+    A human's: authorized with the passphrase of a human enrolled in `root`."""
+    given = assets is not None
     assets = Path(assets) if assets else assets_root()
     if assets is None or not _is_checkout(assets):
         raise SystemExit("no nu-sdlc sources found; pass --assets /path/to/nu-sdlc or set NU_SDLC_ASSETS")
+    auth = _authorize(root, assets, by, user=True, given=given)
+    _record(root, auth)
     claude = user_claude_dir()
     report: dict = {"target": str(claude), "assets": str(assets), "agents": 0, "skills": 0, "hooks": None}
     for f in sorted((assets / "agents").glob("nu-*.md")):
@@ -130,17 +174,20 @@ def install_user(assets: Path | None = None, *, with_hooks: bool = False) -> dic
 
 
 def install(root: Path, assets: Path | None = None, *, with_hooks: bool = True, with_mcp: bool = False,
-            with_progress: bool = False) -> dict:
+            with_progress: bool = False, by: str | None = None) -> dict:
+    """Plain install from this package's own checkout needs no one; any other is a human's (`_authorize`)."""
     root = Path(root)
     settings_path = root / hooks.SETTINGS_REL
-    # first, so a settings file it refuses is left exactly as it was
-    progress = hooks.install_progress(settings_path) if with_progress else None
+    given = assets is not None
     if assets is not None:
         assets = Path(assets)
         if not _is_checkout(assets):
             raise SystemExit(f"{assets}: not a nu-sdlc checkout (expected agents/ and {WORKFLOW_SRC}/SKILL.md)")
     else:
         assets = assets_root()
+    auth = _authorize(root, assets, by, given=given, mcp=with_mcp, progress=with_progress)
+    # first, so a settings file it refuses is left exactly as it was
+    progress = hooks.install_progress(settings_path) if with_progress else None
     report: dict = {"assets": str(assets) if assets else None, "agents": 0, "skills": 0, "registry": False, "hooks": None}
     if assets is None:
         report["warning"] = ("no nu-sdlc sources found next to the nu-sdlc package; pass --assets "
@@ -166,4 +213,5 @@ def install(root: Path, assets: Path | None = None, *, with_hooks: bool = True, 
     progress = progress or hooks.progress_report(settings_path)
     if progress:
         report["progress"] = progress
+    _record(root, auth)
     return report

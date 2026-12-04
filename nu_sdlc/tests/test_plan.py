@@ -10,16 +10,17 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import artifacts, claims, cli, decisions, index, interview, loop, memory, status, verify  # noqa: E402
+from conftest import enroll_if_requested  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def root(tmp_path: Path) -> Path:
+def root(tmp_path: Path, request) -> Path:
     assert cli.main(["--root", str(tmp_path), "init", "--product", "t", "--no-install"]) == 0
     (tmp_path / "nu-sdlc" / "stage-registry.json").write_text(
         (REPO / "agents" / "_contracts" / "stage-registry.json").read_text())
-    return tmp_path
+    return enroll_if_requested(request, tmp_path)
 
 
 _CLOCK = [2_000_000_000_000]
@@ -160,7 +161,7 @@ def test_an_open_decision_on_the_epic_holds_its_stories(root):
     assert f"decision {d['id']}" in p["humans"] and p["ready"] == []
 
 
-def test_a_paused_loop_holds_every_story(root, monkeypatch):
+def test_a_paused_loop_holds_every_story(root, monkeypatch, as_human):
     ep = epic(root)
     s = story(root, ep)
     loop.pause(root, "nu", note="lunch")

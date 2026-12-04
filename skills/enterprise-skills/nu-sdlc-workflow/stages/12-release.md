@@ -30,7 +30,7 @@ command for tagging a product release, not a per-story step.)
 
 - **FAIL on a hard-gate story whose only violation is the missing sign-off review** (the line ends
   "cannot release") — this is the hold, not a failure. Do not route and do not transition this story.
-  Report that a human must run `nu-sdlc signoff <US-id> --by <name>`.
+  Report that a human must run `nu-sdlc signoff <US-id>` in a terminal, where it asks for the passphrase.
   `nu-sdlc log 12-release nu-release-agent <US-id> deferred --note "awaiting operator sign-off"`,
   then go back to `nu-sdlc next`: the loop goes on with other stories, and `nu-sdlc next` holds this
   one until the sign-off review exists, then hands it out again at Stage 12 (the resumed run above).

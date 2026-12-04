@@ -7,17 +7,18 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import artifacts, cli, decisions, index, loop, memory, status, verify  # noqa: E402
+from conftest import enroll_if_requested  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def root(tmp_path: Path) -> Path:
+def root(tmp_path: Path, request) -> Path:
     assert cli.main(["--root", str(tmp_path), "init", "--product", "t", "--no-install"]) == 0
     # registry copy, as `nu-sdlc install` would place it
     (tmp_path / "nu-sdlc" / "stage-registry.json").write_text(
         (REPO / "agents" / "_contracts" / "stage-registry.json").read_text())
-    return tmp_path
+    return enroll_if_requested(request, tmp_path)
 
 
 @pytest.fixture
@@ -91,7 +92,7 @@ def test_next_respects_depends_on(root, epic):
     assert {x["story"] for x in out["stories"]} == {a.id, b.id}
 
 
-def test_next_hard_gate_verified_awaits_signoff_then_proceeds(root, epic):
+def test_next_hard_gate_verified_awaits_signoff_then_proceeds(root, epic, as_human):
     s = story(root, epic, tier="hard-gate")
     memory.log_event(root, "09-planning", "nu-security-architect", s.id, "ok")   # AGENTS.md rule 3 record
     status.transition(root, s.id, "Ready"); status.transition(root, s.id, "In Progress")
@@ -106,7 +107,7 @@ def test_next_hard_gate_verified_awaits_signoff_then_proceeds(root, epic):
     assert status.transition(root, s.id, "Done") == []
 
 
-def test_pause_and_resume(root, epic):
+def test_pause_and_resume(root, epic, as_human):
     story(root, epic)
     loop.pause(root, "nu", note="lunch")
     rc, out = nxt(root)
@@ -118,7 +119,7 @@ def test_pause_and_resume(root, epic):
     assert events[-1]["note"] == "handed out" and events[-1]["agent"] == "nu-sdlc"
 
 
-def test_cli_next_exit_codes(root, epic, capsys):
+def test_cli_next_exit_codes(root, epic, capsys, as_human):
     assert cli.main(["--root", str(root), "next"]) == loop.EXIT_ALL_DONE
     story(root, epic)
     assert cli.main(["--root", str(root), "next"]) == 0
@@ -190,7 +191,7 @@ def test_route_rework_visible_in_summary(root, epic):
 
 # ---------- signoff ----------
 
-def test_signoff_creates_independent_review_with_signoff_line(root, epic):
+def test_signoff_creates_independent_review_with_signoff_line(root, epic, as_human):
     s = story(root, epic, tier="hard-gate")
     r = loop.signoff(root, s.id, "nu")
     assert r.fields["Reviewer"] == "nu" and r.fields["Author"] != "nu"
@@ -606,7 +607,7 @@ def test_next_skips_story_with_invalid_status(root, epic):
     assert rc == loop.EXIT_AWAITING_HUMAN and "not valid" in out["stories"][0]["why"]
 
 
-def test_next_holds_a_story_with_a_pending_manual_ac_then_resumes_at_11(root, epic):
+def test_next_holds_a_story_with_a_pending_manual_ac_then_resumes_at_11(root, epic, as_human):
     s = story(root, epic, acs=[("looks right", "manual"), ("G W T", "shell true")])
     status.transition(root, s.id, "Ready"); status.transition(root, s.id, "In Progress")
     memory.log_event(root, "10-implementation", "nu-developer", s.id, "ok")
@@ -617,7 +618,7 @@ def test_next_holds_a_story_with_a_pending_manual_ac_then_resumes_at_11(root, ep
     other = story(root, epic, title="Other")             # a second story is still handed out
     rc, out = nxt(root)
     assert rc == loop.EXIT_WORK and out["story"] == other.id
-    verify.mark_manual(root, s.id, 1, "someone")
+    verify.mark_manual(root, s.id, 1, "nu")
     rc, out = nxt(root)                                  # the first story is workable again, back at Stage 11
     assert out["story"] == s.id and out["resume_at"] == "11-verification"
 

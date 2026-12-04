@@ -1,7 +1,8 @@
 """The gate: every invariant, one exit code. Runs before commit and in CI; `--release` before a tag.
 
 Checks: file structure (a file under epics/, stories/ or reviews/ that cannot be parsed), index drift, tier monotonicity, status invariants for every story at its
-current status, review independence, and the deterministic scan (agent tool-grant coverage,
+current status, review independence, human authorizations (every human-only effect cites a matching,
+recent authorization used once: human.problems), and the deterministic scan (agent tool-grant coverage,
 hand-written state lines, secret patterns). `--release` additionally re-executes every Verify: line
 on stories that are Verified/Done, and requires an operator sign-off on EVERY story whose tier needs
 one, regardless of status (an Abandoned story excepted: it never ships) -- that is the gate for a
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import decisions, floor, index, interview, loop, scan, status, tier, verify
+from . import decisions, floor, human, index, interview, loop, scan, status, tier, verify
 from .artifacts import (KIND_DIRS, STATUSES, TIERS, depends_on as artifacts_depends, load_all, load_config,
                         state_root, unparsable)
 
@@ -59,6 +60,7 @@ def run(root: Path, *, release: bool = False, story: str | None = None) -> list[
             if d not in story_ids:
                 errs.append(f"{s.id}: Depends-On names unknown story {d}")
     errs += index.check(root)
+    errs += human.problems(root)   # every human-only effect cites its authorization (no check value: `human audit`)
     errs += tier.check(root, write_ledger=not errs)
     errs += scan.run(root)
 
