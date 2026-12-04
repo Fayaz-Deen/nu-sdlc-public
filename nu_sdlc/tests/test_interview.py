@@ -212,6 +212,7 @@ def _short_path_story(repo, epic, tier):
 def test_a_story_of_a_short_path_epic_is_never_autonomous(repo, origin):
     """No threat model stands behind it, so a review on record is the floor."""
     epic = artifacts.new_artifact(repo, "epic", "Fix the footer year", fields={"Origin": origin}).id
+    interview.record_fit(repo, epic, dict.fromkeys(interview.FIT_LINES, "yes"), "nu-prd-creator")
     with pytest.raises(SystemExit, match="never autonomous"):
         _short_path_story(repo, epic, "autonomous")
     assert _short_path_story(repo, epic, "async-review")
@@ -219,6 +220,7 @@ def test_a_story_of_a_short_path_epic_is_never_autonomous(repo, origin):
 
 def test_a_quick_epic_holds_at_most_three_stories(repo):
     quick = artifacts.new_artifact(repo, "epic", "Fix the footer year", fields={"Origin": "quick"}).id
+    interview.record_fit(repo, quick, dict.fromkeys(interview.FIT_LINES, "yes"), "nu-prd-creator")
     for _ in range(3):
         _short_path_story(repo, quick, "async-review")
     with pytest.raises(SystemExit, match=r"at most 3 stories.*`/nu-sdlc start --full`"):

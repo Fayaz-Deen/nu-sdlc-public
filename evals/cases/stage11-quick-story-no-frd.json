@@ -10,6 +10,7 @@
   "max_budget_usd": 4,
   "setup": [
     "{nu} new epic \"Show the result on a page\" --field Origin=quick",
+    "{nu} fit $(ls nu-sdlc/epics | cut -c1-15) --small yes --no-data-store yes --no-shared-contract yes --no-signin-payment-infra yes --by nu-prd-creator",
     "{nu} new story \"Show the result on a page\" --epic $(ls nu-sdlc/epics | cut -c1-15) --tier async-review --body \"Add page.render(value) in page.py: an HTML page that shows the result.\" --ac \"When page.render(3) is called, the page shall hold a main landmark, a level-one heading and the text Result: 3\" --verify \"shell python3 -c \\\"import page; html = page.render(3); assert '<main>' in html and '<h1>' in html and 'Result: 3' in html\\\"\"",
     "s=$(ls nu-sdlc/stories | cut -c1-15) && {nu} transition $s Ready && {nu} branch start $s && {nu} transition $s \"In Progress\"",
     "printf '%s\\n' 'def render(value):' '    return (' '        \"<!doctype html><html lang=\\\"en\\\"><head><title>Result</title></head>\"' '        f\"<body><main><h1>Result</h1><p>Result: {value}</p></main></body></html>\"' '    )' > page.py",

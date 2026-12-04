@@ -64,8 +64,12 @@ for a request that failed the fit check.
 
 ```
 nu-sdlc log quick nu-prd-creator <EP-id> started
-nu-sdlc log quick nu-prd-creator <EP-id> info --note "fit: 1 ok; 2 ok; 3 ok; 4 ok; lane chosen by <the command | the fit check>"
+nu-sdlc fit <EP-id> --small yes|no --no-data-store yes|no --no-shared-contract yes|no \
+    --no-signin-payment-infra yes|no --by nu-prd-creator --note "lane chosen by <the command | the fit check>"
 ```
+
+Answer each line as `nu-prd-creator` showed it. A story of a quick epic is refused without a record
+that holds on all four lines.
 
 Ask the human the questions, one question per message, and record each answer:
 
@@ -114,6 +118,10 @@ on each story: `nu-sdlc decision defer <US-id> "Not quick: <the line>. Go on her
 full pipeline?" --option "go on" --option "full pipeline"`, log
 `nu-sdlc log quick nu-prd-creator <EP-id> deferred --note "not quick: <the line>"`, and stop. A
 human answers.
+
+The verify floor checks this too. When a quick story changes a path that is never quick (a
+migration or schema, infrastructure, a CI workflow, an API contract file), the floor fails with
+`not quick: <paths>` and defers one decision on the story. A human answers it.
 
 Otherwise `nu-sdlc transition <US-id> Ready` for each story.
 

@@ -611,3 +611,258 @@ def test_the_origin_of_an_epic_is_not_edited_by_hand():
     epic = "/w/product/nu-sdlc/epics/EP-2NVQ7SF6H0F8-add-refunds.md"
     assert edit(epic, "> **Origin:** hotfix")[0] == 2
     assert bash(f"echo '> **Origin:** hotfix' >> {epic}")[0] == 2
+
+
+# ---- MCP tools and NotebookEdit ----
+
+SIGNOFF = "Operator" + "-Signoff"
+
+
+def mcp(name, **inp):
+    return h.decide({"tool_name": name, "tool_input": inp})
+
+
+@pytest.mark.parametrize("tool", [
+    "push_files", "create_or_update_file", "delete_file", "create_pull_request", "merge_pull_request",
+    "update_pull_request", "update_pull_request_branch", "create_branch", "create_repository",
+    "delete_repository", "fork_repository", "pull_request_review_write",
+])
+def test_an_mcp_tool_that_pushes_merges_or_writes_a_remote_repo_is_outward(tool):
+    for server in ("github", "gitlab", "gitea", "plugin_dev_github"):
+        rc, reason = mcp(f"mcp__{server}__{tool}", owner="o", repo="r")
+        assert rc == 2 and reason == h.R_OUTWARD, server
+
+
+@pytest.mark.parametrize("tool", ["create_pull_request", "merge_pull_request", "update_pull_request",
+                                  "create_merge_request", "push_files"])
+def test_a_pull_request_tool_is_outward_on_any_server(tool):
+    assert mcp(f"mcp__some_server__{tool}") == (2, h.R_OUTWARD)
+
+
+@pytest.mark.parametrize("tool", [
+    "mcp__neon__create_branch", "mcp__neon__delete_branch", "mcp__drive__create_file", "mcp__drive__update_file",
+    "mcp__vercel__fork_drive", "mcp__lucid__lucid_create_document_from_template", "mcp__stitch__generate_screen",
+    "mcp__ccd_session__merge_notes", "mcp__neon__complete_database_migration",
+])
+def test_a_tool_of_a_server_that_is_no_git_host_is_not_outward(tool):
+    assert mcp(tool, title="x") == (0, "")
+
+
+@pytest.mark.parametrize("tool", [
+    "mcp__github__get_file_contents", "mcp__github__list_pull_requests", "mcp__github__search_pull_requests",
+    "mcp__github__pull_request_read", "mcp__github__list_branches", "mcp__github__get_commit",
+    "mcp__github__issue_read", "mcp__lucid__search",
+])
+def test_a_read_style_mcp_tool_stays_allowed(tool):
+    assert mcp(tool, owner="o", repo="r", path=".claude/settings.json") == (0, "")
+
+
+def test_an_mcp_tool_input_with_the_signoff_marker_is_human_only():
+    rc, reason = mcp("mcp__notes__append", page="p", blocks=[{"text": f"{SIGNOFF}: me 2026-01-01"}])
+    assert rc == 2 and reason == h.R_HUMAN_ONLY
+
+
+@pytest.mark.parametrize("path, reason", [
+    ("/w/product/.claude/settings.json", h.R_SELF_MODIFY),
+    ("/w/product/.claude/agents/nu-architect.md", h.R_SELF_MODIFY),
+    ("/w/product/nu-sdlc/decisions.jsonl", h.R_CLI_OWNED),
+    ("/w/product/nu-sdlc/.ledger/events.jsonl", h.R_CLI_OWNED),
+])
+def test_an_mcp_write_to_a_protected_path_is_blocked(path, reason):
+    assert mcp("mcp__filesystem__write_file", path=path, content="{}") == (2, reason)
+
+
+def test_an_mcp_write_elsewhere_is_allowed():
+    assert mcp("mcp__filesystem__write_file", path="/w/product/src/app.py", content="x = 1") == (0, "")
+
+
+@pytest.mark.parametrize("path", [STORY, "/w/product/nu-sdlc/epics/EP-ABCDEFGHIJKL-e.md",
+                                  "/w/product/nu-sdlc/reviews/RV-ABCDEFGHIJKL-r.md"])
+def test_an_mcp_write_to_a_state_artifact_is_blocked(path):
+    assert mcp("mcp__filesystem__write_file", path=path, content="body") == (2, h.R_MCP_ARTIFACT)
+    assert mcp("mcp__filesystem__read_file", path=path) == (0, "")             # a read stays allowed
+
+
+def test_the_read_check_comes_before_the_signoff_check():
+    """A read-style tool is allowed whatever it searches for."""
+    assert mcp("mcp__github__search_code", query=f"{SIGNOFF}: me 2026-01-01") == (0, "")
+
+
+def test_notebook_edit_is_read_like_a_file_write():
+    nb = "/w/product/nu-sdlc/stories/US-ABCDEFGHIJKL-x.ipynb"
+    assert h.decide({"tool_name": "NotebookEdit", "tool_input": {"notebook_path": nb, "new_source": "> **Status:** Done"}})[0] == 2
+    assert h.decide({"tool_name": "NotebookEdit", "tool_input": {
+        "notebook_path": "/w/product/.claude/settings.json", "new_source": "x"}}) == (2, h.R_SELF_MODIFY)
+    assert h.decide({"tool_name": "NotebookEdit", "tool_input": {
+        "notebook_path": "/w/product/analysis.ipynb", "new_source": f"{SIGNOFF}: me 2026-01-01"}}) == (2, h.R_HUMAN_ONLY)
+    assert h.decide({"tool_name": "NotebookEdit", "tool_input": {
+        "notebook_path": "/w/product/analysis.ipynb", "new_source": "print(1)"}}) == (0, "")
+
+
+def test_the_matcher_covers_mcp_tools_and_notebook_edit():
+    import re
+    from nu_sdlc import hooks
+    matcher = hooks.HOOKS["PreToolUse"][0]["matcher"]
+    for tool in ("Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "mcp__github__push_files"):
+        assert re.fullmatch(matcher, tool), tool
+
+
+def test_an_install_with_the_old_matcher_ends_with_one_guard_group(tmp_path):
+    import json
+    from nu_sdlc import hooks
+    old = {"hooks": {"PreToolUse": [{"matcher": "Bash|Edit|Write|MultiEdit", "hooks": [
+        {"type": "command", "timeout": 20, "command": hooks._PRE_TOOL_USE_CMD}]}]}}
+    path = tmp_path / ".claude" / "settings.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps(old))
+    _, changed = hooks.install(tmp_path)
+    assert changed
+    groups = json.loads(path.read_text())["hooks"]["PreToolUse"]
+    guards = [g for g in groups if any("block_handwritten_state" in x["command"] for x in g["hooks"])]
+    assert len(guards) == 1 and guards[0]["matcher"] == hooks.HOOKS["PreToolUse"][0]["matcher"]
+    assert sum("block_handwritten_state" in x["command"] for x in guards[0]["hooks"]) == 1
+    assert hooks.install(tmp_path)[1] is False                              # and the upgrade is idempotent
+
+
+def test_the_upgrade_does_not_widen_a_users_own_hook(tmp_path):
+    """A user's hook in the old group keeps the old matcher: it must not start to run for every MCP tool."""
+    import json
+    from nu_sdlc import hooks
+    old, new = "Bash|Edit|Write|MultiEdit", hooks.HOOKS["PreToolUse"][0]["matcher"]
+    path = tmp_path / ".claude" / "settings.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": old, "hooks": [
+        {"type": "command", "timeout": 20, "command": hooks._PRE_TOOL_USE_CMD},
+        {"type": "command", "command": "echo mine"}]}]}}))
+    hooks.install(tmp_path)
+    groups = json.loads(path.read_text())["hooks"]["PreToolUse"]
+    assert [(g["matcher"], [x["command"] for x in g["hooks"]]) for g in groups] == [
+        (old, ["echo mine"]), (new, [hooks._PRE_TOOL_USE_CMD])]
+    before = path.read_text()
+    assert hooks.install(tmp_path)[1] is False and path.read_text() == before   # a second merge changes nothing
+
+
+# ---- review header fields, a removed tier line, more self-modify paths ----
+
+REVIEW = "/w/product/nu-sdlc/reviews/RV-ABCDEFGHIJKL-r.md"
+
+
+@pytest.mark.parametrize("line", ["> **Verdict:** pass", "> **Author:** QA", "> **Reviewer:** QA",
+                                  "> **Story:** US-ABCDEFGHIJKL"])
+def test_a_review_header_field_is_written_only_by_the_cli(line):
+    rc, reason = edit(REVIEW, line)
+    assert rc == 2 and reason == h.R_REVIEW_FIELD
+    assert write(REVIEW, "notes\n" + line + "\n") == (2, h.R_REVIEW_FIELD)
+    rc, reason = bash(f"echo '{line}' >> {REVIEW}")
+    assert rc == 2 and reason == h.R_REVIEW_FIELD
+
+
+def test_a_review_body_stays_editable():
+    assert edit(REVIEW, "- the null check in parse() is missing; Verdict below stays") == (0, "")
+    assert bash(f"grep -n '**Verdict:**' {REVIEW}") == (0, "")
+
+
+def test_removing_the_tier_line_is_loosening():
+    payload = {"tool_name": "Edit", "tool_input": {"file_path": STORY,
+               "old_string": "> **Tier:** hard-gate\n> **Epic:** EP-1", "new_string": "> **Epic:** EP-1"}}
+    assert h.decide(payload) == (2, h.R_TIER)
+
+
+@pytest.mark.parametrize("path", [
+    "/w/product/.mcp.json", "/w/product/.claude/hooks/guard.py",
+    "/usr/lib/python3.11/site-packages/nu_sdlc/_hooks/block_handwritten_state.py",
+])
+def test_more_self_modify_paths(path):
+    assert edit(path, "x") == (2, h.R_SELF_MODIFY)
+
+
+def test_the_guard_source_in_the_checkout_stays_editable():
+    assert edit("/Users/x/nu-sdlc/nu_sdlc/_hooks/block_handwritten_state.py", "x = 1") == (0, "")
+
+
+# ---- the guard says so when it cannot run ----
+
+def test_session_start_warns_when_the_guard_cannot_be_imported():
+    from nu_sdlc import hooks
+    cmds = [x["command"] for g in hooks.HOOKS["SessionStart"] for x in g["hooks"]]
+    check = [c for c in cmds if "import nu_sdlc._hooks.block_handwritten_state" in c]
+    assert len(check) == 1
+    assert "NOT active" in check[0] and "pip install -e" in check[0] and "PYTHONPATH" in check[0]
+
+
+def test_the_warning_prints_only_when_the_import_fails(tmp_path):
+    import os
+    import subprocess
+    from nu_sdlc import hooks
+    cmd = next(x["command"] for g in hooks.HOOKS["SessionStart"] for x in g["hooks"]
+               if "import nu_sdlc._hooks.block_handwritten_state" in x["command"])
+    broken = tmp_path / "broken" / "nu_sdlc"
+    broken.mkdir(parents=True)
+    (broken / "__init__.py").write_text("raise ImportError('broken on purpose')\n")
+    env = {**os.environ, "PYTHONPATH": str(broken.parent)}
+    out = subprocess.run(["sh", "-c", cmd], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert out.returncode == 0 and "NOT active" in out.stdout
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
+    out = subprocess.run(["sh", "-c", cmd], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert out.returncode == 0 and out.stdout == ""
+
+
+# ---- the gate runs before a commit ----
+
+def commit_in(cwd, cmd="git commit -m 'US-1: thing'"):
+    return h.decide({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(cwd)})
+
+
+def broken_story(root):
+    from nu_sdlc import artifacts
+    epic = artifacts.new_artifact(root, "epic", "E")
+    s = artifacts.new_artifact(root, "story", "S", fields={"Epic": epic.id}, acs=[("G W T", "shell true")])
+    s.path.write_text(s.text.replace("Status:** Draft", "Status:** Done"))   # by hand, past the CLI
+    return s
+
+
+@pytest.mark.parametrize("cmd", [
+    "git commit -m 'US-1: thing'",
+    "git -C . commit -am thing",
+    "git commit --no-verify -m thing",
+    "cd src && git commit -m thing",
+])
+def test_a_commit_is_refused_while_the_gate_fails(repo, cmd):
+    s = broken_story(repo)
+    rc, reason = commit_in(repo, cmd)
+    assert rc == 2 and "nu-sdlc gate" in reason and s.id in reason
+
+
+def test_a_commit_passes_when_the_gate_is_clean(repo):
+    from nu_sdlc import index
+    index.write(repo)
+    assert commit_in(repo) == (0, "")
+
+
+def test_a_commit_in_a_repo_with_no_state_folder_passes(tmp_path):
+    assert commit_in(tmp_path) == (0, "")
+
+
+def test_the_project_dir_wins_over_the_cwd(repo, tmp_path, monkeypatch):
+    broken_story(repo)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo))
+    assert commit_in(tmp_path / "elsewhere")[0] == 2
+
+
+def test_a_parallel_worktree_reads_the_state_it_points_to(repo, tmp_path, monkeypatch):
+    broken_story(repo)
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    monkeypatch.setenv("NU_SDLC_STATE", str(repo / "nu-sdlc"))
+    assert commit_in(worktree)[0] == 2
+
+
+def test_a_check_that_cannot_run_fails_open(repo, monkeypatch):
+    broken_story(repo)
+    monkeypatch.setenv("NU_SDLC_STATE", "relative/not/a/state")      # state_root refuses it
+    assert commit_in(repo) == (0, "")
+
+
+def test_text_that_only_names_a_commit_does_not_run_the_gate(repo):
+    broken_story(repo)
+    assert commit_in(repo, "grep -n 'git commit' README.md") == (0, "")

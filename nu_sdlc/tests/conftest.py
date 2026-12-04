@@ -16,6 +16,7 @@ def _act_as_human(monkeypatch):
     monkeypatch.delenv("CLAUDECODE", raising=False)
     monkeypatch.delenv("NU_SDLC_HUMAN", raising=False)
     monkeypatch.delenv("NU_SDLC_STATE", raising=False)
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)   # the guard's commit check reads it
 
 
 def run_git(path, *args):

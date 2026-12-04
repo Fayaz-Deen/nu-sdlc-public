@@ -23,6 +23,8 @@ the same way every other invariant does:
    sections and is at most SKILL_MAX_LINES lines.
 6. eval coverage: every coordinator agent and the workflow skill is named
    in the `covers` list of at least one case under evals/cases/.
+7. seats: the seat table of AGENT-CONTRACT-SPEC.md and `seats` in the stage
+   registry agree.
 
 Scope and performance: files come from `git ls-files` (tracked plus
 untracked-but-not-ignored) when the root is a git checkout, so build
@@ -97,6 +99,18 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, object], str]:
     return fm, text[end + 4:]
 
 
+def _agents_dir(root: Path) -> Path:
+    """agents/ in the nu-sdlc checkout; in a product repo the installed copies in .claude/agents/."""
+    d = root / "agents"
+    return d if d.is_dir() else root / ".claude" / "agents"
+
+
+def _skill_exists(root: Path, name: str) -> bool:
+    """A skill in the checkout's skills/, or installed under .claude/skills/ in a product repo."""
+    return any((d / name / "SKILL.md").is_file()
+               for d in (root / "skills" / "enterprise-skills", root / ".claude" / "skills"))
+
+
 def _tool_names(fm: dict[str, object]) -> set[str]:
     return {str(t).split("(", 1)[0].strip() for t in (fm.get("tools") or [])}
 
@@ -111,7 +125,7 @@ def _agent_specifiers(fm: dict[str, object]) -> list[str]:
 
 def check_agent_tool_coverage(root: Path) -> list[str]:
     errs: list[str] = []
-    agents_dir = root / "agents"
+    agents_dir = _agents_dir(root)
     if not agents_dir.is_dir():
         return errs
     for path in sorted(agents_dir.glob("nu-*.md")):
@@ -135,7 +149,7 @@ def check_agent_allowlists(root: Path) -> list[str]:
     specialist_routing. Every agent must declare tools, and every name inside
     an Agent(...) specifier must be a real agent file."""
     errs: list[str] = []
-    agents_dir = root / "agents"
+    agents_dir = _agents_dir(root)
     if not agents_dir.is_dir():
         return errs
     known = {p.stem for p in agents_dir.glob("nu-*.md")}
@@ -148,7 +162,7 @@ def check_agent_allowlists(root: Path) -> list[str]:
             if name not in known:
                 errs.append(f"{path.name}: Agent(...) names {name!r}, which is not an agent file")
         for s in fm.get("skills") or []:
-            if not (root / "skills" / "enterprise-skills" / str(s) / "SKILL.md").is_file():
+            if not _skill_exists(root, str(s)):
                 errs.append(f"{path.name}: skills: names {s!r}, which has no SKILL.md")
     return errs
 
@@ -160,7 +174,7 @@ def check_agent_models(root: Path) -> list[str]:
     """Every agent names the model it runs on. Omitted, each of the 28 agents would run on the
     session's model, which is the slowest and costliest choice for mechanical roles."""
     errs: list[str] = []
-    agents_dir = root / "agents"
+    agents_dir = _agents_dir(root)
     if not agents_dir.is_dir():
         return errs
     for path in sorted(agents_dir.glob("nu-*.md")):
@@ -185,7 +199,7 @@ def check_agent_conduct_block(root: Path) -> list[str]:
     """Every agent's ## Rules ends with the canonical conduct block, verbatim (REQ-8)."""
     errs: list[str] = []
     canon = canonical_conduct_block(root)
-    agents_dir = root / "agents"
+    agents_dir = _agents_dir(root)
     if canon is None or not agents_dir.is_dir():
         return errs
     for path in sorted(agents_dir.glob("nu-*.md")):
@@ -207,7 +221,7 @@ _OUTPUT_FILE = re.compile(r"outputs/(nu-[a-z-]+)-output\.json")
 
 
 def _agent_files(root: Path) -> list[Path]:
-    d = root / "agents"
+    d = _agents_dir(root)
     return sorted(d.glob("nu-*.md")) if d.is_dir() else []
 
 
@@ -335,6 +349,29 @@ def check_secrets(root: Path) -> list[str]:
     return secrets_in(root, _candidate_files(root))
 
 
+_REGISTRY = Path("agents") / "_contracts" / "stage-registry.json"
+
+
+def check_seat_table(root: Path) -> list[str]:
+    """The seat table of AGENT-CONTRACT-SPEC.md and the `seats` of the stage registry say the same:
+    the CLI judges review independence from the registry, people read the spec."""
+    spec, reg = root / _CONDUCT_SPEC, root / _REGISTRY
+    if not (spec.is_file() and reg.is_file()):
+        return []
+    m = re.search(r"^### Seats\s*$(.*?)(?=^#)", spec.read_text(encoding="utf-8"), re.M | re.S)
+    table = {}
+    for row in re.findall(r"^\|\s*([A-Za-z]+)\s*\|(.*)\|\s*$", m.group(1) if m else "", re.M):
+        if row[0] != "Seat":
+            table[row[0]] = set(re.findall(r"`(nu-[a-z-]+)`", row[1]))
+    try:
+        seats = {k: set(v) for k, v in (json.loads(reg.read_text(encoding="utf-8")).get("seats") or {}).items()}
+    except (json.JSONDecodeError, AttributeError, TypeError):
+        return [f"{_REGISTRY}: not a JSON object with a `seats` table"]
+    return [f"seat {name}: AGENT-CONTRACT-SPEC.md lists {sorted(table.get(name, set()))}, "
+            f"stage-registry.json lists {sorted(seats.get(name, set()))}"
+            for name in sorted(set(table) | set(seats)) if table.get(name) != seats.get(name)]
+
+
 _DECIDER = "nu-decision-maker"
 _DECIDE_CALL = re.compile(r"\bdecision\s+decide\b")
 
@@ -353,8 +390,10 @@ _WORKFLOW_SKILL = "nu-sdlc-workflow"
 
 def check_eval_coverage(root: Path) -> list[str]:
     """The workflow skill and every agent that invokes other agents is named in `covers` of at
-    least one eval case. A unit test cannot see how a coordinator behaves; an eval can."""
-    names = [p.stem for p in _agent_files(root)
+    least one eval case. A unit test cannot see how a coordinator behaves; an eval can. A check
+    of the nu-sdlc checkout: a product repo has installed agents and no eval cases."""
+    files = _agent_files(root) if (root / "agents").is_dir() else []
+    names = [p.stem for p in files
              if _agent_specifiers(_parse_frontmatter(p.read_text(encoding="utf-8"))[0])]
     if (root / "skills" / "enterprise-skills" / _WORKFLOW_SKILL / "SKILL.md").is_file():
         names.append(_WORKFLOW_SKILL)
@@ -375,5 +414,6 @@ def run(root: Path) -> list[str]:
     root = Path(root)
     return (check_agent_tool_coverage(root) + check_agent_allowlists(root) + check_agent_models(root)
             + check_agent_conduct_block(root) + check_agent_sections(root) + check_agent_skills(root)
-            + check_agent_output_ownership(root) + check_decide_ownership(root) + check_skill_shape(root)
+            + check_agent_output_ownership(root) + check_decide_ownership(root) + check_seat_table(root)
+            + check_skill_shape(root)
             + check_hand_written_state_lines(root) + check_secrets(root) + check_eval_coverage(root))

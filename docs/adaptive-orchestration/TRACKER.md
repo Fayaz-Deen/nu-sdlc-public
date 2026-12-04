@@ -11,10 +11,10 @@ Last update: 2026-12-03. Branch `main`. Baseline commit `5f890fb`.
 | Phase | Status | Commit | Note |
 |---|---|---|---|
 | Audit (three read-only audits, probes) | done | n/a | Results in `IMPLEMENTATION-INVENTORY.md` and `GAP-ANALYSIS.md` |
-| Batch 1: CLI state | done | `fix(cli): Close the state gaps the audit found` | 843 unit tests pass; `nu_sdlc/tests/test_state_guards.py` (48 tests) and three in `test_pr.py` |
-| Batch 2: guard, reviews, deterministic checks | todo | | |
-| Batch 3: plan, registry, recovery, budget, policy | todo | | |
-| Batch 4: eval runner and new cases | todo | | |
+| Batch 1: CLI state | done | `f172aa8` | 843 unit tests pass; `nu_sdlc/tests/test_state_guards.py` (48 tests) and three in `test_pr.py` |
+| Batch 2: guard, reviews, deterministic checks | done | `feat(guard): Cover MCP tools, review fields, seats, the fit check and sensitive paths` | 959 unit tests pass; `test_hooks_block.py`, `test_seats.py`, `test_fit.py`, `test_floor.py`, `test_memory_scan.py` |
+| Batch 3: plan, registry, recovery, budget (code only) | todo | | |
+| Batch 4: prompt and policy text, eval runner, new cases | todo | | Prompt text moves here: a prompt change comes with an eval case in the same commit |
 | Live-agent evaluation | not executed | | Needs the owner's budget approval |
 | Final report | todo | | |
 
@@ -25,11 +25,11 @@ Last update: 2026-12-03. Branch `main`. Baseline commit `5f890fb`.
 | A1 Done with a failing review or no floor | done | `test_done_refuses_a_failing_independent_review`, `test_done_needs_the_floor_when_a_branch_start_is_recorded` |
 | A2 hand-written manual mark | done | `test_a_hand_written_manual_line_fails_the_gate_until_a_human_marks_it` |
 | A3 sign-off through a field | done | `test_a_newline_in_a_title_or_a_field_is_refused`, `test_a_signoff_line_anywhere_in_the_rendered_review_needs_a_human` |
-| A4 free-text seats | todo | |
-| A5 MCP tools unguarded | todo | |
-| A6 review fields, deleted tier line | todo | |
-| A7 guard fails open | todo | |
-| A8 gate before commit | todo | |
+| A4 free-text seats | done | `test_seats.py`; seat table in the registry, checked against the spec by the scan |
+| A5 MCP tools unguarded | done | `test_hooks_block.py` (git-host write tools, pull-request tools, state paths) |
+| A6 review fields, deleted tier line | done | `test_hooks_block.py` |
+| A7 guard fails open | done | `test_hooks_block.py` (SessionStart line, subprocess with a broken import) |
+| A8 gate before commit | done | `test_hooks_block.py` (broken story refused, clean repo passes, no state folder passes) |
 | A9 human override in a script | blocked | owner decision |
 | A10 security-review rule | todo | |
 | B1 tier logs ok | done | `test_the_tier_command_does_not_end_the_stage` |
@@ -43,8 +43,8 @@ Last update: 2026-12-03. Branch `main`. Baseline commit `5f890fb`.
 | B9 log stage names | done | `test_log_refuses_an_unknown_stage_and_names_the_stages` |
 | B10 report rows | done | `test_verify_report_rows_carry_the_commit_and_the_exit_status` |
 | B11 Abandoned | todo | |
-| C1 fit record and diff check | todo | |
-| C2 sensitive paths | todo | |
+| C1 fit record and diff check | done | `test_fit.py`, `test_floor.py` |
+| C2 sensitive paths | done | `test_floor.py` |
 | C3 plan | todo | |
 | C4 agents registry | todo | |
 | C5 reassess | todo | |
@@ -66,7 +66,22 @@ Last update: 2026-12-03. Branch `main`. Baseline commit `5f890fb`.
 - `release-claim` takes `--claimant`; `log` refuses a stage name the registry does not know.
 - Prompt and README text that still describes the old behaviour is corrected in Batch 3.
 
+## Migration notes (Batch 2)
+
+- A review whose Author and Reviewer sit in the same seat fails the gate. An unknown name in an old
+  review counts as a seat of its own.
+- A quick epic opened before Batch 2 needs `nu-sdlc fit` before a new story can be opened under it.
+- `nu-sdlc install` must run again in each repo to get the new hook matcher (NotebookEdit and MCP
+  tools). This checkout's own `.claude/settings.json` still has the old matcher: only the owner
+  changes it.
+- `README.md`, `AGENTS.md` and `AGENT-CONTRACT-SPEC.md` still describe the old matcher, free-text
+  review names and a hand-logged fit; Batch 4 corrects them.
+
 ## Known limits left as they are
+
+- The commit check runs the plain gate inside the hook's 20 second limit; when it takes longer the
+  commit is allowed (the hook fails open).
+- The path patterns are name patterns (`*auth*` also matches `author`): they err on the strict side.
 
 - `next` in an initialised repo with no stories still exits 4 with reason `no-stories`.
 - `nu-sdlc status` prints `IN_PROGRESS` for a repo with no stories.

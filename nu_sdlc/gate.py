@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import decisions, floor, index, scan, status, tier, verify
+from . import decisions, floor, index, interview, loop, scan, status, tier, verify
 from .artifacts import (KIND_DIRS, STATUSES, TIERS, depends_on as artifacts_depends, load_all, load_config,
                         state_root, unparsable)
 
@@ -27,11 +27,17 @@ def run(root: Path, *, release: bool = False, story: str | None = None) -> list[
 
     stories = load_all(root, "story")
     story_ids = {s.id for s in stories}
-    epics = {e.id for e in load_all(root, "epic")}
+    epic_rows = load_all(root, "epic")
+    epics = {e.id for e in epic_rows}
     # read reviews and decisions once: per-story reads made this quadratic (3 s at 400 stories)
     reviews = status.reviews_by_story(root)
     open_decisions = decisions.open_story_ids(root)
+    quick = {e.id for e in epic_rows if e.fields.get("Origin") == "quick"}
+    fitting = {e for e in quick if interview.fits(root, e)}
     for s in stories:
+        if s.fields.get("Epic") in quick - fitting:
+            errs.append(f"{s.id}: its epic {s.fields['Epic']} is quick, and no fit check that holds is on record - "
+                        f"`nu-sdlc fit {s.fields['Epic']} ...`, or the request goes through the full pipeline")
         if s.status not in STATUSES:
             errs.append(f"{s.id}: Status {s.status!r} not in {STATUSES}")
         if s.tier and s.tier not in TIERS:
@@ -39,9 +45,11 @@ def run(root: Path, *, release: bool = False, story: str | None = None) -> list[
         if s.fields.get("Epic") not in epics:
             errs.append(f"{s.id}: Epic {s.fields.get('Epic')!r} does not exist")
         errs += status.problems(root, s, reviews=reviews, open_decisions=open_decisions)
+    seats = loop.load_seats(root)
     for r in sorted((r for rs in reviews.values() for r in rs), key=lambda r: r.path):
-        if r.fields.get("Reviewer") == r.fields.get("Author"):
-            errs.append(f"{r.id}: Reviewer equals Author ({r.fields.get('Author')}) - a seat never reviews its own work")
+        if loop.seat_key(seats, r.fields.get("Reviewer", "")) == loop.seat_key(seats, r.fields.get("Author", "")):
+            errs.append(f"{r.id}: Author {r.fields.get('Author')} and Reviewer {r.fields.get('Reviewer')} sit in the "
+                        "same seat - a seat never reviews its own work")
 
     errs += decisions.problems(root)
     for s in stories:

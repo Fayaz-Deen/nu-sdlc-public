@@ -207,8 +207,10 @@ def test_hooks_merge_preserves_existing(tmp_path):
     assert changed
     s = json.loads(path.read_text())
     assert s["permissions"] == {"allow": ["Bash(ls:*)"]}
-    cmds = [h["command"] for h in s["hooks"]["PreToolUse"][0]["hooks"]]
-    assert cmds[0] == "echo mine" and any("block_handwritten_state" in c for c in cmds)
+    groups = s["hooks"]["PreToolUse"]
+    # the user's group stays as it was; the guard sits in its own group under the current matcher
+    assert groups[0] == {"matcher": "Bash|Edit|Write|MultiEdit", "hooks": [{"type": "command", "command": "echo mine"}]}
+    assert any("block_handwritten_state" in h["command"] for g in groups[1:] for h in g["hooks"])
     assert "SessionStart" in s["hooks"] and "SessionEnd" in s["hooks"]
 
 
@@ -248,3 +250,34 @@ def test_scan_flags_missing_allowlist_and_unknown_delegate(tmp_path):
     assert any("nu-a.md" in e and "allowlist" in e for e in errs)
     assert any("nu-ghost" in e for e in errs)
     assert len(errs) == 2
+
+
+# ---------- the scan in a product repo reads the installed agents ----------
+
+def _installed(tmp_path, name, frontmatter, body=""):
+    d = tmp_path / ".claude" / "agents"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{name}.md").write_text(f"---\n{frontmatter}---\n{body}")
+
+
+def test_the_scan_reads_claude_agents_when_there_is_no_agents_folder(tmp_path):
+    _installed(tmp_path, "nu-x", "name: nu-x\nmodel: gpt\n", "## Outputs\n`out.json`\n")
+    errs = scan.run(tmp_path)
+    for needle in ("no `tools:` allowlist", "`model:`", "'## Steps'", "lists no skill"):
+        assert any("nu-x.md" in e and needle in e for e in errs), needle
+    assert not any("eval case" in e for e in errs)          # evals belong to the nu-sdlc checkout
+
+
+def test_an_installed_agent_finds_its_installed_skill(tmp_path):
+    skill = tmp_path / ".claude" / "skills" / "nu-skill-tdd"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("x\n")
+    _installed(tmp_path, "nu-y", "name: nu-y\nmodel: sonnet\ntools: Read\nskills:\n  - nu-skill-tdd\n  - nu-skill-ghost\n")
+    errs = scan.check_agent_allowlists(tmp_path)
+    assert errs == ["nu-y.md: skills: names 'nu-skill-ghost', which has no SKILL.md"]
+
+
+def test_the_agents_folder_wins_over_the_installed_copy(tmp_path):
+    _installed(tmp_path, "nu-x", "name: nu-x\n")
+    (tmp_path / "agents").mkdir()
+    assert scan.check_agent_models(tmp_path) == []

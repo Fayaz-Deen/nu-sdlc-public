@@ -156,6 +156,9 @@ def cmd_verify(a) -> int:
             print(f"  secret: {s}")
         for g in rep["guard"]:
             print(f"  test guard: {g} (tier raised to hard-gate)")
+        for r in rep["reasons"]:
+            if r.startswith("not quick"):
+                print(f"  {r} (a decision is deferred to a human)")
         if rep["base"] is None:
             print("  no start commit: run `nu-sdlc branch start` first")
         print(f"floor: {'PASS' if rep['ok'] else 'FAIL'} ({a.id} at {rep['commit'][:7]})")
@@ -199,6 +202,16 @@ def cmd_interview(a) -> int:
             print(f"  {area}: {how}")
         print("confirmed: " + (f"yes ({st['confirmed_by']})" if st["confirmed"] else "no"))
         print("closed: " + ("yes" if st["closed"] else "no"))
+    return 0
+
+
+def cmd_fit(a) -> int:
+    answers = {k: getattr(a, k.replace("-", "_")) for k in interview.FIT_LINES}
+    out = interview.record_fit(Path(a.root), a.epic, answers, a.by, note=a.note or "")
+    _p(out)
+    if not out["fits"]:
+        print(f"not quick: {a.epic} fails a line of the fit check; the request takes the full pipeline "
+              "(`/nu-sdlc start --full \"<request>\"`)")
     return 0
 
 
@@ -439,6 +452,17 @@ def build() -> argparse.ArgumentParser:
     x = d.add_parser("close", help="fails unless every area is answered or covered and the read-back is confirmed")
     x.add_argument("epic")
     p.set_defaults(f=cmd_interview)
+
+    p = sp.add_parser("fit", help="record the quick lane's fit check for an epic (stages/quick.md); a quick story needs one that holds")
+    p.add_argument("epic")
+    for line, what in zip(interview.FIT_LINES, (
+            "line 1: at most 3 stories, each one page, screen, endpoint, function or module, or plain text/style/config",
+            "line 2: no new data store, no schema change",
+            "line 3: no new or changed shared contract, no public endpoint",
+            "line 4: no sign-in or payment flow change, no infrastructure")):
+        p.add_argument(f"--{line}", required=True, choices=["yes", "no"], help=f"{what}: does it hold?")
+    p.add_argument("--by", required=True); p.add_argument("--note", default="")
+    p.set_defaults(f=cmd_fit)
 
     p = sp.add_parser("decision", help="defer / list / resolve human decisions")
     d = p.add_subparsers(dest="sub", required=True)

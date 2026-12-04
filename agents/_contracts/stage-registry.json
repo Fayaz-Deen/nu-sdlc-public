@@ -60,5 +60,13 @@
     "run-parallel": {"agent": "nu-integrator", "specialists": []},
     "decide": {"agent": "nu-decision-maker", "specialists": []}
   },
-  "advisory": ["nu-engineering-manager", "nu-technical-writer"]
+  "advisory": ["nu-engineering-manager", "nu-technical-writer"],
+  "seats_doc": "The seats `nu-sdlc new review --author --reviewer` names, and the agents that sit in each (AGENT-CONTRACT-SPEC.md, Seats; `nu-sdlc scan` checks the two agree). A review is independent only when Author and Reviewer sit in different seats.",
+  "seats": {
+    "Engineering": ["nu-developer", "nu-frontend-engineer", "nu-backend-engineer", "nu-fullstack-engineer", "nu-database-engineer", "nu-mobile-engineer", "nu-devops-engineer", "nu-cloud-engineer", "nu-data-engineer", "nu-sre-engineer", "nu-release-agent", "nu-release-manager", "nu-technical-writer", "nu-engineering-manager", "nu-dependency-engineer", "nu-integrator", "nu-finops-engineer", "nu-incident-commander", "nu-content-writer"],
+    "QA": ["nu-qa-reviewer", "nu-qa-automation-engineer", "nu-performance-engineer", "nu-accessibility-engineer", "nu-code-reviewer", "nu-api-contract-engineer", "nu-environment-engineer"],
+    "Product": ["nu-prd-creator", "nu-business-analyst", "nu-ux-researcher", "nu-ui-designer", "nu-interviewer", "nu-market-researcher", "nu-product-manager", "nu-estimator"],
+    "Architect": ["nu-architect", "nu-tech-lead", "nu-decision-maker"],
+    "Security": ["nu-security-architect", "nu-appsec-engineer", "nu-pentest-engineer", "nu-secops-analyst", "nu-compliance-reviewer"]
+  }
 }

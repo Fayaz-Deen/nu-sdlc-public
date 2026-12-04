@@ -53,7 +53,7 @@ def test_agent_process_is_refused_by_the_code_path(root, story, monkeypatch, act
         elif action == "resume":
             loop.resume(root, "agent")
         else:
-            artifacts.new_artifact(root, "review", "r", fields={"Story": story.id, "Author": "a", "Reviewer": "b", "Verdict": "pass"},
+            artifacts.new_artifact(root, "review", "r", fields={"Story": story.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"},
                                    body="Operator-Signoff: agent 2026-01-01\n")
     # nothing leaked into state
     assert decisions.open_for(root, story.id) and artifacts.find(root, story.id).acs[0].verified == "pending"
@@ -67,7 +67,7 @@ def test_agent_side_verbs_still_work_under_claudecode(root, story, monkeypatch):
     decisions.defer(root, story.id, "q", ["a"])
     memory.log_event(root, "10-implementation", "nu-developer", story.id, "started")
     assert status.transition(root, story.id, "Blocked") == []
-    artifacts.new_artifact(root, "review", "r", fields={"Story": story.id, "Author": "a", "Reviewer": "b", "Verdict": "pass"}, body="fine")
+    artifacts.new_artifact(root, "review", "r", fields={"Story": story.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"}, body="fine")
 
 
 def test_override_is_recorded_in_the_ledger(root, story, monkeypatch):

@@ -279,3 +279,107 @@ def test_an_agent_cannot_log_a_floor_result_by_hand(repo, story, git):
         cli.main(["--root", str(repo), "log", "11-verification", "nu-sdlc", story.id, "info", "--note", f"floor ok commit={head}"])
     memory.log_event(repo, "11-verification", "nu-qa-reviewer", story.id, "info", note=f"floor ok commit={head}")
     assert floor.last_result(repo, story.id) is None
+
+
+# ---------- sensitive paths and paths that are never quick ----------
+
+@pytest.mark.parametrize("path, sensitive, not_quick", [
+    ("src/Auth/Login.py", True, False), ("app/payments/charge.py", True, False), ("certs/server.pem", True, False),
+    ("lib/session_store.py", True, False), ("db/migrations/0001_init.sql", False, True),
+    ("infra/main.tf", False, True), ("Dockerfile", False, True), ("docker-compose.prod.yml", False, True),
+    ("deploy/k8s/app.yaml", False, True), (".github/workflows/ci.yml", False, True),
+    ("api/openapi.yaml", False, True), ("proto/user.proto", False, True), ("app.py", False, False),
+    ("README.md", False, False), ("tests/test_app.py", False, False),
+])
+def test_what_the_default_path_patterns_match(path, sensitive, not_quick):
+    cfg = artifacts.load_config(Path("/nonexistent"))
+    assert bool(floor.matching([path], cfg["sensitive_paths"])) is sensitive
+    assert bool(floor.matching([path], cfg["not_quick_paths"])) is not_quick
+
+
+def _change(repo, git, rel, text="x = 1\n"):
+    p = repo / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+    commit(repo, git)
+
+
+def test_a_sensitive_path_raises_an_autonomous_story_to_async_review(repo, story, git):
+    _change(repo, git, "src/auth/login.py")
+    report = floor.run(repo, story.id)
+    assert report["ok"] is True
+    assert artifacts.find(repo, story.id).tier == "async-review"
+    from nu_sdlc import tier
+    assert tier.load_ledger(repo)[story.id] == "async-review"
+    notes = [e["note"] for e in memory.read_events(repo, artifact_id=story.id) if e["outcome"] == "info"]
+    assert any("sensitive" in n and "src/auth/login.py" in n for n in notes)
+
+
+def test_a_sensitive_path_never_lowers_a_tier(repo, git):
+    s = make_story(repo, tier="hard-gate")
+    set_commands(repo, test="true")
+    branch.start(repo, s.id)
+    _change(repo, git, "src/auth/login.py")
+    assert floor.run(repo, s.id)["ok"] is True
+    assert artifacts.find(repo, s.id).tier == "hard-gate"
+
+
+def _quick_story(repo):
+    from nu_sdlc import interview
+    ep = artifacts.new_artifact(repo, "epic", "Fix the footer", fields={"Origin": "quick"})
+    interview.record_fit(repo, ep.id, dict.fromkeys(interview.FIT_LINES, "yes"), "nu-prd-creator")
+    s = artifacts.new_artifact(repo, "story", "Footer", fields={"Epic": ep.id, "Tier": "async-review"},
+                               acs=[("G W T", "shell true")])
+    index.write(repo)
+    set_commands(repo, test="true")
+    branch.start(repo, s.id)
+    return s
+
+
+def test_a_quick_story_that_changes_a_migration_is_not_quick(repo, git):
+    from nu_sdlc import decisions
+    s = _quick_story(repo)
+    _change(repo, git, "db/migrations/0002_add_column.sql", "ALTER TABLE t ADD c int;\n")
+    report = floor.run(repo, s.id)
+    assert report["ok"] is False and "not quick: db/migrations/0002_add_column.sql" in report["reasons"]
+    floor.run(repo, s.id)                                          # a second run asks nothing new
+    rows = decisions.open_for(repo, s.id)
+    assert len(rows) == 1 and rows[0]["question"] == floor.NOT_QUICK_QUESTION
+    assert rows[0]["options"] == ["move to the full pipeline", "a human accepts it as quick"]
+
+
+def test_a_human_who_accepts_it_as_quick_lets_the_floor_pass(repo, git):
+    from nu_sdlc import decisions
+    s = _quick_story(repo)
+    _change(repo, git, "Dockerfile", "FROM scratch\n")
+    floor.run(repo, s.id)
+    decisions.resolve(repo, decisions.open_for(repo, s.id)[0]["id"], "a human accepts it as quick", by="fayaz")
+    assert floor.run(repo, s.id)["ok"] is True
+
+
+def test_the_same_path_in_a_story_of_another_epic_changes_nothing(repo, story, git):
+    from nu_sdlc import decisions
+    _change(repo, git, "db/migrations/0002_add_column.sql")
+    assert floor.run(repo, story.id)["ok"] is True and decisions.open_for(repo, story.id) == []
+
+
+def test_a_repo_extends_the_patterns_in_its_config(repo, git):
+    s = _quick_story(repo)
+    path = repo / "nu-sdlc" / "config.json"
+    cfg = json.loads(path.read_text())
+    path.write_text(json.dumps({**cfg, "not_quick_paths": [*artifacts.load_config(repo)["not_quick_paths"], "*.csv"]}))
+    _change(repo, git, "data/prices.csv", "a,b\n")
+    assert "not quick: data/prices.csv" in floor.run(repo, s.id)["reasons"]
+
+
+def test_a_diff_that_cannot_be_read_is_never_taken_as_safe(repo, git):
+    """Unknown is not safe: with no start commit the paths cannot be known, and the floor fails."""
+    s = _quick_story(repo)
+    _change(repo, git, "db/migrations/0002_add_column.sql")
+    other = git(repo, "commit-tree", "-m", "elsewhere", git(repo, "rev-parse", "HEAD^{tree}"))   # unrelated history
+    name = artifacts.find(repo, s.id).fields["Branch"]
+    memory.log_event(repo, "10-implementation", "nu-sdlc", s.id, "info", note=f"branch {name} from main@{other}")
+    artifacts.set_field(artifacts.find(repo, s.id), "Base-SHA", other)
+    report = floor.run(repo, s.id)
+    assert report["ok"] is False and not report["guard"]
+    assert any("is not an ancestor" in r for r in report["reasons"])

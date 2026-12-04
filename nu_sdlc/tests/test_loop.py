@@ -61,7 +61,7 @@ def test_next_skips_done_and_stops_when_all_done(root, epic):
     s = story(root, epic)
     status.transition(root, s.id, "Ready"); status.transition(root, s.id, "In Progress")
     cli.main(["--root", str(root), "verify", "run", s.id])
-    artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "eng", "Reviewer": "qa", "Verdict": "pass"})
+    artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"})
     assert status.transition(root, s.id, "Verified") == []
     assert status.transition(root, s.id, "Done") == []
     assert nxt(root)[0] == loop.EXIT_ALL_DONE
@@ -95,7 +95,7 @@ def test_next_hard_gate_verified_awaits_signoff_then_proceeds(root, epic):
     s = story(root, epic, tier="hard-gate")
     status.transition(root, s.id, "Ready"); status.transition(root, s.id, "In Progress")
     cli.main(["--root", str(root), "verify", "run", s.id])
-    artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "eng", "Reviewer": "qa", "Verdict": "pass"})
+    artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"})
     assert status.transition(root, s.id, "Verified") == []
     rc, out = nxt(root)
     assert rc == loop.EXIT_AWAITING_HUMAN and "signoff" in out["stories"][0]["why"]
@@ -225,7 +225,7 @@ def test_registry_triggers_are_bounded_and_point_at_real_agents():
     ("02-brd", ["nu-sdlc interview status", "nu-sdlc log 02-brd", "engagement_name"]),
     ("hotfix", ["--field Origin=hotfix", "--tier async-review", "nu-sdlc route hotfix"]),
     ("quick", ["--field Origin=quick", "--tier async-review", "nu-sdlc route quick", "nu-sdlc log quick", "at most 3 stories",
-               "/nu-sdlc start --full", "lane chosen by <the command | the fit check>"]),
+               "/nu-sdlc start --full", "lane chosen by <the command | the fit check>", "nu-sdlc fit <EP-id>"]),
     ("run-parallel", ["nu-sdlc next --parallel", "nu-sdlc release-claim", "NU_SDLC_STATE"]),
     ("03-prd", ["nu-sdlc log 03-prd"]),
     ("04-frd", ["nu-sdlc log 04-frd", "outputs/nu-prd-creator-output.json"]),
@@ -272,7 +272,7 @@ def test_release_gate_scoped_to_one_story(root, epic, git):
     b = story(root, epic, "B", tier="hard-gate")                    # unsigned, Draft
     status.transition(root, a.id, "Ready"); status.transition(root, a.id, "In Progress")
     cli.main(["--root", str(root), "verify", "run", a.id])
-    artifacts.new_artifact(root, "review", "r", fields={"Story": a.id, "Author": "eng", "Reviewer": "qa", "Verdict": "pass"})
+    artifacts.new_artifact(root, "review", "r", fields={"Story": a.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"})
     assert status.transition(root, a.id, "Verified") == []
     index.write(root)
     assert any("Operator-Signoff" in e for e in gate.run(root, release=True))      # repo-wide: B blocks
@@ -306,7 +306,7 @@ def test_next_resume_at_by_status_and_ledger(root, epic):
     out = nxt(root)[1]
     assert out["resume_at"] == "11-verification" and out["last_event"]["outcome"] == "fail"
     cli.main(["--root", str(root), "verify", "run", s.id])
-    artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "eng", "Reviewer": "qa", "Verdict": "pass"})
+    artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"})
     assert status.transition(root, s.id, "Verified") == []
     assert nxt(root)[1]["resume_at"] == "12-release"
 
@@ -469,7 +469,7 @@ def test_hooks_are_cwd_independent_and_bounded():
     for event in ("SessionStart", "SessionEnd"):
         h = hooks.HOOKS[event][0]["hooks"][0]
         assert 'CLAUDE_PROJECT_DIR' in h["command"] and h.get("timeout")
-    assert hooks.HOOKS["PreToolUse"][0]["matcher"] == "Bash|Edit|Write|MultiEdit"
+    assert hooks.HOOKS["PreToolUse"][0]["matcher"] == "Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__.*"
 
 
 # ---------- pass 7: bugs found by running the prompts' own instructions ----------

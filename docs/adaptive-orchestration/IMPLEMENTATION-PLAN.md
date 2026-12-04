@@ -21,6 +21,11 @@ only after Batch 1 is committed.
 
 Check: guard tests for every newly blocked case and for the cases that must stay allowed.
 
+> Changed on 2026-12-03 after Batch 2: Batch 3 is code only (`plan`, `agents`, the session
+> limit, stale runs, the reassess step, Abandoned, the security-review record). The prompt and
+> policy text of gaps A10, D1 to D5 and section E moves to Batch 4, because a prompt change comes
+> with an eval case in the same commit.
+
 ## Batch 3: plan, registry, recovery, budget, policy conflicts
 
 Gaps A10, B11, C3 to C7, C9, D1 to D5, section E. Files: `loop.py`, `cli.py`, `scan.py`,

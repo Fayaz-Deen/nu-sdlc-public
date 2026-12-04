@@ -252,3 +252,36 @@ def close(root: Path, epic_id: str, *, date: str | None = None) -> dict:
     live = len(st["answers"]) - len(st["superseded"])
     memory.log_event(root, STAGE, AGENT, epic_id, "ok", note=f"interview closed: {live} answer(s)")
     return {**st, "closed": True}
+
+
+# ---------- the quick lane's fit check ----------
+
+# the four lines of the fit check in stages/quick.md, each answered yes (it holds) or no
+FIT_LINES = ("small", "no-data-store", "no-shared-contract", "no-signin-payment-infra")
+FIT_STAGE = "quick"
+FIT_AGENT = "nu-sdlc"          # reserved: `nu-sdlc log` refuses it, so only `nu-sdlc fit` writes a record
+_FIT_NOTE = re.compile(r"^fit (fits|does not fit): " + "; ".join(f"{k}=(yes|no)" for k in FIT_LINES))
+
+
+def record_fit(root: Path, epic_id: str, answers: dict[str, str], by: str, note: str = "") -> dict:
+    """One ledger event that holds the four answers. The latest record of an epic decides."""
+    if find(root, epic_id).kind != "epic":
+        raise SystemExit(f"{epic_id} is not an epic; the fit check is recorded on the quick epic")
+    if by == FIT_AGENT:
+        raise SystemExit(f"the agent name {FIT_AGENT!r} is kept for events the CLI writes itself")
+    if set(answers) != set(FIT_LINES) or any(v not in ("yes", "no") for v in answers.values()):
+        raise SystemExit(f"the fit check needs yes or no for each of: {', '.join(FIT_LINES)}")
+    ok = all(answers[k] == "yes" for k in FIT_LINES)
+    text = (f"fit {'fits' if ok else 'does not fit'}: " + "; ".join(f"{k}={answers[k]}" for k in FIT_LINES)
+            + f"; by={by}" + (f"; note={note}" if note else ""))
+    memory.log_event(root, FIT_STAGE, FIT_AGENT, epic_id, "info", note=text)
+    return {"epic": epic_id, "fits": ok, "answers": answers, "by": by}
+
+
+def fits(root: Path, epic_id: str) -> bool:
+    """The latest fit record the CLI wrote for the epic holds on all four lines."""
+    for event in reversed(memory.read_events(root, stage=FIT_STAGE, agent=FIT_AGENT, artifact_id=epic_id)):
+        m = _FIT_NOTE.match(event["note"])
+        if m:
+            return m.group(1) == "fits" and all(g == "yes" for g in m.groups()[1:])
+    return False

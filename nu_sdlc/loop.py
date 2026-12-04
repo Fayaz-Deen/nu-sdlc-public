@@ -72,6 +72,27 @@ def load_registry(root: Path) -> dict[str, Any]:
     return {}
 
 
+def load_seats(root: Path) -> dict[str, list[str]]:
+    """Seat -> its agents, from the first registry that has a seat table: a copy installed before
+    the table existed falls back to the bundled one."""
+    for p in (registry_path(root), bundled_registry_path()):
+        if p and p.is_file():
+            seats = json.loads(p.read_text(encoding="utf-8")).get("seats")
+            if seats:
+                return seats
+    return {}
+
+
+def seat_key(seats: dict[str, list[str]], name: str) -> str:
+    """What independence compares: the seat of a seat name or of an agent (any case), else the name
+    itself -- an unknown name in an old review is its own seat, independent only of another name."""
+    n = (name or "").strip()
+    for seat, agents in seats.items():
+        if n.lower() == seat.lower() or n.lower() in (a.lower() for a in agents):
+            return f"seat:{seat}"
+    return f"name:{n}"
+
+
 # keys the code itself logs under that are not registry stages: the session hooks, pause and
 # resume, `decision decide` and `resolve`, and `profile set`
 INTERNAL_STAGES = ("session", "loop", decisions.LEDGER_STAGE, "profile")

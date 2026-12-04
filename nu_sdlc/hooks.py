@@ -13,10 +13,11 @@ way, so the two can't drift.
 
   SessionStart  logs a `session` start event and prints `nu-sdlc status`,
                 which Claude Code injects as context -- every session opens
-                knowing the current delivery state.
+                knowing the current delivery state. It also prints one line
+                when the guard cannot be imported: the guard is then off.
   SessionEnd    logs the matching `ok` event, so `nu-sdlc history --summary`
                 reports session durations alongside stage cycle times.
-  PreToolUse    (Bash|Edit|Write|MultiEdit) runs
+  PreToolUse    (Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__.*) runs
                 nu_sdlc._hooks.block_handwritten_state; exit 2 blocks the call.
                 Any other exit is normalised to 0 so an environment where
                 `nu_sdlc` isn't importable fails open, not wedged.
@@ -47,6 +48,18 @@ _PRE_TOOL_USE_CMD = (
     '[ "$rc" -eq 2 ] && exit 2; exit 0'
 )
 
+# The PreToolUse command fails open, so a session where `nu_sdlc` cannot be imported has no guard.
+# SessionStart says so in one line, which Claude Code shows the session.
+_GUARD_CHECK_CMD = (
+    'python3 -c "import nu_sdlc._hooks.block_handwritten_state" >/dev/null 2>&1 || '
+    "echo 'nu-sdlc: the PreToolUse guard is NOT active in this session: python3 cannot import "
+    "nu_sdlc. Fix: pip install -e <nu-sdlc checkout>, or set PYTHONPATH to the checkout, then start a new session.'"
+)
+
+_GUARD_MATCHER = "Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__.*"
+# matchers the guard group had in earlier versions: `merge` takes the guard out of such a group
+_LEGACY_MATCHERS = {"PreToolUse": ("Bash|Edit|Write|MultiEdit",)}
+
 # counts a reply of the human for `nu-sdlc interview confirm`; reads CLAUDE_PROJECT_DIR itself, prints nothing
 _HUMAN_TURN_CMD = "python3 -m nu_sdlc._hooks.human_turn >/dev/null 2>&1 || true"
 
@@ -56,14 +69,15 @@ HOOKS: dict[str, list[dict]] = {
     "SessionStart": [
         {"hooks": [{"type": "command", "timeout": 20, "command":
             f'python3 -m nu_sdlc {_ROOT} log session claude-code "" started >/dev/null 2>&1; '
-            f"python3 -m nu_sdlc {_ROOT} status 2>/dev/null || true"}]},
+            f"python3 -m nu_sdlc {_ROOT} status 2>/dev/null || true"},
+                   {"type": "command", "timeout": 10, "command": _GUARD_CHECK_CMD}]},
     ],
     "SessionEnd": [
         {"hooks": [{"type": "command", "timeout": 10, "command":
             f'python3 -m nu_sdlc {_ROOT} log session claude-code "" ok >/dev/null 2>&1 || true'}]},
     ],
     "PreToolUse": [
-        {"matcher": "Bash|Edit|Write|MultiEdit",
+        {"matcher": _GUARD_MATCHER,
          "hooks": [{"type": "command", "timeout": 20, "command": _PRE_TOOL_USE_CMD}]},
     ],
     "UserPromptSubmit": [
@@ -88,6 +102,23 @@ def _load(path: Path) -> dict:
     return data
 
 
+def _upgrade_legacy(event: str, groups: list) -> bool:
+    """Takes our guard command out of a group under a matcher of an earlier version, and drops the
+    group only when nothing is left in it; the merge then adds the guard under the current matcher.
+    A user's own hook in that group keeps its matcher: it must not start to run for MCP tools."""
+    changed = False
+    for g in [g for g in groups if isinstance(g, dict) and g.get("matcher") in _LEGACY_MATCHERS.get(event, ())]:
+        kept = [h for h in g.get("hooks") or [] if not (isinstance(h, dict) and h.get("command") == _PRE_TOOL_USE_CMD)]
+        if kept == (g.get("hooks") or []):
+            continue
+        changed = True
+        if kept:
+            g["hooks"] = kept
+        else:
+            groups.remove(g)
+    return changed
+
+
 def merge(settings: dict) -> tuple[dict, bool]:
     """Returns (merged settings, changed)."""
     changed = False
@@ -98,6 +129,7 @@ def merge(settings: dict) -> tuple[dict, bool]:
         existing_groups = hooks.setdefault(event, [])
         if not isinstance(existing_groups, list):
             raise SystemExit(f"settings hooks.{event} is not a list")
+        changed |= _upgrade_legacy(event, existing_groups)
         for group in groups:
             matcher = group.get("matcher")
             target = next(

@@ -64,6 +64,12 @@ def load_config(root: Path) -> dict:
         "tier_default": "async-review",
         "verify_timeout_sec": 600,
         "operator_signoff_for": ["hard-gate"],
+        # fnmatch patterns the verify floor matches on each changed path and on each of its folders,
+        # case-insensitive. A repo extends them by setting the whole list in its config.json.
+        "sensitive_paths": ["*auth*", "*session*", "*token*", "*password*", "*payment*", "*billing*",
+                            "*crypto*", "*secret*", "*pii*", "*personal*data*", "*.pem", "*.key"],
+        "not_quick_paths": ["*migration*", "*schema*", "*.tf", "dockerfile*", "docker-compose*", "k8s", "helm",
+                            ".github/workflows/*", "openapi*", "*.proto", "*.graphql"],
     }
     p = state_root(root) / "config.json"
     if p.exists():
@@ -258,6 +264,18 @@ def set_verified(a: Artifact, n: int, value: str) -> None:
             ac.verified = value
 
 
+def _require_seats(root: Path, *names: str) -> None:
+    """Author and Reviewer each name a seat or an agent of a seat (AGENT-CONTRACT-SPEC.md, Seats)."""
+    from .loop import load_seats, seat_key
+    seats = load_seats(root)
+    if not seats:
+        raise SystemExit("no seat table in the stage registry; run `nu-sdlc install`, then create the review again")
+    for name in names:
+        if seat_key(seats, name).startswith("name:"):
+            raise SystemExit(f"{name!r} is not a seat or an agent of a seat; --author and --reviewer name one of: "
+                             f"{', '.join(seats)} (or an agent that sits in one)")
+
+
 def new_artifact(root: Path, kind: str, title: str, *, fields: dict[str, str] | None = None,
                  acs: list[tuple[str, str | None]] | None = None, body: str = "", date: str | None = None,
                  now_ms: int | None = None) -> Artifact:
@@ -282,6 +300,13 @@ def new_artifact(root: Path, kind: str, title: str, *, fields: dict[str, str] | 
         if origin in SHORT_PATH_ORIGINS and fields["Tier"] == "autonomous":
             raise SystemExit(f"a story of a {origin} epic is never autonomous: no threat model stands behind it. "
                              "Use --tier async-review or --tier hard-gate")
+        if origin == "quick":
+            from .interview import fits
+            if not fits(root, fields["Epic"]):
+                raise SystemExit(f"a story of a quick epic needs a fit check on record that holds on all four lines: "
+                                 f"`nu-sdlc fit {fields['Epic']} --small yes --no-data-store yes --no-shared-contract yes "
+                                 "--no-signin-payment-infra yes --by <agent>`; a request that fails a line goes "
+                                 "through `/nu-sdlc start --full`")
         if origin == "quick" and sum(s.fields.get("Epic") == fields["Epic"] for s in load_all(root, "story")) >= QUICK_STORY_CAP:
             raise SystemExit(f"a quick epic holds at most {QUICK_STORY_CAP} stories; a request that needs more "
                              "goes through `/nu-sdlc start --full`")
@@ -314,7 +339,9 @@ def new_artifact(root: Path, kind: str, title: str, *, fields: dict[str, str] | 
         lines += ["## Findings", "", body or "...", ""]
     text = "\n".join(lines)
     if _SIGNOFF.search(text):   # the whole rendered file, not the body only
-        human.require_human("new review (with a sign-off line)")
+        human.require_human("new review (with a sign-off line)")   # a human names themself as Reviewer
+    elif kind == "review":
+        _require_seats(root, fields["Author"], fields["Reviewer"])
     d = state_root(root) / KIND_DIRS[kind]
     d.mkdir(parents=True, exist_ok=True)
     p = d / f"{aid}-{_slug(title)}.md"

@@ -9,7 +9,11 @@
   3. runs the test guard on the same diff: a deleted test file, a skip marker added in a test
      file, any change under .github/workflows/, a change to the file a check command runs
      (the Makefile, the scripts in package.json).
-  4. logs the result with the commit id.
+  4. matches the changed paths against `sensitive_paths` and `not_quick_paths` (config.json, with
+     defaults in artifacts.load_config). A sensitive path raises an autonomous story to
+     async-review. For a story of an `Origin: quick` epic a not-quick path fails the floor and
+     defers one decision, until a human resolves it as "a human accepts it as quick".
+  5. logs the result with the commit id.
 
 The floor runs only on the story's branch, and only after `nu-sdlc branch start` logged the start
 commit: without it there is no diff to check. The ledger event is the record; the story's
@@ -22,13 +26,14 @@ cannot write a floor result by hand.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 import subprocess
 from pathlib import Path
 from typing import Any
 
-from . import artifacts, gitio, index, memory, profile, scan, tier
+from . import artifacts, decisions, gitio, index, memory, profile, scan, tier
 from .branch import recorded_start
 
 STAGE = "11-verification"
@@ -134,6 +139,35 @@ def guard(root: Path, base: str, changed: list[tuple[str, str]], commands: dict[
     return findings + _check_sources(root, base, {path for _, path in changed}, commands or {})
 
 
+NOT_QUICK_QUESTION = "This change is not a quick change"
+NOT_QUICK_OPTIONS = ["move to the full pipeline", "a human accepts it as quick"]
+
+
+def matching(paths: list[str], patterns: list[str]) -> list[str]:
+    """The paths that match a pattern, on the whole path or on any of its parts, case-insensitive."""
+    pats = [p.lower() for p in patterns]
+    return [path for path in paths
+            if any(fnmatch.fnmatchcase(part, pat) for pat in pats for part in (path.lower(), *path.lower().split("/")))]
+
+
+def _accepted_as_quick(root: Path, story_id: str) -> bool:
+    """A human answered the not-quick decision with `resolve` (no basis: not an agent's `decide`)."""
+    return any(r["story"] == story_id and r["question"] == NOT_QUICK_QUESTION and r["status"] == "resolved"
+               and not r.get("basis") and str(r.get("answer") or "").strip().lower() == NOT_QUICK_OPTIONS[1]
+               for r in decisions.load(root))
+
+
+def _raise_for_sensitive(root: Path, story: artifacts.Artifact, paths: list[str], default_tier: str) -> None:
+    """A sensitive path raises an autonomous story to async-review; a tier is never lowered."""
+    raised = (story.tier or default_tier) == "autonomous"
+    if raised:
+        artifacts.set_tier(root, story.id, "async-review")
+        tier.record(root, story.id, "async-review")
+        index.write(root)
+    memory.log_event(root, STAGE, AGENT, story.id, "info",
+                     note=("tier=async-review: " if raised else "") + "sensitive paths: " + ", ".join(paths))
+
+
 def _diff_problem(root: Path, base: str | None) -> str | None:
     if not base:
         return "no start commit; run `nu-sdlc branch start` first"
@@ -168,6 +202,9 @@ def run(root: Path, story_id: str) -> dict[str, Any]:
                    f"run `nu-sdlc branch start {story_id}` again")
     secrets: list[str] = []
     findings: list[str] = []
+    sensitive: list[str] = []
+    not_quick: list[str] = []
+    cfg = artifacts.load_config(root)
     if base and gitio.is_ancestor(root, base):
         changed = gitio.changed_files(root, base)
         if changed is None:
@@ -175,11 +212,21 @@ def run(root: Path, story_id: str) -> dict[str, Any]:
         else:
             secrets = scan.secrets_in(root, [root / path for status, path in changed if status != "D"])
             findings = guard(root, base, changed, prof["commands"])
+            paths = [path for _, path in changed]
+            sensitive = matching(paths, cfg["sensitive_paths"])
+            epic = next((e for e in artifacts.load_all(root, "epic") if e.id == story.fields.get("Epic")), None)
+            if epic is not None and epic.fields.get("Origin") == "quick":
+                not_quick = matching(paths, cfg["not_quick_paths"])
 
     reasons = [f"{c['check']} failed" for c in checks if c["state"] == "fail"]
     if "test" not in prof["commands"]:
         reasons.append("no test command; a human sets `commands.test` in the profile to a command, or to null to switch the check off")
     reasons += secrets + ([problem] if problem else [])
+    if not_quick and not _accepted_as_quick(root, story_id):
+        reasons.append("not quick: " + ", ".join(not_quick))
+        decisions.defer(root, story_id, NOT_QUICK_QUESTION, NOT_QUICK_OPTIONS, asked_by="nu-sdlc verify floor")
+    if sensitive:
+        _raise_for_sensitive(root, story, sensitive, cfg["tier_default"])
     ok = not reasons
     if findings:
         artifacts.set_tier(root, story_id, "hard-gate")

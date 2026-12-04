@@ -1,10 +1,18 @@
 """PreToolUse hook: the line between the system doing the work and the human
 driving. Deterministic, tested, fails open.
 
-Claude Code runs this before a Bash, Edit, Write or MultiEdit call (matcher
-"Bash|Edit|Write|MultiEdit" in .claude/settings.json) with the tool-call
-JSON on stdin. Exit 2 blocks the call and surfaces stderr to the agent as
-the reason; exit 0 allows it. Unknown tool or unreadable payload -> allow.
+Claude Code runs this before a Bash, Edit, Write, MultiEdit, NotebookEdit or
+MCP tool call (matcher "Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__.*" in
+.claude/settings.json) with the tool-call JSON on stdin. Exit 2 blocks the
+call and surfaces stderr to the agent as the reason; exit 0 allows it.
+Unknown tool or unreadable payload -> allow. An MCP tool with a read-style
+name (get, list, search, read) is allowed. Any other MCP tool is blocked when
+a string in its input holds a sign-off line (human-only); when its name opens,
+changes or merges a pull request or pushes files, on any server, or, on a git
+host's server (its name holds `git`), pushes, merges, forks or writes a file,
+branch or repository (outward); and when a path in its input names a
+self-modify file, a CLI-owned file or a state artifact. NotebookEdit is read
+like Write.
 
 Blocked, in order of precedence:
 
@@ -23,9 +31,10 @@ Blocked, in order of precedence:
                  `gh pr ready`. A human pushes the story branch and opens the
                  pull request with `nu-sdlc pr open`; a human merges it.
   self-modify    Writes to .claude/settings*.json, .claude/agents/,
-                 .claude/skills/ -- an agent may not change its own hooks,
-                 definitions or skills. Those are edited in the nu-sdlc
-                 checkout and re-installed.
+                 .claude/skills/, .claude/hooks/, .mcp.json, or an installed
+                 nu_sdlc under site-packages -- an agent may not change its own
+                 hooks, definitions, skills or MCP servers. Those are edited in
+                 the nu-sdlc checkout and re-installed.
   cli-owned      Writes to INDEX.md, config.json, decisions.jsonl,
                  stage-registry.json, .ledger/, pr/ or interviews/ under a state
                  root, by any tool. (config.json holds operator_signoff_for;
@@ -38,9 +47,12 @@ Blocked, in order of precedence:
                  or `> **PR:**` header line. `nu-sdlc branch start` and the pull
                  request commands write them; the verify floor and `pr sync`
                  trust them.
-  tier           An Edit that changes `> **Tier:**` to a looser tier
-                 (AGENTS.md rule 2: tier only tightens). Tightening is
-                 allowed -- the Architect seat sets Tier by hand.
+  review         Under reviews/: a `> **Story:**`, `**Author:**`, `**Reviewer:**`
+                 or `**Verdict:**` header line; `nu-sdlc new review` writes them.
+                 For Bash, any write idiom with one of those bold fields.
+  tier           An Edit that changes `> **Tier:**` to a looser tier, or
+                 removes the line (AGENTS.md rule 2: tier only tightens).
+                 Tightening is allowed -- the Architect seat sets Tier by hand.
 
 Everything else is allowed: story bodies, `Verify:` lines, code, docs,
 reads of any kind.
@@ -90,6 +102,9 @@ _OUTWARD = re.compile(          # any git option may stand before `push`
     r"\bgit(?:\s+(?:-[cC]\s+" + _ARG + r"|--?[\w-]+(?:=" + _ARG + r")?))*\s+push\b"
     r"|\bgh\s+pr\s+(?:create|merge|ready)\b"
 )
+# a command that is `git ... commit` (any git option before the verb, as for push)
+_COMMIT = re.compile(r"(?:\w+=\S*\s+)*git(?:\s+(?:-[cC]\s+" + _ARG + r"|--?[\w-]+(?:=" + _ARG + r")?))*\s+commit\b")
+_GATE_LINES = 5
 _DESTRUCTIVE = re.compile(
     r"\bgit\s+push\b[^\n;&|]*(?:\s-f\b|\s--force\b|\s--force-with-lease\b|\s--force-if-includes\b|\s\+\w)"
     r"|\bgit\s+reset\s+--hard\b"
@@ -103,7 +118,20 @@ _DESTRUCTIVE = re.compile(
 # Files an agent may read but never write, by any means. Any command segment that names one of
 # these and does not start with a read-only verb is blocked -- an allowlist, so `cp`, `rsync`,
 # `truncate`, `chmod`, a python one-liner or a heredoc are all covered without being enumerated.
-_SELF_MODIFY_PATH = re.compile(r"\.claude(?:/(?:settings(?:\.local)?\.json|agents(?:/|\b)|skills(?:/|\b)|\*)|(?=\s|$))")
+# also the MCP server list, the hooks folder and the guard's own installed copy; the guard's source
+# in a nu-sdlc checkout (nu_sdlc/_hooks/) stays editable: that is how the guard is developed
+_SELF_MODIFY_PATH = re.compile(
+    r"\.claude(?:/(?:settings(?:\.local)?\.json|agents(?:/|\b)|skills(?:/|\b)|hooks(?:/|\b)|\*)|(?=\s|$))"
+    r"|(?<![\w.-])\.mcp\.json\b"
+    r"|(?:site|dist)-packages/nu_sdlc\b"
+)
+# An MCP tool that opens, changes or merges a pull request, or pushes files, on any server; and on a
+# git host's server (its name holds `git`: github, gitlab, gitea) also a push, a merge, a fork or a
+# write of a file, branch or repository. A database branch or a drive file is no git push.
+_MCP_OUTWARD_ANY = re.compile(r"pull_request|merge_request|push_files")
+_MCP_OUTWARD_GIT = re.compile(r"push|merge|fork|(?:create|update|delete)_(?:or_update_)?(?:file|branch|repository)s?$")
+_MCP_READ = re.compile(r"^(?:get|list|search|read)_|_read$|^(?:get|list|search|read)$")
+_REVIEW_FIELD = re.compile(r"\*\*(?:Verdict|Author|Reviewer|Story):\*\*")
 _CLI_OWNED_PATH = re.compile(r"nu-sdlc/(?:INDEX\.md|config\.json|decisions\.jsonl|stage-registry\.json|baseline\.json|\.ledger\b|pr/|interviews/|\*)")
 _READ_ONLY_VERBS = {
     "cat", "less", "more", "head", "tail", "grep", "rg", "egrep", "fgrep", "ls", "find", "wc", "diff",
@@ -229,19 +257,42 @@ R_SESSION_MARKER = ("A nu-sdlc command does not run with CLAUDECODE or NU_SDLC_H
                     "sets NU_SDLC_HUMAN, in their own terminal.")
 R_REPLY_COUNT = ("The count of the human's replies is written by the Claude Code reply hook only. An agent does "
                  "not count a reply for the human: show the read-back and wait for the human's own yes.")
-R_SELF_MODIFY = ("An agent may not modify its own hooks, agent definitions or skills "
-                 "(.claude/settings*.json, .claude/agents/, .claude/skills/). Change them in the "
-                 "nu-sdlc checkout and run `nu-sdlc install`.")
+R_SELF_MODIFY = ("An agent may not modify its own hooks, agent definitions, skills or MCP servers "
+                 "(.claude/settings*.json, .claude/agents/, .claude/skills/, .claude/hooks/, .mcp.json, an "
+                 "installed nu_sdlc). Change them in the nu-sdlc checkout and run `nu-sdlc install`.")
+R_REVIEW_FIELD = ("A review's Story, Author, Reviewer and Verdict header fields are written only by "
+                  "`nu-sdlc new review`, never by hand. Its findings stay editable; a new verdict is a new review.")
 R_CLI_OWNED = ("This file under nu-sdlc/ is owned by the nu-sdlc CLI (INDEX.md, config.json, "
                "decisions.jsonl, stage-registry.json, baseline.json, .ledger/, pr/, interviews/). Use `python3 -m nu_sdlc index` / "
                "`decision` / `interview` / `log` / `install` / `adopt` instead of editing it directly.")
 R_RULE_1 = ("AGENTS.md rule 1: ids, Status:, Verified: and Operator-Signoff: lines are written only by "
             "`python3 -m nu_sdlc` (new / transition / verify / gate), never by hand. Use the CLI.")
 R_TIER = "AGENTS.md rule 2: a tier may only tighten (autonomous -> async-review -> hard-gate), never loosen."
+R_MCP_ARTIFACT = ("A state artifact under epics/, stories/ or reviews/ is written by the nu-sdlc CLI, or edited with "
+                  "Edit or Write where the guard can read the change; never through an MCP tool.")
+R_GATE = ("The gate fails, so the commit is refused (AGENTS.md rule 1: the gate runs before every commit). "
+          "Run `nu-sdlc gate`, fix what it reports, and commit again. First violations:")
+
+
+def _gate_problems(cwd: str) -> list[str]:
+    """The plain gate's violations for the project root, or [] when the root has no state folder.
+    Fails open: any error inside the check allows the commit and never crashes the hook.
+    The guard is not a git hook, so `git commit --no-verify` is checked like any other commit."""
+    try:
+        import os
+        from pathlib import Path
+
+        from nu_sdlc import artifacts, gate
+        root = Path(os.environ.get("CLAUDE_PROJECT_DIR") or cwd or ".")
+        if not (artifacts.state_root(root) / "config.json").is_file():
+            return []
+        return gate.run(root)
+    except (Exception, SystemExit):
+        return []
 
 
 def _state_root_relation(file_path: str) -> str:
-    """'cli-owned' | 'artifact' | 'outside'."""
+    """'cli-owned' | 'outside' | the artifact folder: 'epics', 'stories' or 'reviews'."""
     parts = PurePath(file_path).parts
     for i in range(len(parts) - 2, -1, -1):  # last occurrence: this repo is itself named nu-sdlc
         if parts[i] != STATE_DIR:
@@ -252,7 +303,7 @@ def _state_root_relation(file_path: str) -> str:
         if rest[0] in _CLI_OWNED_DIRS or (len(rest) == 1 and rest[0] in _CLI_OWNED_FILES):
             return "cli-owned"
         if rest[0] in _ARTIFACT_DIRS and len(rest) >= 2:
-            return "artifact"
+            return rest[0]
         return "outside"
     return "outside"
 
@@ -263,13 +314,15 @@ def _carries_protected(text: str) -> bool:
 
 def _tier_loosened(old: str, new: str) -> bool:
     mo, mn = _TIER_LINE.search(old or ""), _TIER_LINE.search(new or "")
+    if mo and not mn:
+        return True        # the line is gone: the story falls back to tier_default, which may be looser
     if not (mo and mn):
         return False
     o, n = _TIER_ORDER.get(mo.group(1)), _TIER_ORDER.get(mn.group(1))
     return o is not None and n is not None and n < o
 
 
-def _decide_bash(cmd: str) -> tuple[int, str]:
+def _decide_bash(cmd: str, cwd: str = "") -> tuple[int, str]:
     if not cmd:
         return 0, ""
     if _HUMAN_ONLY_CLI.search(cmd) or (_SIGNOFF.search(cmd) and (_WRITE_IDIOM.search(cmd) or _NU_SDLC_CLI.search(cmd))):
@@ -286,19 +339,27 @@ def _decide_bash(cmd: str) -> tuple[int, str]:
         return 2, R_SELF_MODIFY
     if _touches_protected_unsafely(cmd, _CLI_OWNED_PATH) or _touches_protected_unsafely(cmd, _CLI_OWNED_BARE):
         return 2, R_CLI_OWNED
+    if any(_COMMIT.match(seg.strip()) for seg in _segments(cmd)):
+        errs = _gate_problems(cwd)
+        if errs:
+            return 2, "\n  ".join([R_GATE, *errs[:_GATE_LINES]])
     if _NU_SDLC_CLI.search(cmd):
         return 0, ""
     if _WRITE_IDIOM.search(cmd) and _carries_protected(cmd):
         return 2, R_RULE_1
     if _WRITE_IDIOM.search(cmd) and _DELIVERY_FIELD.search(cmd):
         return 2, R_DELIVERY
+    if _WRITE_IDIOM.search(cmd) and _REVIEW_FIELD.search(cmd):
+        return 2, R_REVIEW_FIELD
     return 0, ""
 
 
 def _decide_write(tool: str, inp: dict) -> tuple[int, str]:
-    file_path = inp.get("file_path") or ""
+    file_path = inp.get("file_path") or inp.get("notebook_path") or ""
     if tool == "Write":
         edits = [("", inp.get("content") or "")]
+    elif tool == "NotebookEdit":
+        edits = [("", inp.get("new_source") or "")]
     elif tool == "Edit":
         edits = [(inp.get("old_string") or "", inp.get("new_string") or "")]
     else:
@@ -317,8 +378,45 @@ def _decide_write(tool: str, inp: dict) -> tuple[int, str]:
         return 2, R_RULE_1
     if _DELIVERY_FIELD.search(new_text):
         return 2, R_DELIVERY
+    if relation == "reviews" and _REVIEW_FIELD.search(new_text):
+        return 2, R_REVIEW_FIELD
     if any(_tier_loosened(o, n) for o, n in edits):
         return 2, R_TIER
+    return 0, ""
+
+
+def _strings(value) -> list[str]:
+    """Every string inside an MCP tool's input, however deep."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return []
+
+
+def _decide_mcp(tool: str, inp: dict) -> tuple[int, str]:
+    server, _, name = tool[len("mcp__"):].rpartition("__")
+    server, name = server.lower(), name.lower()
+    if _MCP_READ.search(name):
+        return 0, ""
+    strings = _strings(inp)
+    if any(_SIGNOFF.search(s) for s in strings):
+        return 2, R_HUMAN_ONLY
+    if _MCP_OUTWARD_ANY.search(name) or ("git" in server and _MCP_OUTWARD_GIT.search(name)):
+        return 2, R_OUTWARD
+    for s in strings:
+        if "\n" in s or not ("/" in s or "\\" in s):
+            continue                                  # not a path
+        path = s.replace("\\", "/")
+        if _SELF_MODIFY_PATH.search(path):
+            return 2, R_SELF_MODIFY
+        relation = _state_root_relation(path)
+        if relation == "cli-owned" or _CLI_OWNED_PATH.search(path):
+            return 2, R_CLI_OWNED
+        if relation in _ARTIFACT_DIRS:
+            return 2, R_MCP_ARTIFACT
     return 0, ""
 
 
@@ -328,9 +426,11 @@ def decide(payload: dict) -> tuple[int, str]:
     if not isinstance(inp, dict):
         return 0, ""
     if tool == "Bash":
-        return _decide_bash(inp.get("command") or "")
-    if tool in ("Edit", "Write", "MultiEdit"):
+        return _decide_bash(inp.get("command") or "", str(payload.get("cwd") or ""))
+    if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         return _decide_write(tool, inp)
+    if tool.startswith("mcp__"):
+        return _decide_mcp(tool, inp)
     return 0, ""
 
 

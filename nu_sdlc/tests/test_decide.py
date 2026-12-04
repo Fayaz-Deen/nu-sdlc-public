@@ -120,6 +120,7 @@ def test_decide_refuses_an_answer_of_a_quick_epic(repo):
     """A quick epic has no read-back and no close, so no human confirmed its answers. A session
     could record one at any time; it is not a basis."""
     quick = artifacts.new_artifact(repo, "epic", "Fix the footer year", fields={"Origin": "quick"}).id
+    interview.record_fit(repo, quick, dict.fromkeys(interview.FIT_LINES, "yes"), "nu-prd-creator")
     question = decisions.defer(repo, _story(repo, quick, "async-review"), "Two digits or four?", ["two", "four"])["id"]
     interview.record(repo, quick, "scope", "Two digits or four?", "Four")
     with pytest.raises(SystemExit, match="quick epic"):

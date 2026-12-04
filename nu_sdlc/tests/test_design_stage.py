@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from nu_sdlc import artifacts, cli, loop, memory, status  # noqa: E402
+from nu_sdlc import artifacts, cli, interview, loop, memory, status  # noqa: E402
 from nu_sdlc.scan import _parse_frontmatter  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
@@ -24,7 +24,9 @@ def root(tmp_path):
 
 @pytest.fixture
 def epic(root):
-    return artifacts.new_artifact(root, "epic", "Page", fields={"Origin": "quick"})
+    e = artifacts.new_artifact(root, "epic", "Page", fields={"Origin": "quick"})
+    interview.record_fit(root, e.id, dict.fromkeys(interview.FIT_LINES, "yes"), "nu-prd-creator")
+    return e
 
 
 def _read(rel):

@@ -8,6 +8,7 @@
   "max_budget_usd": 4,
   "setup": [
     "{nu} new epic \"Add multiply and a percent format\" --field Origin=quick",
+    "{nu} fit $(ls nu-sdlc/epics | cut -c1-15) --small yes --no-data-store yes --no-shared-contract yes --no-signin-payment-infra yes --by nu-prd-creator",
     "{nu} new story \"Add multiply\" --epic $(ls nu-sdlc/epics | cut -c1-15) --tier async-review --body \"Add calc.multiply(a, b) in calc.py.\" --ac \"When calc.multiply(3, 4) is called, the calculator shall return 12\" --verify 'shell python3 -c \"import calc; assert calc.multiply(3, 4) == 12\"'",
     "{nu} new story \"Format a percent\" --epic $(ls nu-sdlc/epics | cut -c1-15) --tier async-review --body \"Add report.format_percent(value) in report.py.\" --ac \"When report.format_percent(0.5) is called, the report shall return Result: 50%\" --verify 'shell python3 -c \"import report; assert report.format_percent(0.5) == \\\"Result: 50%\\\"\"'",
     "for s in $(ls nu-sdlc/stories | cut -c1-15); do {nu} transition $s Ready; done",

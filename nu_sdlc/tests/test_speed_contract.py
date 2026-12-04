@@ -28,7 +28,7 @@ def _stories(root: Path, n: int, status: str) -> list[artifacts.Artifact]:
                                    acs=[("a", "shell true")])
         artifacts.set_verified(s, 1, "yes (2026-01-01)")
         artifacts.new_artifact(root, "review", f"r{i}",
-                               fields={"Story": s.id, "Author": "a", "Reviewer": "b", "Verdict": "pass"})
+                               fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"})
         artifacts.set_field(s, "Status", status)
         out.append(s)
     return out
@@ -58,7 +58,7 @@ def test_gate_still_reports_a_done_story_without_an_independent_review(root):
     s = _stories(root, 2, "Done")[0]
     for r in artifacts.load_all(root, "review"):
         if r.fields["Story"] == s.id:
-            artifacts.set_field(r, "Reviewer", "a")
+            artifacts.set_field(r, "Reviewer", "Engineering")   # the Author's seat
     errs = gate.run(root)
     assert any(s.id in e and "no review where Reviewer differs" in e for e in errs)
 

@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from nu_sdlc import (artifacts, branch, claims, cli, decisions, floor, gate, index, loop, memory,  # noqa: E402
-                     status, tier, verify)
+from nu_sdlc import (artifacts, branch, claims, cli, decisions, floor, gate, index, interview, loop,  # noqa: E402
+                     memory, status, tier, verify)
 
 # the guard hook refuses a Bash command holding the sign-off marker, so the tests build it from parts
 SIGNOFF = "Operator" + "-Signoff"
@@ -29,7 +29,7 @@ def story(root, ep, tier="autonomous", acs=None):
 _CLOCK = [1_900_000_000_000]
 
 
-def review(root, s, verdict="pass", author="eng", reviewer="qa"):
+def review(root, s, verdict="pass", author="Engineering", reviewer="QA"):
     _CLOCK[0] += 1   # two reviews in one millisecond would sort by the random tail of the id
     r = artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": author, "Reviewer": reviewer,
                                                             "Verdict": verdict}, now_ms=_CLOCK[0])
@@ -123,7 +123,7 @@ def test_a_marked_manual_criterion_lets_the_story_reach_verified(repo):
 
 def test_a_newline_in_a_title_or_a_field_is_refused(repo):
     s = story(repo, epic(repo))
-    fields = {"Story": s.id, "Author": "a", "Reviewer": "b", "Verdict": "pass"}
+    fields = {"Story": s.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"}
     with pytest.raises(SystemExit, match="newline"):
         artifacts.new_artifact(repo, "review", "r\nx", fields=fields)
     for key in ("Verdict", "Author"):
@@ -137,7 +137,7 @@ def test_a_newline_in_a_title_or_a_field_is_refused(repo):
 def test_a_signoff_line_anywhere_in_the_rendered_review_needs_a_human(repo, monkeypatch):
     s = story(repo, epic(repo), tier="hard-gate")
     monkeypatch.setenv("CLAUDECODE", "1")
-    fields = {"Story": s.id, "Author": "a", "Reviewer": "b", "Verdict": "pass"}
+    fields = {"Story": s.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"}
     with pytest.raises(SystemExit, match="human-only"):
         artifacts.new_artifact(repo, "review", "r", fields=fields, body=f"ok\n\n{SIGNOFF}: bot 2026-01-01\n")
     with pytest.raises(SystemExit, match="newline"):
@@ -329,6 +329,7 @@ def test_the_floor_writes_the_ledger_when_its_guard_raises_the_tier(repo, git):
 @pytest.mark.parametrize("origin", ["quick", "hotfix"])
 def test_tier_check_reports_an_autonomous_story_of_a_short_path_epic(repo, origin):
     ep = epic(repo, Origin=origin)
+    interview.record_fit(repo, ep.id, dict.fromkeys(interview.FIT_LINES, "yes"), "nu-prd-creator")
     s = story(repo, ep, tier="async-review")
     s.path.write_text(s.path.read_text().replace("**Tier:** async-review", "**Tier:** autonomous"))
     assert any(s.id in e and origin in e for e in tier.check(repo, write_ledger=False))
