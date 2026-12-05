@@ -50,6 +50,13 @@ signed — and is the human's command for tagging a product release, not a per-s
   (logged; the command refuses a value that does not cover what the story changed), and you run
   the gate again; when they do not, route as below. Top-level markdown files, `docs/`, the
   changelog (`release_paths`) and test files, added, changed or deleted, need no declaration.
+- **FAIL with `the code review <RV-id> is stale`** (a commit after the review changed code) or
+  **`its security review ... is stale`** (a sensitive path outside its scope) — no route. Run
+  Stage 11's review step again on the story's current commit (`nu-sdlc review request <US-id> --kind code --by nu-qa-reviewer`,
+  then `nu-code-reviewer` records the review; for security, the step in Stage 11), then the gate again. If
+  the new code review fails: `nu-sdlc transition <US-id> "In Progress"` (the gate refuses a Verified
+  story with an open finding, and a commit of the fix with it), then
+  `nu-sdlc route 11-verification <US-id> --note "<open rows>"`.
 - **Any other FAIL** — `nu-sdlc route 12-release <US-id> --note "<violations>"`, and do what it
   answers. Run `nu-sdlc route 12-release <US-id>` once per failure: after a failed release
   re-verify on the story's current commit the CLI moves the story back to In Progress (its shell

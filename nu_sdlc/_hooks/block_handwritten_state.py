@@ -89,8 +89,11 @@ Blocked, in order of precedence:
                  request commands write them; the verify floor and `pr sync`
                  trust them.
   review         Under reviews/: a `> **Story:**`, `**Author:**`, `**Reviewer:**`
-                 or `**Verdict:**` header line; `nu-sdlc new review` writes them.
-                 For Bash, any write idiom with one of those bold fields.
+                 or `**Verdict:**` header line, or a field the CLI stamps (`Kind`,
+                 `Commit`, `Paths-SHA1`, `Request`, `Findings-SHA256`, `Scope-Paths`,
+                 `Epic`); `nu-sdlc new review` writes them. For Bash, any write idiom
+                 with one of the first four bold fields, or with a stamped one when the
+                 command names `reviews`.
   tier           An Edit that changes `> **Tier:**` to a looser tier, or
                  removes the line (AGENTS.md rule 2: tier only tightens).
                  Tightening is allowed -- the Architect seat sets Tier by hand.
@@ -139,7 +142,7 @@ _ARG = r"(?:'[^']*'|\"[^\"]*\"|\S+)"   # one shell word, quoted or not
 _HUMAN_ONLY_CLI = re.compile(   # any python, `nu_sdlc.cli`, and `--root <path>` before the verb
     r"(?:python[\d.]*\s+(?:-\w+\s+)*-m\s+nu_sdlc(?:\.cli)?|\bnu-sdlc)(?:\s+--root(?:=|\s+)" + _ARG + r")*"
     r"\s+(?:decision\s+resolve|verify\s+mark|signoff|pause|resume|profile\s+set|pr\s+open|human\s+(?:enroll|audit)"
-    r"|release\s+record"
+    r"|release\s+record|review\s+restamp"
     r"|install\b[^;&|\n]*?\s--(?:assets|mcp|user|progress)\b"
     r"|transition\s+" + _ARG + r"\s+[\"']?Abandoned\b)"
 )
@@ -194,6 +197,9 @@ _MCP_OUTWARD_ANY = re.compile(r"pull_request|merge_request|push_files")
 _MCP_OUTWARD_GIT = re.compile(r"push|merge|fork|(?:create|update|delete)_(?:or_update_)?(?:file|branch|repository)s?$")
 _MCP_READ = re.compile(r"^(?:get|list|search|read)_|_read$|^(?:get|list|search|read)$")
 _REVIEW_FIELD = re.compile(r"\*\*(?:Verdict|Author|Reviewer|Story):\*\*")
+# the fields the CLI stamps on a review (reviews.py): refused in a review file, and in a Bash write
+# that names a reviews/ folder (a `**Commit:**` line in a changelog is no review field)
+_REVIEW_STAMP = re.compile(r"\*\*(?:Kind|Commit|Paths-SHA1|Request|Findings-SHA256|Scope-Paths|Epic):\*\*")
 _CLI_OWNED_PATH = re.compile(r"nu-sdlc/(?:INDEX\.md|config\.json|decisions\.jsonl|stage-registry\.json|baseline\.json|\.ledger\b|pr/|interviews/|\*)")
 _READ_ONLY_VERBS = {
     "cat", "less", "more", "head", "tail", "grep", "rg", "egrep", "fgrep", "ls", "find", "wc", "diff",
@@ -312,7 +318,7 @@ def _touches_protected_unsafely(cmd: str, path_re: re.Pattern) -> bool:
 
 R_HUMAN_ONLY = ("Human-only action: decision resolve, verify mark, signoff, pause, resume, profile set, pr open, "
                 "transition <id> Abandoned, human enroll, human audit, install with --assets, --mcp, --user or "
-                "--progress, release record, and any "
+                "--progress, release record, review restamp, and any "
                 "`Operator-Signoff:` line are done by a human in a terminal, never by an agent "
                 "(AGENTS.md rules 5 and 7): the CLI asks for the human's passphrase at a terminal. Defer with "
                 "`nu-sdlc decision defer` and continue on other work.")
@@ -342,8 +348,15 @@ R_SELF_MODIFY = ("An agent may not modify its own hooks, agent definitions, skil
                  "(.claude/settings*.json, .claude/agents/, .claude/skills/, .claude/hooks/, .mcp.json, an "
                  "installed nu_sdlc), nor git's own .git/config and .git/hooks/. Change them in the nu-sdlc "
                  "checkout and run `nu-sdlc install`; git's settings are a human's.")
-R_REVIEW_FIELD = ("A review's Story, Author, Reviewer and Verdict header fields are written only by "
-                  "`nu-sdlc new review`, never by hand. Its findings stay editable; a new verdict is a new review.")
+R_REVIEW_FIELD = ("A review's Story, Epic, Author, Reviewer, Verdict, Kind, Commit, Paths-SHA1, Request, "
+                  "Findings-SHA256 and Scope-Paths header fields are written only by `nu-sdlc new review`, never by "
+                  "hand; a new verdict is a new review.")
+R_REVIEW_RECORDED = ("Refused: a recorded review is not edited; record a new review (`nu-sdlc review request`, then "
+                     "`nu-sdlc new review`). The CLI logged the file's hash when it wrote it, and an edit blocks the "
+                     "story until a human runs `nu-sdlc review restamp <RV-id>`.")
+R_STATE_DIR = ("A shell command inside the state folder nu-sdlc/ (a `cd`, `pushd` or `git -C` into it, or run from "
+               "it) only reads; and the ledger file events.jsonl is written only by the CLI. Use `python3 -m nu_sdlc` "
+               "for every change of state.")
 R_CLI_OWNED = ("This file under nu-sdlc/ is owned by the nu-sdlc CLI (INDEX.md, config.json, "
                "decisions.jsonl, stage-registry.json, baseline.json, .ledger/, pr/, interviews/). Use `python3 -m nu_sdlc index` / "
                "`decision` / `interview` / `log` / `install` / `adopt` instead of editing it directly.")
@@ -551,6 +564,95 @@ def _merge_refused(cwd: str, cdir: str | None, refs: list[str], as_base: bool) -
         return None
 
 
+_RV_NAME = re.compile(r"^(RV-[0-9A-Z]{12})")
+_LEDGER_FILE = re.compile(r"(?<![\w.-])events\.jsonl\b")
+
+
+def _in_state_dir(path: str) -> bool:
+    """`path` is a state folder (a `nu-sdlc` folder that holds config.json) or lies inside one."""
+    import os
+    p = path
+    while True:
+        if os.path.basename(p) == STATE_DIR and os.path.isfile(os.path.join(p, "config.json")):
+            return True
+        parent = os.path.dirname(p)
+        if parent == p:
+            return False
+        p = parent
+
+
+def _enters_state_dir(cmd: str, cwd: str) -> bool:
+    """The command runs inside a state folder: its working folder is one, or a `cd`, `pushd`, `git -C`
+    or a subshell's `cd` goes into one. A folder named by a variable counts when its text names one."""
+    import os
+    base = cwd or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
+    if _in_state_dir(os.path.realpath(base)):
+        return True
+    for seg in _segments(cmd):
+        toks = seg.strip().lstrip("(").split()
+        target = toks[1] if len(toks) > 1 and toks[0] in ("cd", "pushd") else None
+        if target is None and toks and toks[0] == "env":              # `env -C <dir>`, `env --chdir=<dir>`
+            target = next((toks[i + 1] for i, t in enumerate(toks[:-1]) if t == "-C"), None) or next(
+                (t.split("=", 1)[1] for t in toks if t.startswith("--chdir=")), None)
+        if target is None and (call := _git_call(seg)):
+            target = call[2]
+        if not target:
+            continue
+        target = target.strip("'\")")
+        if "$" in target or "`" in target:
+            if STATE_DIR in target or _VAR_NAMES_STATE_DIR.search(cmd):
+                return True
+            continue
+        if _in_state_dir(os.path.realpath(os.path.join(base, os.path.expanduser(target)))):
+            return True
+    return False
+
+
+_VAR_NAMES_STATE_DIR = re.compile(rf"\b\w+=['\"]?[^\s;&|'\"]*{re.escape(STATE_DIR)}")
+_REDIRECT_OUT = re.compile(r">>?\s*(?!&|/dev/null\b)[^\s&]")
+
+
+def _state_dir_write(cmd: str, cwd: str) -> bool:
+    """The command runs inside a state folder and one of its segments does more than read, change
+    folder or call the CLI without a redirect; the string of `sh -c`, `bash -c` or `eval` is read the
+    same way."""
+    segs = _segments(cmd)
+    if _enters_state_dir(cmd, cwd) and not all(
+            _plain_read(s) or (_NU_SDLC_CLI.search(s) and not _REDIRECT_OUT.search(s)) for s in segs):
+        return True
+    return any((inner := _shell_inner(s.strip().lstrip("({"))) is not None and _state_dir_write(inner, cwd)
+               for s in segs)
+
+
+def _plain_read(seg: str) -> bool:
+    """A segment that only reads, or only changes folder."""
+    toks = seg.strip().lstrip("(").split()
+    if toks and toks[0] in ("cd", "pushd", "popd"):
+        return True
+    call = _git_call(seg)
+    if call is not None:
+        return call[0] in _READ_ONLY_GIT and not _VERB_ACTS["git"].search(seg) and not _SHELL_ACTS.search(seg)
+    return _read_only_segment(seg.strip().rstrip(")"))
+
+
+def _recorded_review(file_path: str, cwd: str) -> bool:
+    """The file is a review the CLI recorded: its id has a file record under the reserved name in its
+    state folder's ledger."""
+    import os
+    path = file_path if os.path.isabs(file_path) else os.path.join(cwd or os.getcwd(), file_path)
+    parts = PurePath(path).parts
+    m = _RV_NAME.match(parts[-1]) if parts else None
+    for i in range(len(parts) - 2, -1, -1):
+        if m and parts[i] == STATE_DIR:
+            try:
+                with open(os.path.join(*parts[:i + 1], ".ledger", "events.jsonl"), encoding="utf-8") as fh:
+                    needle = f"review file {m.group(1)} sha256="
+                    return any(needle in ln and '"agent": "nu-sdlc"' in ln for ln in fh)
+            except OSError:
+                return False
+    return False
+
+
 def _gate_problems(cwd: str) -> list[str]:
     """The plain gate's violations for the project root, or [] when the root has no state folder.
     On a branch a story owns (its recorded `branch start`) while that story is In Progress or
@@ -648,6 +750,8 @@ def _decide_bash(cmd: str, cwd: str = "") -> tuple[int, str]:
         return 2, R_SHADOW
     if _touches_protected_unsafely(cmd, _CLI_OWNED_PATH) or _touches_protected_unsafely(cmd, _CLI_OWNED_BARE):
         return 2, R_CLI_OWNED
+    if _touches_protected_unsafely(cmd, _LEDGER_FILE) or _state_dir_write(cmd, cwd):
+        return 2, R_STATE_DIR
     if any(_COMMIT.match(seg.strip()) for seg in _segments(cmd)):
         errs = _gate_problems(cwd)
         if errs:
@@ -658,7 +762,7 @@ def _decide_bash(cmd: str, cwd: str = "") -> tuple[int, str]:
         return 2, R_RULE_1
     if _WRITE_IDIOM.search(cmd) and _DELIVERY_FIELD.search(cmd):
         return 2, R_DELIVERY
-    if _WRITE_IDIOM.search(cmd) and _REVIEW_FIELD.search(cmd):
+    if _WRITE_IDIOM.search(cmd) and (_REVIEW_FIELD.search(cmd) or (_REVIEW_STAMP.search(cmd) and "reviews" in cmd)):
         return 2, R_REVIEW_FIELD
     return 0, ""
 
@@ -685,11 +789,13 @@ def _decide_write(tool: str, inp: dict, cwd: str = "") -> tuple[int, str]:
         return 0, ""
     if relation == "cli-owned":
         return 2, R_CLI_OWNED
+    if relation == "reviews" and tool != "NotebookEdit" and _recorded_review(file_path, cwd):
+        return 2, R_REVIEW_RECORDED
     if _carries_protected(new_text):
         return 2, R_RULE_1
     if _DELIVERY_FIELD.search(new_text):
         return 2, R_DELIVERY
-    if relation == "reviews" and _REVIEW_FIELD.search(new_text):
+    if relation == "reviews" and (_REVIEW_FIELD.search(new_text) or _REVIEW_STAMP.search(new_text)):
         return 2, R_REVIEW_FIELD
     if any(_tier_loosened(o, n) for o, n in edits):
         return 2, R_TIER

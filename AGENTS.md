@@ -9,11 +9,18 @@
 2. Every story carries `> **Tier:** autonomous | async-review | hard-gate`, set by the Architect seat
    (`seats/architect.md`). Tier only tightens.
 3. Async-review or above, or anything touching auth / payments / PII / a shared contract: the Security
-   seat (`seats/security.md`) reviews before the plan is accepted. The record is a ledger event: after
-   `nu-security-architect` returns (it has no Bash), the orchestrator runs `nu-sdlc log <stage>
-   nu-security-architect <EP-id or US-id> ok`; at Stage 09 `nu-architect` runs it, because it moves the
-   story to Ready itself. With `security_review_required` in `config.json` (on in a new repo), the move
-   to Ready is refused without that event.
+   seat (`seats/security.md`) reviews before the plan is accepted. The record is a review file.
+   `nu-security-architect` has no Bash: it writes its findings file with the Write tool, and the
+   orchestrator records the review (at Stage 09 `nu-architect` does, because it moves the story to Ready
+   itself): `nu-sdlc review request <EP-id or US-id> --kind security --by <agent>`, then
+   `nu-sdlc new review "<title>" --kind security --story <US-id> --reviewer nu-security-architect --findings-file <path>`
+   (`--epic <EP-id>` for the design at Stage 05).
+   The CLI sets the verdict from the findings table: an open critical or high finding, or one
+   accepted without a decision a human resolved, fails it and blocks Ready and Done. With
+   `security_review_required` in `config.json` (on in a new repo), the move to Ready is refused without
+   that record. Its pass is also logged, as every agent's work is: `nu-sdlc log <stage>
+   nu-security-architect <EP-id or US-id> ok`; in a repository whose `config.json` has no
+   `security_review_kind`, that line is the record.
 4. Ground the PRD in `business-context/<product>.md`; cite `architecture-principles/*.md` in plan
    rationale. Never invent a retention period, a tenancy default or a business rule.
 5. A judgment call is deferred with `nu-sdlc decision defer`, never guessed. Work continues on everything
@@ -21,10 +28,11 @@
    accepts: an interview answer only when a human confirmed the read-back with the passphrase, a
    context file only when it is committed and the same as in the base branch. Everything else waits for
    a human, who answers in batch with `nu-sdlc decision list` / `resolve` (passphrase at a terminal).
-6. A seat never reviews its own work. Reviews are `nu-sdlc new review`; `--author` and `--reviewer` name
-   a seat or an agent of a seat, and independence is judged by seat. Done needs an independent review
-   with `Verdict: pass`, and the latest independent review must not be a fail. A sign-off review does
-   not count as the independent review.
+6. A seat never reviews its own work. Reviews are `nu-sdlc review request`, then `nu-sdlc new review`;
+   the author's seats come from the ledger (the agents with Stage 10 work on the story), `--reviewer`
+   names an agent, and a reviewer in one of the author's seats is refused. Done needs an independent
+   review with `Verdict: pass`, stamped by the CLI and for the story's current commit, and the latest
+   independent review must not be a fail. A sign-off review does not count as the independent review.
 7. Release is `nu-sdlc gate --release`. A hard-gate story ships only with a human-written
    `Operator-Signoff: <name> <date>` line in a review. Agents never write that line.
    The human writes it with `nu-sdlc signoff`, which asks for the passphrase at a terminal.

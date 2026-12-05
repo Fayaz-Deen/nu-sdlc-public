@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import artifacts, branch, claims, cli, decisions, index, interview, loop, memory, status, verify  # noqa: E402
-from conftest import enroll_if_requested  # noqa: E402
+from conftest import code_review, enroll_if_requested, security_review  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -109,8 +109,7 @@ def test_done_stories_have_no_row(root):
     move(root, s, "Ready", "In Progress")
     assert verify.run_story(root, artifacts.find(root, s.id))["all_pass"]
     move(root, s, "Verified")
-    artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA",
-                                                        "Verdict": "pass"})
+    code_review(root, s.id)
     move(root, s, "Done")
     p = loop.plan(root)
     assert p["stories"] == [] and p["ready"] == [] and p["state"] == "DELIVERY_COMPLETE"
@@ -129,14 +128,17 @@ def test_each_reason_a_story_waits_for(root, git):
     asked = story(root, ep, "asked", **br("asked"))
     d = decisions.defer(root, asked.id, "which?", ["a", "b"])
     hard = story(root, ep, "hard", **br("hard"), tier="hard-gate")
-    memory.log_event(root, "05-architecture", "nu-security-architect", ep.id, "ok")   # rule 3, when the config asks
+    security_review(root, ep.id)                                       # rule 3, when the config asks
     move(root, hard, "Ready")
     branch.start(root, hard.id)
     move(root, hard, "In Progress")
+    (root / "src" / "hard").mkdir(parents=True)                # a change of its own, for the code review to read
+    (root / "src" / "hard" / "x.py").write_text("x = 1\n")
+    git(root, "add", "src/hard/x.py")
+    git(root, "commit", "-q", "-m", "hard")
     assert verify.run_story(root, artifacts.find(root, hard.id))["all_pass"]
     move(root, hard, "Verified")
-    artifacts.new_artifact(root, "review", "r", fields={"Story": hard.id, "Author": "Engineering", "Reviewer": "QA",
-                                                        "Verdict": "pass"})
+    code_review(root, hard.id)
     manual = story(root, ep, "manual", **br("manual"), acs=[("looks right", "manual")])
     move(root, manual, "Ready")
     branch.start(root, manual.id)
@@ -267,8 +269,7 @@ def test_a_story_reached_through_dependencies_is_not_grouped(root):
     move(root, c, "Ready", "In Progress")
     assert verify.run_story(root, artifacts.find(root, c.id))["all_pass"]
     move(root, c, "Verified")
-    artifacts.new_artifact(root, "review", "r", fields={"Story": c.id, "Author": "Engineering", "Reviewer": "QA",
-                                                        "Verdict": "pass"})
+    code_review(root, c.id)
     move(root, c, "Done")
     artifacts.set_depends_on(root, c.id, [a.id])      # a Done story that depends on A (hand-made order)
     artifacts.set_depends_on(root, b.id, [c.id])      # B reaches A through C

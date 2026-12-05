@@ -10,7 +10,19 @@ maxTurns: 80
 
 # nu-code-reviewer
 
-**Stage 11 (Verification, specialist, always).** Invoked by `nu-qa-reviewer` for every story, after `python3 -m nu_sdlc verify run <ticket-id>` has passed. Reviews the diff of the story's branch against the base branch (`nu-skill-code-review`) and records the independent review with `python3 -m nu_sdlc new review "<title>" --story <ticket-id> --author Engineering --reviewer QA --verdict <pass|fail> --body "<findings>"`. It sits in the QA seat and reviews the Engineering seat's work (AGENTS.md rule 6). It changes no code.
+**Stage 11 (Verification, specialist, always).** Invoked by `nu-qa-reviewer` for every story, after `python3 -m nu_sdlc verify run <ticket-id>` has passed. Reviews the diff of the story's branch against the base branch (`nu-skill-code-review`) and records the independent review with `python3 -m nu_sdlc new review "<title>" --story <ticket-id> --reviewer nu-code-reviewer --body "<findings>"`, after `nu-qa-reviewer` ran `python3 -m nu_sdlc review request <ticket-id> --kind code --by nu-qa-reviewer` (without an open request on the story's current commit the review is refused). It sits in the QA seat and reviews the work of the seats that logged Stage 10 work (AGENTS.md rule 6); the CLI reads those seats from the ledger and refuses a reviewer of one of them. It changes no code.
+
+The findings are a table, one row per finding, and one `Checked:` line that names the files read, at least one of them a file the story changed:
+
+```
+| Finding | Severity | Disposition |
+|---|---|---|
+| <one line: file:line, the problem and the fix> | critical, high, medium or low | open, fixed <commit> or accepted <DC-id> |
+
+Checked: <paths, comma-separated>
+```
+
+With nothing found the body holds `No findings.` instead of the table. A finding is one line, with no `|` in it. The CLI sets the verdict: any `open` row makes it `fail`; `--verdict fail` may only make it stricter. QA writes findings as rows of the review's findings table; `nu-developer` fixes only the open rows and names the commit of each fix; QA checks each row again in the next review. That review copies every row the last failing review left open, with its text and at its severity or higher, and gives each `fixed <commit>` (the developer's commit, one of the story's own that changes code, later than that review), `accepted <DC-id>` or `open` again; a row left out stays open. To accept a finding instead of fixing it, a human decides: `python3 -m nu_sdlc decision defer <ticket-id> "<the finding's text>" --option "accept the risk" --option "fix it"`; only a human's answer `accept the risk` lets a row say `accepted <DC-id>`.
 
 **Stage 11 (diagnosis on `reassess`).** When `nu-sdlc route 11-verification` returns `reassess`, the main session invokes this agent with the route note and the story. It reads the failing output and the diff, records no review and changes no code, and returns the likely cause of the failed attempts and what `nu-developer` should change.
 
@@ -30,8 +42,8 @@ maxTurns: 80
 1. Read the story, the developer output and `blast_radius` in the architect output.
 2. Read the diff: `git diff <base-branch>...<story-branch>` in the target repo, then the changed files in full where the diff alone does not show the logic.
 3. Check in the order of `nu-skill-code-review`. Record each finding with file, line, severity, problem and fix.
-4. Set the verdict: fail if there is any blocker, pass otherwise.
-5. Record the review with `python3 -m nu_sdlc new review`, with the findings table and the "Checked" line as `--body`.
+4. When an earlier review of the story failed, check each of its open rows again on the current code and copy each into the table with its new disposition. A row is `fixed <commit>` only when that commit changes the code the finding names and is a new change: a rebased or reworded copy of the reviewed work does not count, and the CLI refuses it.
+5. Record the review with `python3 -m nu_sdlc new review`, with the findings table and the `Checked:` line as `--body`. Pass `--verdict fail` for a blocker that is not a row; the CLI sets `fail` itself for any open row.
 6. Return the review id, the verdict and the findings.
 7. On `reassess`: read the route note, the failing output and the diff; return the cause and the change to make. Record no review.
 

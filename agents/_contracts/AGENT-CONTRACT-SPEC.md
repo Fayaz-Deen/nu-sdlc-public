@@ -88,11 +88,15 @@ A specialist's reply to its invoker uses these fields, defined in `nu-skill-hand
 
 ### Seats
 
-`nu-sdlc new review --author <name> --reviewer <name>` takes a seat or an agent of a seat; the
-table below is data in the stage registry, and the CLI judges independence by seat. An unknown
-name in an old review counts as a seat of its own. Done needs an independent review (Author and
-Reviewer in different seats) with `Verdict: pass`, and the latest independent review must not be
-a fail. A sign-off review does not count as the independent review.
+The table below is data in the stage registry. A review's author seats come from the ledger: the
+seats of every agent that logged Stage 10 work on the story (`nu-sdlc log 10-implementation
+<agent> <US-id> ...`; none on record, or a name no seat holds, is refused). `nu-sdlc new review
+--reviewer <agent>` names an agent, and the CLI refuses a reviewer in any of the author seats (a
+security reviewer sits in Security). This is consistent with the ledger, not proof of who called
+the command. Done needs the latest code review stamped by the CLI, valid and passing, and for the
+story's current commit. A story that was Done before reviews were stamped keeps the older rule
+(Author and Reviewer in different seats, an unknown name counting as a seat of its own). A
+sign-off review does not count as the independent review.
 
 | Seat | Agents |
 |---|---|

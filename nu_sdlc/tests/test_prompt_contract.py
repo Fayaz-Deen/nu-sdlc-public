@@ -81,3 +81,90 @@ def test_the_prompt_names_what_the_cli_does(path, needles):
 ])
 def test_the_old_wording_is_gone(path, stale):
     assert stale not in _flat(path), f"{path} still says {stale!r}"
+
+
+# ---------- brief C4: reviews, security reviews and the fit check (one wording everywhere) ----------
+
+FIX_LOOP = ("QA writes findings as rows of the review's findings table; `nu-developer` fixes only the open rows "
+            "and names the commit of each fix; QA checks each row again in the next review.")
+SECURITY_WRITER = "`nu-security-architect` has no Bash: it writes its findings file with the Write tool"
+SECURITY_RECORD = "--kind security --story <US-id> --reviewer nu-security-architect --findings-file <path>"
+
+
+@pytest.mark.parametrize("path", [f"{_STAGES}/11-verification.md", f"{_STAGES}/10-implementation.md",
+                                  "agents/nu-code-reviewer.md", "agents/nu-qa-reviewer.md", "agents/nu-developer.md"])
+def test_every_prompt_of_the_fix_loop_says_it_the_same_way(path):
+    assert FIX_LOOP in _flat(path), f"{path} must say the fix loop in its one wording"
+
+
+@pytest.mark.parametrize("path,needles", [
+    (f"{_STAGES}/05-architecture.md", [SECURITY_WRITER, "nu-sdlc review request <EP-id> --kind security",
+                                       "--kind security --epic <EP-id> --reviewer nu-security-architect --findings-file <path>"]),
+    (f"{_STAGES}/09-planning.md", [SECURITY_WRITER, "nu-sdlc review request <US-id> --kind security", SECURITY_RECORD]),
+    (f"{_STAGES}/quick.md", [SECURITY_WRITER, "nu-sdlc review request <US-id> --kind security", SECURITY_RECORD]),
+    (f"{_STAGES}/hotfix.md", [SECURITY_WRITER, "nu-sdlc review request <US-id> --kind security", SECURITY_RECORD]),
+    (f"{_STAGES}/11-verification.md", [SECURITY_WRITER, SECURITY_RECORD, "nu-sdlc review request <US-id> --kind code"]),
+    ("AGENTS.md", [SECURITY_WRITER, SECURITY_RECORD]),
+    ("agents/nu-security-architect.md", [SECURITY_WRITER, SECURITY_RECORD, "| Finding | Severity | Disposition |"]),
+    ("agents/nu-architect.md", [SECURITY_WRITER, "--kind security --story <ticket-id> --reviewer nu-security-architect --findings-file <path>"]),
+    ("agents/nu-code-reviewer.md", ["nu_sdlc review request <ticket-id> --kind code", "| Finding | Severity | Disposition |"]),
+    ("skills/enterprise-skills/nu-skill-code-review/SKILL.md", ["| Finding | Severity | Disposition |", "`No findings.`"]),
+    (f"{_STAGES}/quick.md", ['"Small" stays a judgment: the CLI does not measure the size of a change.',
+                             "covers only the paths it listed"]),
+])
+def test_the_review_prompts_name_the_commands_and_who_runs_them(path, needles):
+    text = _flat(path)
+    for needle in needles:
+        assert needle in text, f"{path} must mention {needle!r}"
+
+
+@pytest.mark.parametrize("path", [f"{_STAGES}/11-verification.md", "agents/nu-code-reviewer.md", "agents/nu-qa-reviewer.md"])
+def test_the_old_review_command_is_gone(path):
+    assert "--author Engineering --reviewer QA" not in _flat(path)
+
+
+# ---------- brief C4 fixes: items 6 and 8 ----------
+
+ACCEPT = "\"<the finding's text>\" --option \"accept the risk\" --option \"fix it\""
+
+
+@pytest.mark.parametrize("path", [f"{_STAGES}/11-verification.md", "agents/nu-code-reviewer.md",
+                                  "agents/nu-security-architect.md"])
+def test_the_prompts_say_how_a_human_accepts_a_finding(path):
+    assert ACCEPT in _flat(path)
+
+
+def test_the_qa_reviewer_has_the_story_level_security_review_step():
+    text = _flat("agents/nu-qa-reviewer.md")
+    assert "nu_sdlc review request <ticket-id> --kind security --by nu-qa-reviewer" in text
+    assert "--kind security --story <ticket-id> --reviewer nu-security-architect --findings-file <path>" in text
+
+
+@pytest.mark.parametrize("lane", ["quick", "hotfix"])
+def test_a_lane_names_the_threat_model_path_it_writes(lane):
+    text = _flat(f"{_STAGES}/{lane}.md")
+    assert f"artifacts/{lane}/threat-model.md" in text and "artifacts/09-planning/threat-model.md" not in text
+    assert f"artifacts/{lane}/threat-model.md" in _flat("agents/nu-security-architect.md")
+
+
+# ---------- brief C4 fixes 2: items 7, 8 and 9 ----------
+
+QA_STEP_8 = ("`nu-qa-reviewer` returns `needs a security review`; the main session invokes `nu-security-architect`, which "
+             "writes the findings file, then invokes `nu-qa-reviewer` again for step 8 only, and `nu-qa-reviewer` records "
+             "the review; steps 2 to 7 are not run again.")
+
+
+@pytest.mark.parametrize("path", [f"{_STAGES}/11-verification.md", "agents/nu-qa-reviewer.md"])
+def test_the_story_level_security_review_step_says_who_records_it_the_same_way(path):
+    assert QA_STEP_8 in _flat(path)
+
+
+@pytest.mark.parametrize("path", ["AGENTS.md", "agents/_contracts/stage-registry.json"])
+def test_no_document_says_author_names_the_seat(path):
+    text = _flat(path)
+    assert "--author" not in text and "author seats come from the ledger" in text.replace("author's seats", "author seats")
+
+
+@pytest.mark.parametrize("path", [f"{_STAGES}/10-implementation.md", "agents/nu-developer.md"])
+def test_no_per_specialist_stage_10_log_line(path):
+    assert "10-implementation <specialist>" not in _flat(path)

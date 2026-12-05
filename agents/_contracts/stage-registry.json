@@ -61,7 +61,7 @@
     "decide": {"agent": "nu-decision-maker", "specialists": []}
   },
   "advisory": ["nu-engineering-manager", "nu-technical-writer"],
-  "seats_doc": "The seats `nu-sdlc new review --author --reviewer` names, and the agents that sit in each (AGENT-CONTRACT-SPEC.md, Seats; `nu-sdlc scan` checks the two agree). A review is independent only when Author and Reviewer sit in different seats.",
+  "seats_doc": "The seats and the agents that sit in each (AGENT-CONTRACT-SPEC.md, Seats; `nu-sdlc scan` checks the two agree). A review's author seats come from the ledger: the seats of the agents with Stage 10 work on the story. Its reviewer is an agent named with `nu-sdlc new review --reviewer`, and a reviewer in one of the author's seats is refused.",
   "seats": {
     "Engineering": ["nu-developer", "nu-frontend-engineer", "nu-backend-engineer", "nu-fullstack-engineer", "nu-database-engineer", "nu-mobile-engineer", "nu-devops-engineer", "nu-cloud-engineer", "nu-data-engineer", "nu-sre-engineer", "nu-release-agent", "nu-release-manager", "nu-technical-writer", "nu-engineering-manager", "nu-dependency-engineer", "nu-integrator", "nu-finops-engineer", "nu-incident-commander", "nu-content-writer"],
     "QA": ["nu-qa-reviewer", "nu-qa-automation-engineer", "nu-performance-engineer", "nu-accessibility-engineer", "nu-code-reviewer", "nu-api-contract-engineer", "nu-environment-engineer"],

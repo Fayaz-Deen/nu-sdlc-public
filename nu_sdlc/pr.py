@@ -66,6 +66,15 @@ def release_check(root: Path, story_id: str) -> list[str]:
     return gate.run(root, release=True, story=story_id, check_only=True)
 
 
+def _review_line(root: Path, r) -> str:
+    """Seats for both sides (a stamped review's Author holds the seats from the ledger), then the agent."""
+    seat = loop.seat_key(loop.load_seats(root), r.fields.get("Reviewer", "?"))
+    shown = seat[len("seat:"):] if seat.startswith("seat:") else r.fields.get("Reviewer", "?")
+    by = r.fields.get("Reviewer", "?")
+    return (f"- {r.id}: author {r.fields.get('Author', '?')}, reviewer {shown}, verdict {r.fields.get('Verdict', '?')}"
+            + (f", by {by}" if by != shown else "") + (f", {r.fields['Kind']} review" if r.fields.get("Kind") else ""))
+
+
 def preview(root: Path, story_id: str) -> dict[str, Any]:
     root = Path(root)
     story = _story(root, story_id)
@@ -90,8 +99,7 @@ def preview(root: Path, story_id: str) -> dict[str, Any]:
     lines += ["", "## Verify floor", "",
               f"{last[0]} on commit {last[1][:7]}" if last else "has not run"]
     lines += ["", "## Reviews", ""]
-    lines += [f"- {r.id}: author {r.fields.get('Author', '?')}, reviewer {r.fields.get('Reviewer', '?')}, "
-              f"verdict {r.fields.get('Verdict', '?')}" for r in reviews] or ["- none"]
+    lines += [_review_line(root, r) for r in reviews] or ["- none"]
 
     path = preview_path(root, story_id)
     path.parent.mkdir(parents=True, exist_ok=True)

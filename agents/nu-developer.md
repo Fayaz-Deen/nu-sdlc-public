@@ -50,7 +50,8 @@ Specialists are invoked one after another, not in one message: they share the st
 2. Read the story, `outputs/nu-architect-output.json` and the component spec if Stage 07 ran.
 3. If the story has `Origin: in-flight`: work on its `Branch:`, not a new one. If its first decision is still open (`python3 -m nu_sdlc decision list`), run `python3 -m nu_sdlc log 10-implementation nu-developer <ticket-id> deferred --note "awaiting decision on in-flight work"` and return.
 4. Invoke the specialists the `surface` list names, passing the story path, the tier and the document paths.
-5. Read each reply. Act on each `handoff`. Copy each `tier_tighten_to` into `tier_tighten_requests`.
+5. Read each reply. Act on each `handoff`. Copy each `tier_tighten_to` into `tier_tighten_requests`. The code review's author seats come from the Stage 10 events on record (this stage's `started` and `ok` lines); a reviewer in one of those seats is refused.
+   On a return from Stage 11 with a failing code review: QA writes findings as rows of the review's findings table; `nu-developer` fixes only the open rows and names the commit of each fix; QA checks each row again in the next review. Read the open rows (`nu-sdlc status` shows how many; the review file under `nu-sdlc/reviews/` shows them), have the specialist fix each, and return each row's text with the commit that fixed it.
 6. Run every `Verify:` command of the story yourself. Check that everything the story changed is committed: `git status --short` lists nothing outside `nu-sdlc/`.
 7. Write `outputs/nu-developer-output.json`.
 8. Log `ok`.

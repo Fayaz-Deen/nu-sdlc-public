@@ -23,28 +23,30 @@ Give each finding a severity:
 
 | Severity | Meaning |
 |---|---|
-| blocker | A criterion is not met, a secret is exposed, data can be lost or leaked, or a file outside the blast radius changed without a tier raise (a Stage 11 test file excepted, see check 2). |
-| major | A real bug or missing test that is not a blocker. |
-| minor | Clarity or maintainability. |
+| critical | A secret is exposed, or data can be lost or leaked. |
+| high | A criterion is not met, or a file outside the blast radius changed without a tier raise (a Stage 11 test file excepted, see check 2). |
+| medium | A real bug or a missing test that is not critical or high. |
+| low | Clarity or maintainability that must still change before release. |
 
-Any blocker means the verdict is fail.
+Every finding is a row, and every row is `open` until the developer's commit fixes it (`fixed <commit>`) or a human accepts it with a decision (`accepted <DC-id>`). Any `open` row means the verdict is fail: the CLI sets it. A remark that need not change before release is a note under the table, not a row.
 
 ## Checklist
 - [ ] Every acceptance criterion was checked against the diff.
 - [ ] Every changed file was compared to `blast_radius`.
 - [ ] The review names at least one thing that was checked and could have failed.
-- [ ] Each finding has file, line, problem and fix.
-- [ ] The verdict is fail if there is any blocker.
+- [ ] Each finding is one row: file:line, the problem and the fix in one line, with no `|` in it.
+- [ ] An earlier failing review's open rows are all in the table again, each with its disposition.
 
 ## Output
+The `--body` of `nu-sdlc new review`:
 ```
-| file:line | severity | problem | fix |
-|---|---|---|---|
-| src/orders/api.py:42 | blocker | request body not validated | validate with the existing OrderSchema |
+| Finding | Severity | Disposition |
+|---|---|---|
+| src/orders/api.py:42 request body not validated; validate with the existing OrderSchema | high | open |
 
-Checked: <what was checked and could have failed>
-Verdict: pass | fail
+Checked: src/orders/api.py, tests/test_orders.py
 ```
+With no finding: the line `No findings.` instead of the table, and the `Checked:` line. `Checked:` names the files read, at least one of them a file the story changed.
 
 ## Do not
 - Do not review your own seat's work.

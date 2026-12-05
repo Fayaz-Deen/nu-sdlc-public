@@ -16,7 +16,19 @@ maxTurns: 80
 
 **Quick and hotfix workflows.** Invoked by `nu-architect` for every quick or hotfix story: each is async-review or above. For a hotfix it is a short pass on the fix only.
 
-This agent has no Bash. After it returns, the main session records the review in the ledger (`nu-sdlc log <stage> nu-security-architect <id> ok`), or `nu-architect` does at Stage 09, before the move to Ready. Ready is refused without that record.
+`nu-security-architect` has no Bash: it writes its findings file with the Write tool, and the main session records the review (at Stage 09 `nu-architect` does, before the move to Ready): `python3 -m nu_sdlc review request <id> --kind security --by <agent>`, then `python3 -m nu_sdlc new review "<title>" --kind security --story <US-id> --reviewer nu-security-architect --findings-file <path>` (`--epic <EP-id>` for the design at Stage 05). The CLI sets the verdict from the findings table: an open critical or high finding, or one accepted without a decision a human resolved, fails it and blocks Ready and Done. Ready is refused without that record. Its pass is also logged, as every agent's work is: `nu-sdlc log <stage> nu-security-architect <id> ok`; in a repository whose `config.json` has no `security_review_kind`, that line is the record.
+
+The threat model is the findings file, in this form (no other table in it):
+
+```
+| Finding | Severity | Disposition |
+|---|---|---|
+| <one line: the threat and where> | critical, high, medium or low | open, fixed <commit>, mitigated <test> or accepted <DC-id> |
+
+Checked: <the documents and files read, comma-separated>
+```
+
+With no finding it holds the line `No findings.` instead of the table, and the `Checked:` line. A finding is one line, with no `|` in it. A new finding is `open`; only the developer's commit that changes code, a test file that exists at the story's tip (`mitigated tests/<file>`), or a human's acceptance closes it. A row carried from an earlier review keeps its severity. To accept a finding, a human decides: `nu-sdlc decision defer <US-id> "<the finding's text>" --option "accept the risk" --option "fix it"`; only the answer `accept the risk` lets a row say `accepted <DC-id>`.
 
 ## Inputs
 - `artifacts/04-frd/frd.md` — Stage 05
@@ -25,7 +37,8 @@ This agent has no Bash. After it returns, the main session records the review in
 
 ## Outputs
 - `artifacts/05-architecture/threat-model.md` — produced only when triggered (written with the Write tool); feeds `nu-architect`'s final tier decision
-- `artifacts/09-planning/threat-model.md` under the ticket folder — Stage 09, and a quick or hotfix story
+- `artifacts/09-planning/threat-model.md` under the ticket folder — Stage 09
+- `artifacts/quick/threat-model.md` or `artifacts/hotfix/threat-model.md` under the ticket folder — a quick or hotfix story, whose lane skips Stage 09
 - `tier_tighten_to`, returned in the reply, when a finding needs it
 
 ## Steps

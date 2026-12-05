@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from . import (adopt, artifacts, branch, claims, decisions, floor, gate, hooks, human, index, install, interview, loop,
-               memory, paths, pr, profile, release, scan, status, tier, verify)
+               memory, paths, pr, profile, release, reviews, scan, status, tier, verify)
 
 
 def _p(obj) -> None:
@@ -31,6 +31,7 @@ def cmd_init(a) -> int:
             "operator_signoff_for": ["hard-gate"],
             "max_stories_per_run": loop.DEFAULT_MAX_STORIES_PER_RUN,
             "security_review_required": True,
+            "security_review_kind": "review",     # the record that counts is a security review file, not a ledger line
             "human_auth_required": True,     # no exemption for old records: every human-only effect cites a passphrase
         }, indent=2) + "\n")
     index.write(root)
@@ -100,6 +101,15 @@ def cmd_new(a) -> int:
         if (problem := artifacts.extra_field_problem(a.kind, k)):
             raise SystemExit(problem)
         fields[k] = _blast_radius_value(v) if k == "Blast-Radius" else v
+    if a.kind == "review":                       # requested, stamped and judged by the CLI (reviews.py)
+        art = reviews.record(Path(a.root), a.title, kind=a.review_kind, story=a.story, epic=a.epic,
+                             reviewer=a.reviewer or "", author=a.author, verdict=a.verdict, body=a.body or "",
+                             findings_file=a.findings_file)
+        index.write(Path(a.root))
+        _p({"id": art.id, "path": str(art.path), "verdict": art.fields["Verdict"]})
+        return 0
+    if a.review_kind != "code" or a.findings_file:
+        raise SystemExit("--kind and --findings-file belong to `nu-sdlc new review`")
     if a.epic:
         fields["Epic"] = a.epic
     if a.tier:
@@ -119,6 +129,14 @@ def cmd_new(a) -> int:
     art = artifacts.new_artifact(Path(a.root), a.kind, a.title, fields=fields, acs=acs, body=a.body or "")
     index.write(Path(a.root))
     _p({"id": art.id, "path": str(art.path)})
+    return 0
+
+
+def cmd_review(a) -> int:
+    if a.sub == "restamp":
+        _p(reviews.restamp(Path(a.root), a.id, by=a.by))
+        return 0
+    _p(reviews.request(Path(a.root), a.id, a.kind, a.by))
     return 0
 
 
@@ -158,9 +176,12 @@ def cmd_status(a) -> int:
               f"(not a gate failure): {', '.join(old[:5])}{' ...' if len(old) > 5 else ''}")
     for e in artifacts.load_all(root, "epic"):
         print(f"  {e.id}  {status.completion(root, e.id, paths_cache=shared):<18} {e.title}")
+    by_story = status.reviews_by_story(root)
     for s in stories:
         v = sum(1 for ac in s.acs if ac.passed)
-        print(f"  {s.id}  {s.status:<12} {s.tier or '-':<13} ACs {v}/{len(s.acs)}  {s.title}")
+        found = len(reviews.open_findings(root, s, by_story.get(s.id, []), shared)) if s.status not in artifacts.CLOSED else 0
+        print(f"  {s.id}  {s.status:<12} {s.tier or '-':<13} ACs {v}/{len(s.acs)}"
+              + (f"  open findings {found}" if found else "") + f"  {s.title}")
     for r in loop.stale_runs(root):
         print(f"  stale run: {r['story']}  {r['stage']} by {r['agent']} started {r['age_minutes']} min ago, nothing after")
     return 0
@@ -274,6 +295,8 @@ def cmd_decision(a) -> int:
             print("no open decisions")
         for d in rows:
             print(f"  {d['id']}  [{d['status']}]  {d['story']}  {d['question']}")
+            if d.get("paths"):
+                print(f"      paths: {', '.join(d['paths'])}")
             for o in d["options"]:
                 print(f"      - {o}")
             if d["answer"]:
@@ -527,7 +550,20 @@ def build() -> argparse.ArgumentParser:
     p.add_argument("--verify", action="append", help="'shell <cmd>' or 'manual' for the AC at the same position")
     p.add_argument("--story"); p.add_argument("--author"); p.add_argument("--reviewer"); p.add_argument("--verdict")
     p.add_argument("--field", action="append", help="extra header field key=value"); p.add_argument("--body")
+    p.add_argument("--kind", dest="review_kind", choices=list(reviews.KINDS), default="code",
+                   help="review: code (default) or security; needs an open `nu-sdlc review request` of that kind")
+    p.add_argument("--findings-file", help="review: the findings (a table or `No findings.`, and a `Checked:` line) "
+                                           "from a file inside the repo or the workspace root; a security review needs it")
     p.set_defaults(f=cmd_new)
+
+    p = sp.add_parser("review", help="request: ask for a code or security review of a story (or an epic's design) at its "
+                                     "current commit; restamp is [human]")
+    q = p.add_subparsers(dest="sub", required=True)
+    x = q.add_parser("request"); x.add_argument("id")
+    x.add_argument("--kind", required=True, choices=list(reviews.KINDS)); x.add_argument("--by", required=True)
+    x = q.add_parser("restamp", help="[human] record a recorded review file as it is now, or withdraw one whose file is gone")
+    x.add_argument("id"); x.add_argument("--by", help=_BY)
+    p.set_defaults(f=cmd_review)
 
     p = sp.add_parser("index", help="regenerate INDEX.md from the files"); p.add_argument("--check", action="store_true"); p.set_defaults(f=cmd_index)
     p = sp.add_parser("status", help="one-screen summary and the completion state"); p.set_defaults(f=cmd_status)

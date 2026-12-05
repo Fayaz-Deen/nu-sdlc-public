@@ -6,13 +6,20 @@ and Abandoned from Draft, Ready or Blocked: final, and a human's move only.
 
 Invariants (each is also a gate check, so a hand-edited status is caught later):
   Ready        needs every AC to carry a Verify line, and, when config.security_review_required is
-               true, for tier async-review or hard-gate a security review on record: an `ok` event by
-               nu-security-architect for the story or its epic at 05-architecture, 09-planning,
-               quick or hotfix (AGENTS.md rule 3)
-  Verified     needs every AC passed (verify run, or a manual mark the ledger records)
-  Done         needs Verified's conditions, no open decision, an independent review (Author and
-               Reviewer in different seats, not a sign-off review) with Verdict pass and the latest one not a fail,
-               and for a tier listed in config.operator_signoff_for, a sign-off review line.
+               true, for tier async-review or hard-gate a security review on record (AGENTS.md rule 3,
+               reviews.security_problems): a security review file of the story or its epic that
+               validates and is not `fail`; in a repository without `security_review_kind: "review"`
+               also an `ok` event by nu-security-architect at 05-architecture, 09-planning, quick or
+               hotfix. An open critical or high security finding blocks it.
+  Verified     needs every AC passed (verify run, or a manual mark the ledger records), no open
+               finding in the latest code review (the developer and QA fix loop), and every review
+               file the CLI recorded for the story still there and unchanged
+  Done         needs Verified's conditions, no open decision, the latest code review stamped by the
+               CLI, validated and passing (reviews.done_problems; a story already Done keeps the
+               older rule: an independent review by seat with Verdict pass and the latest not a
+               fail), and for a tier listed in config.operator_signoff_for, a sign-off review line.
+               The move also needs the reviews to be for the current commit (reviews.release_problems:
+               a stale code review, or a missing or stale story-level security review).
                The move to Done also needs the verify floor on the current commit when
                `nu-sdlc branch start` ran for the story, and (release.done_problems) evidence for
                the current commit, no changed path outside its Blast-Radius, and the merge: with
@@ -22,6 +29,9 @@ Invariants (each is also a gate check, so a hand-edited status is caught later):
   In a git repository (one with a commit) the moves to In Progress, Verified and Done also need a
   recorded `nu-sdlc branch start`; a story already there without one is not a gate failure.
 
+A Blocked story with an open decision of its own leaves Blocked only for Abandoned (a human) until a
+human resolves the decision.
+
 `completion` is a computed, read-only state for the repo or an epic; nothing stores it.
 """
 
@@ -30,6 +40,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import branch, decisions, floor, gitio, human, memory, release, verify
+from . import reviews as review_checks          # `reviews` is the name of a parameter below
 from .artifacts import Artifact, CLOSED, STATUSES, find, load_all, load_config, set_field, set_verified, today
 
 SENT_BACK = "sent back, run verify again"   # the Verified: note of a shell criterion after Verified -> In Progress
@@ -59,7 +70,6 @@ _STARTED = ("In Progress", "Verified", "Done")   # the moves that need a recorde
 
 SECURITY_AGENT = "nu-security-architect"
 SECURITY_STAGES = ("05-architecture", "09-planning", "quick", "hotfix")
-_SECURITY_TIERS = ("async-review", "hard-gate")
 
 
 def security_reviewed(root: Path) -> set[str]:
@@ -69,15 +79,19 @@ def security_reviewed(root: Path) -> set[str]:
             if e["outcome"] == "ok" and e["stage"] in SECURITY_STAGES and e["artifact_id"]}
 
 
+def _subject(r: Artifact) -> str:
+    return r.fields.get("Story") or r.fields.get("Epic", "")    # a security review of an epic's design names the epic
+
+
 def reviews_for(root: Path, story_id: str) -> list[Artifact]:
-    return [r for r in load_all(root, "review") if r.fields.get("Story") == story_id]
+    return [r for r in load_all(root, "review") if _subject(r) == story_id]
 
 
 def reviews_by_story(root: Path) -> dict[str, list[Artifact]]:
-    """Every review, grouped by story, from one pass over reviews/."""
+    """Every review, grouped by its story (or by its epic for a design review), from one pass over reviews/."""
     out: dict[str, list[Artifact]] = {}
     for r in load_all(root, "review"):
-        out.setdefault(r.fields.get("Story", ""), []).append(r)
+        out.setdefault(_subject(r), []).append(r)
     return out
 
 
@@ -103,7 +117,7 @@ def _review_problems(story: Artifact, revs: list[Artifact], seats: dict[str, lis
 def problems(root: Path, story: Artifact, target: str | None = None, *,
              reviews: dict[str, list[Artifact]] | None = None,
              open_decisions: set[str] | None = None,
-             security: set[str] | None = None) -> list[str]:
+             security: set[str] | None = None, cache: dict | None = None) -> list[str]:
     """Why `story` may not hold `target` (default: its current status). Empty = fine.
 
     A caller that checks many stories passes `reviews` (reviews_by_story), `open_decisions`
@@ -112,6 +126,7 @@ def problems(root: Path, story: Artifact, target: str | None = None, *,
     cfg = load_config(root)
     target = target or story.status
     out: list[str] = []
+    cache = {} if cache is None else cache          # what the review checks read, once per call (review_facts)
     if target not in STATUSES:
         return [f"{story.id}: status {target!r} not in {STATUSES}"]
     if target in ("Blocked", "Draft", ABANDONED):
@@ -123,13 +138,18 @@ def problems(root: Path, story: Artifact, target: str | None = None, *,
         for ac in story.acs:
             if not ac.verify:
                 out.append(f"{story.id}: AC{ac.n} has no Verify line")
-        tier = story.tier or cfg["tier_default"]
-        if cfg.get("security_review_required") and tier in _SECURITY_TIERS:
-            on_record = security_reviewed(root) if security is None else security
-            if not {story.id, story.fields.get("Epic")} & on_record:
-                out.append(f"{story.id}: tier {tier} needs a security review on record before Ready (AGENTS.md rule 3) - "
-                           f"run `{SECURITY_AGENT}` for the story, then `nu-sdlc log 09-planning {SECURITY_AGENT} "
-                           f"{story.id} ok` (or its epic at 05-architecture, quick or hotfix)")
+    # a story already Done keeps the rules it was Done under: the review checks are for every other
+    # status and for the move to Done, so an older Done story never starts to fail the gate
+    settled = story.status == "Done" and target == "Done"
+    by_subject = reviews if reviews is not None else {story.id: reviews_for(root, story.id),
+                                                      story.fields.get("Epic", ""): reviews_for(root, story.fields.get("Epic", ""))}
+    revs = by_subject.get(story.id, [])
+    if rank >= _ORDER.index("Ready"):
+        if security is None and cfg.get("security_review_required"):
+            security = security_reviewed(root)
+        out += review_checks.security_problems(root, story, by_subject, security or set(), settled, cache)
+    if rank >= _ORDER.index("Verified") and not settled:
+        out += review_checks.verified_problems(root, story, revs, cache)
     if rank >= _ORDER.index("Verified") and cfg["require_ac_verification"]:
         for ac in story.acs:
             if not ac.passed:
@@ -144,9 +164,11 @@ def problems(root: Path, story: Artifact, target: str | None = None, *,
         has_open = bool(decisions.open_for(root, story.id)) if open_decisions is None else story.id in open_decisions
         if has_open:
             out.append(f"{story.id}: has open decisions - run `nu-sdlc decision list`")
-        revs = reviews.get(story.id, []) if reviews is not None else reviews_for(root, story.id)
-        from .loop import load_seats
-        out += _review_problems(story, revs, load_seats(root))
+        if settled:
+            from .loop import load_seats
+            out += _review_problems(story, revs, load_seats(root))
+        else:
+            out += review_checks.done_problems(root, story, revs, cache)
         if story.tier in cfg["operator_signoff_for"]:
             if not any(r.signoffs() for r in revs):
                 out.append(f"{story.id}: tier {story.tier} needs a review with 'Operator-Signoff: <name> <date>'")
@@ -166,7 +188,12 @@ def transition(root: Path, story_id: str, target: str, *, floor_checked: bool = 
         allowed = ", ".join(ALLOWED.get(current, ())) or "none"
         return [f"{story_id}: {current} -> {target} is not an allowed move; from {current} the allowed targets "
                 f"are: {allowed}"]
-    errs = problems(root, story, target)
+    if current == "Blocked" and target not in ("Blocked", ABANDONED) and (waiting := decisions.open_for(root, story_id)):
+        # a route that ran out of attempts deferred the call to a human: only the answer, or abandoning, moves it
+        return [f"{story_id}: Blocked with an open decision of its own ({', '.join(d['id'] for d in waiting)}); it "
+                "leaves Blocked once a human resolves it (`nu-sdlc decision list`), or a human abandons it"]
+    cache: dict = {}                                 # one read of the review records for the checks below
+    errs = problems(root, story, target, cache=cache)
     if (target in _STARTED and target != current and gitio.head(root) is not None
             and not branch.recorded_start(root, story_id)):
         # in a git repository the story's work is on its own branch, or nothing can measure it
@@ -176,6 +203,7 @@ def transition(root: Path, story_id: str, target: str, *, floor_checked: bool = 
         if branch.recorded_start(root, story_id):
             errs += floor.release_problems(root, story_id)   # AGENTS.md rule 9: the floor passed on this commit
         errs += release.done_problems(root, story)           # evidence on this commit, its paths, the merge
+        errs += review_checks.release_problems(root, story, cache)   # the reviews are for this commit (F-02)
     if errs:
         return errs
     nonce = None

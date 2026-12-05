@@ -22,6 +22,15 @@ request and the code fails.
    repo calls. It adds no public endpoint.
 4. It adds or changes no sign-in flow and no payment flow, and it adds no infrastructure.
 
+"Small" stays a judgment: the CLI does not measure the size of a change. What the CLI checks against
+the real diff, at the verify floor: every path the story changed, against `not_quick_paths` and
+`sensitive_paths` in `config.json` (migrations, schema, infrastructure, workflows, shared contracts,
+sign-in, sessions, tokens, payments, personal data). A match fails the floor and defers one decision
+that lists the paths; a human's answer "a human accepts it as quick" covers only the paths it
+listed, and a later, different path asks again. A story whose changed paths cannot be measured
+fails the floor. A `nu-sdlc fit` record that says it fits, after one that said it does not, is a
+human's: the command asks for the passphrase at a terminal.
+
 A request that fails a line is not quick: it goes through the full pipeline from Stage 01. Size
 decides the lane; risk decides the tier. A quick request may touch personal data, public client
 commerce logic or data that leaves the system of record; the story that does is opened at
@@ -111,8 +120,18 @@ rationale, `ui_surface`, `surface`, `personal_data`), as at Stage 08, and tighte
 `nu-security-architect` for every quick story, as at Stage 09: each one is async-review or above
 and no threat model covers it (AGENTS.md rule 3).
 
-When the architect returns, record each security review it reports (that agent has no Bash):
-`nu-sdlc log quick nu-security-architect <US-id> ok`. Ready is refused without that record.
+When the architect returns, record each security review it reports. `nu-security-architect` has no
+Bash: it writes its findings file with the Write tool, and the main session records the review:
+`nu-sdlc review request <US-id> --kind security --by nu-architect`, then
+`nu-sdlc new review "<title>" --kind security --story <US-id> --reviewer nu-security-architect --findings-file <path>`
+(the full path of the ticket's `artifacts/quick/threat-model.md`). The findings file holds a
+table `| Finding | Severity | Disposition |` (Severity critical, high, medium or low; Disposition
+`open`, `fixed <commit>`, `mitigated <test>` or `accepted <DC-id>`), or the line `No findings.`, and
+one `Checked:` line. The CLI sets the verdict: an open critical or high finding, or one accepted
+without a decision a human resolved, fails it and blocks Ready and Done. Ready is refused without
+that record. Also log its pass, as every agent's work is logged:
+`nu-sdlc log quick nu-security-architect <US-id> ok`; in a repository whose `config.json` has no
+`security_review_kind`, that line is the record.
 
 For a story that touches personal data, the architect invokes `nu-compliance-reviewer` with the
 story and applies a `tier_tighten_to` it returns with `nu-sdlc tier`. These reviews do not need

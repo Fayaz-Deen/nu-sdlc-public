@@ -114,3 +114,33 @@ def repo(tmp_path, git, request):
     git(tmp_path, "commit", "-q", "-m", "init")
     assert cli.main(["--root", str(tmp_path), "init", "--product", "t", "--no-install"]) == 0
     return enroll_if_requested(request, tmp_path)
+
+
+# ---------- reviews as the CLI records them (reviews.py) ----------
+
+def code_review(root, sid, *, agent="nu-backend-engineer", reviewer="nu-code-reviewer", body=None,
+                verdict=None):
+    """The Stage 11 code review a test needs for Done: Stage 10 work on record (the author's seat),
+    a request, and findings that name a path the story changed."""
+    from nu_sdlc import artifacts, gitio, memory, release, reviews
+    if agent and not reviews.stage10_agents(root, sid):
+        memory.log_event(root, "10-implementation", agent, sid, "ok")
+    if body is None:
+        found = gitio.measured_paths(root, artifacts.find(root, sid)) if gitio.head(root) else None
+        usable, _ = release.release_paths(root)
+        named = sorted(p for p in found or () if not release.is_release_path(p, usable)) or sorted(found or ())
+        body = f"No findings.\n\nChecked: {named[0] if named else 'the story'}\n"
+    reviews.request(root, sid, "code", "nu-qa-reviewer")
+    return reviews.record(root, "Code review", kind="code", story=sid, reviewer=reviewer, body=body,
+                          verdict=verdict)
+
+
+def security_review(root, aid, *, text="No findings.\n\nChecked: the story\n"):
+    """AGENTS.md rule 3 as a review file: a request, then the findings file the security architect wrote."""
+    from nu_sdlc import artifacts, reviews
+    findings = artifacts.state_root(root) / f"threat-model-{aid}.md"   # inside the repo, never a dirty path
+    findings.write_text(text)
+    reviews.request(root, aid, "security", "nu-architect")
+    epic = artifacts.find(root, aid).kind == "epic"
+    return reviews.record(root, "Threat model", kind="security", story=None if epic else aid,
+                          epic=aid if epic else None, reviewer="nu-security-architect", findings_file=str(findings))

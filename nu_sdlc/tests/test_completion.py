@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import (artifacts, branch, cli, decisions, floor, gate, human, index, memory, pr, release,  # noqa: E402
                      status, verify)
 from nu_sdlc._hooks import block_handwritten_state as guard  # noqa: E402
-from conftest import run_git  # noqa: E402
+from conftest import code_review, run_git  # noqa: E402
 
 
 def set_config(repo, **changes):
@@ -61,8 +61,7 @@ def released_ready(root, s, fname):
     assert floor.run(root, s.id)["ok"]
     assert verify.run_story(root, artifacts.find(root, s.id))["all_pass"]
     move(root, s.id, "Verified")
-    artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA",
-                                                        "Verdict": "pass"})
+    code_review(root, s.id)
     index.write(root)
     assert gate.run(root, release=True, story=s.id) == []
 
@@ -433,8 +432,7 @@ def _undeclared_but_verified(rp, s):
     assert floor.run(rp, s.id)["ok"]
     assert verify.run_story(rp, artifacts.find(rp, s.id))["all_pass"]
     move(rp, s.id, "Verified")
-    artifacts.new_artifact(rp, "review", "r", fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA",
-                                                      "Verdict": "pass"})
+    code_review(rp, s.id)
     index.write(rp)
     errs = gate.run(rp, release=True, story=s.id)                # the release gate refuses, the agent goes on
     assert any("lib/extra.py" in e for e in errs)

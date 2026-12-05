@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import (artifacts, branch, cli, floor, gate, gitio, index, loop, memory, release,  # noqa: E402
                      status, verify)
+from conftest import code_review  # noqa: E402
 from nu_sdlc._hooks import block_handwritten_state as guard  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
@@ -64,8 +65,7 @@ def to_verified(root, git, s, fname, text="x\n"):
     assert floor.run(root, s.id)["ok"]
     assert verify.run_story(root, artifacts.find(root, s.id))["all_pass"]
     move(root, s.id, "Verified")
-    artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA",
-                                                        "Verdict": "pass"})
+    code_review(root, s.id)
     index.write(root)
 
 

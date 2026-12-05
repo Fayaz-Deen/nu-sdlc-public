@@ -49,9 +49,18 @@ as a short pass on the fix only. For a fix that touches personal data it also in
 `nu-compliance-reviewer` with the story and applies a `tier_tighten_to` it returns. When both run,
 it starts them in one message: neither needs the other's result.
 
-When the architect returns, record the security review (that agent has no Bash):
-`nu-sdlc log hotfix nu-security-architect <US-id> ok`. Then `nu-sdlc transition <US-id> Ready`.
-Ready is refused without that record.
+When the architect returns, record the security review. `nu-security-architect` has no Bash: it
+writes its findings file with the Write tool, and the main session records the review:
+`nu-sdlc review request <US-id> --kind security --by nu-architect`, then
+`nu-sdlc new review "<title>" --kind security --story <US-id> --reviewer nu-security-architect --findings-file <path>`
+(the full path of the ticket's `artifacts/hotfix/threat-model.md`). The findings file holds a
+table `| Finding | Severity | Disposition |` (Severity critical, high, medium or low; Disposition
+`open`, `fixed <commit>`, `mitigated <test>` or `accepted <DC-id>`), or the line `No findings.`, and
+one `Checked:` line. The CLI sets the verdict: an open critical or high finding, or one accepted
+without a decision a human resolved, fails it and blocks Ready and Done. Then
+`nu-sdlc transition <US-id> Ready`. Ready is refused without that record. Also log its pass, as every agent's work is logged:
+`nu-sdlc log hotfix nu-security-architect <US-id> ok`; in a repository whose `config.json` has no
+`security_review_kind`, that line is the record.
 
 If a command above is refused, or the incident commander cannot name a fix:
 `nu-sdlc route hotfix <EP-id> --note "<what failed>"` and do what it says.

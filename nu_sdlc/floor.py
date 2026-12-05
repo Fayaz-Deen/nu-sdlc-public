@@ -11,8 +11,10 @@
      (the Makefile, the scripts in package.json).
   4. matches the changed paths against `sensitive_paths` and `not_quick_paths` (config.json, with
      defaults in artifacts.load_config). A sensitive path raises an autonomous story to
-     async-review. For a story of an `Origin: quick` epic a not-quick path fails the floor and
-     defers one decision, until a human resolves it as "a human accepts it as quick".
+     async-review; no lane lowers a tier or skips that rule. For a story of an `Origin: quick` epic
+     a not-quick or a sensitive path fails the floor and defers one decision that lists the sorted
+     paths, until a human resolves it as "a human accepts it as quick"; that answer covers the paths
+     it listed and no other. A quick story whose paths cannot be measured fails the floor.
   5. logs the measured paths the story's Blast-Radius does not cover (`undeclared: ...`), and fails
      on a late overlap: a running story whose branch started first changes the same paths, or a
      merged one this branch is not rebased on.
@@ -156,11 +158,15 @@ def matching(paths: list[str], patterns: list[str]) -> list[str]:
             if any(fnmatch.fnmatchcase(part, pat) for pat in pats for part in (path.lower(), *path.lower().split("/")))]
 
 
-def _accepted_as_quick(root: Path, story_id: str) -> bool:
-    """A human answered the not-quick decision with `resolve` (no basis: not an agent's `decide`)."""
-    return any(r["story"] == story_id and r["question"] == NOT_QUICK_QUESTION and r["status"] == "resolved"
+def _accepted_as_quick(root: Path, story_id: str, found: list[str]) -> bool:
+    """A human answered the not-quick decision with `resolve` (no basis: not an agent's `decide`),
+    for every path in `found`: an acceptance covers the paths its decision listed and no other, so a
+    later, different path asks again. A decision from before the paths were listed covers none."""
+    covered = {p for r in decisions.load(root)
+               if r["story"] == story_id and r["question"] == NOT_QUICK_QUESTION and r["status"] == "resolved"
                and not r.get("basis") and str(r.get("answer") or "").strip().lower() == NOT_QUICK_OPTIONS[1]
-               for r in decisions.load(root))
+               for p in r.get("paths") or []}
+    return set(found) <= covered
 
 
 def _raise_for_sensitive(root: Path, story: artifacts.Artifact, paths: list[str], default_tier: str) -> None:
@@ -228,6 +234,8 @@ def run(root: Path, story_id: str) -> dict[str, Any]:
     sensitive: list[str] = []
     not_quick: list[str] = []
     cfg = artifacts.load_config(root)
+    epic = next((e for e in artifacts.load_all(root, "epic") if e.id == story.fields.get("Epic")), None)
+    quick = epic is not None and epic.fields.get("Origin") == "quick"
     fork = None
     if base and gitio.is_ancestor(root, base):
         # the story's own changes: from the merge base with the base branch, so a rebase or a merge of
@@ -242,9 +250,9 @@ def run(root: Path, story_id: str) -> dict[str, Any]:
             findings = guard(root, fork, changed, prof["commands"])
             changed_paths = [path for _, path in changed]
             sensitive = matching(changed_paths, cfg["sensitive_paths"])
-            epic = next((e for e in artifacts.load_all(root, "epic") if e.id == story.fields.get("Epic")), None)
-            if epic is not None and epic.fields.get("Origin") == "quick":
-                not_quick = matching(changed_paths, cfg["not_quick_paths"])
+            if quick:
+                # sign-in, payments, personal data and the like are not quick either (the audit's A-6)
+                not_quick = sorted(set(matching(changed_paths, cfg["not_quick_paths"] + cfg["sensitive_paths"])))
 
     reasons = [f"{c['check']} failed" for c in checks if c["state"] == "fail"]
     if "test" not in prof["commands"]:
@@ -252,9 +260,13 @@ def run(root: Path, story_id: str) -> dict[str, Any]:
     reasons += secrets + ([problem] if problem else [])
     if start:
         reasons += _path_problems(root, story, prof["base_branch"])
-    if not_quick and not _accepted_as_quick(root, story_id):
+    if quick and start and (unmeasured := gitio.measure(root, story))[0] is None:
+        # the quick lane is checked against what the story changed: unknown is not safe
+        reasons.append(f"the paths it changed cannot be measured ({unmeasured[1]}), so the quick lane cannot be checked")
+    if not_quick and not _accepted_as_quick(root, story_id, not_quick):
         reasons.append("not quick: " + ", ".join(not_quick))
-        decisions.defer(root, story_id, NOT_QUICK_QUESTION, NOT_QUICK_OPTIONS, asked_by="nu-sdlc verify floor")
+        decisions.defer(root, story_id, NOT_QUICK_QUESTION, NOT_QUICK_OPTIONS, asked_by="nu-sdlc verify floor",
+                        paths=not_quick)
     if sensitive:
         _raise_for_sensitive(root, story, sensitive, cfg["tier_default"])
     ok = not reasons

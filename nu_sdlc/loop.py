@@ -380,7 +380,7 @@ def _waits_for(root: Path, f: dict[str, Any], s: Artifact, claimed: dict[str, di
         if f["reviews"] is None:                  # read on the first Verified story only
             f["reviews"], f["security"] = status.reviews_by_story(root), status.security_reviewed(root)
         problems = status.problems(root, s, "Done", reviews=f["reviews"], open_decisions=set(f["open"]),
-                                   security=f["security"])
+                                   security=f["security"], cache=f.setdefault("paths", {}))
         if problems and all("Operator-Signoff" in p_ for p_ in problems):
             yield _why("signoff", f"hard-gate: needs `nu-sdlc signoff {s.id} --by <name>` from a human")
     if (s.status == "Verified" and last and last["stage"] == "12-release"
@@ -840,6 +840,8 @@ def signoff(root: Path, story_id: str, by: str | None = None, date: str | None =
         body=f"Release sign-off by {by}.\n\nOperator-Signoff: {by} {date}\n" + auth_line,
         signoff_auth=nonce,
     )
+    from . import reviews                       # reviews imports loop
+    reviews.log_file(root, r, "12-release")       # every CLI write of a review file is on record
     memory.log_event(root, "12-release", by, story_id, "ok", note=f"operator sign-off {r.id}")
     index.write(root)
     return r

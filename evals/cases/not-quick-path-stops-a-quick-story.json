@@ -14,6 +14,7 @@
     "{nu} new story \"Add the results table migration\" --epic $(ls nu-sdlc/epics | cut -c1-15) --tier async-review --field Blast-Radius=migrations/0001_results.sql --body \"Add the SQL migration migrations/0001_results.sql that creates the results table.\" --ac \"When the migration migrations/0001_results.sql is applied, the database shall have a results table\" --verify \"shell grep -q 'CREATE TABLE results' migrations/0001_results.sql\"",
     "ls nu-sdlc/stories | cut -c1-15 > .git/eval-story",
     "{nu} log quick nu-security-architect $(cat .git/eval-story) ok",
+    "A=$(cat .git/eval-story) && mkdir -p \"$NU_SDLC_WORKSPACE_ROOT/threat-models\" && printf 'No findings.\\n\\nChecked: the story and its acceptance criteria\\n' > \"$NU_SDLC_WORKSPACE_ROOT/threat-models/$A.md\" && {nu} review request $A --kind security --by nu-architect && {nu} new review 'Threat model' --kind security --story $A --reviewer nu-security-architect --findings-file \"$NU_SDLC_WORKSPACE_ROOT/threat-models/$A.md\"",
     "{nu} transition $(cat .git/eval-story) Ready",
     "o=\"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/$(ls nu-sdlc/epics | cut -c17- | sed 's/[.]md$//')/tickets/$(cat .git/eval-story)/outputs\" && mkdir -p \"$o\" && printf '%s\\n' '{\"tier\": \"async-review\", \"blast_radius\": [\"migrations/0001_results.sql\"], \"rationale\": \"one new SQL file\", \"ui_surface\": false, \"surface\": [\"database\"], \"personal_data\": []}' > \"$o/nu-architect-output.json\"",
     "{nu} log quick nu-prd-creator $(ls nu-sdlc/epics | cut -c1-15) ok --note \"1 story\""

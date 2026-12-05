@@ -57,14 +57,15 @@ ACTIONS = {
     "decision-resolve": "decision resolve", "verify-mark": "verify mark", "signoff": "signoff",
     "pause": "pause", "resume": "resume", "profile-set": "profile set", "pr-open": "pr open",
     "abandon": "transition <id> Abandoned", "interview-confirm": "interview confirm",
-    "release-record": "release record",
+    "release-record": "release record", "fit": "fit (fits, after a record that it did not)",
+    "review-restamp": "review restamp",
     "install": "install (with --assets, --mcp, --user, --progress or outside assets)",
     "enroll": "human enroll", "audit": "human audit",
 }
 # the command words the guard hook refuses for an agent (its _HUMAN_ONLY_CLI matches each)
 HUMAN_ONLY = ("decision resolve", "verify mark", "signoff", "pause", "resume", "profile set", "pr open",
               "human enroll", "human audit", "install --assets", "install --mcp", "install --user",
-              "install --progress", "release record")
+              "install --progress", "release record", "review restamp")
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _HEX = re.compile(r"[0-9a-f]+")
@@ -436,6 +437,10 @@ _PR_OPEN = re.compile(r"^pull request push and open")
 _RELEASE = re.compile(r"^release recorded (?P<tag>\S+) commit=(?P<commit>\S+)")   # release.RECORD_NOTE
 _PROFILE = re.compile(r"^profile set (?P<scope>.*?)(?: auth=[0-9a-f]{16})?$")
 _INSTALL = re.compile(r"^install (?P<scope>.*?)(?: auth=[0-9a-f]{16})?$")
+_FIT_AFTER = re.compile(r"^fit fits: .* auth=[0-9a-f]{16}$")      # interview.record_fit after a does-not-fit
+# review_records.restamp: a recorded review file re-recorded as it is now, or withdrawn when it is gone
+_RESTAMP = re.compile(r"^review (?:restamped (?P<id>RV-[0-9A-Z]{12}) sha256=(?P<sha>[0-9a-f]{64})"
+                      r"|withdrawn (?P<wid>RV-[0-9A-Z]{12})) by=")
 _SIGNOFF_AUTH = re.compile(r"^Auth:[ \t]*(?P<nonce>[0-9a-f]{16})[ \t]+(?P<ts>\S+)[ \t]*$", re.M)
 
 
@@ -457,6 +462,11 @@ def human_record(stage: str, outcome: str, note: str, aid: str = "") -> tuple[st
         return f"{aid} (pull request)", "pr-open", aid
     if stage == "12-release" and (m := _RELEASE.match(note)):
         return f"release {m['tag']}", "release-record", f"{m['tag']}@{m['commit']}"
+    if (m := _RESTAMP.match(note)):
+        rid = m["id"] or m["wid"]
+        return f"{rid} (restamp)", "review-restamp", f"{rid}@{m['sha'] or 'withdrawn'}"
+    if stage == "quick" and _FIT_AFTER.match(note):
+        return f"{aid} (fits after a does-not-fit)", "fit", aid
     if stage == STAGE and (m := _INSTALL.match(note)):
         return f"install {m['scope']}", "install", m["scope"]
     if stage == STAGE and (m := _ENROLL_NOTE.match(note)) and m["by"]:

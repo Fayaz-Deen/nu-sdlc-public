@@ -30,7 +30,7 @@ def render(root: Path) -> str:
             "| --- | --- | --- | --- | --- | --- |"]
     for r in reviews:
         so = "; ".join(r.signoffs()) or ""
-        out.append(f"| {r.id} | {r.fields.get('Story', '')} | {r.fields.get('Author', '')} | "
+        out.append(f"| {r.id} | {r.fields.get('Story') or r.fields.get('Epic', '')} | {r.fields.get('Author', '')} | "
                    f"{r.fields.get('Reviewer', '')} | {r.fields.get('Verdict', '')} | {so} |")
     out.append("")
     return "\n".join(out)

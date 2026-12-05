@@ -287,25 +287,44 @@ FIT_AGENT = "nu-sdlc"          # reserved: `nu-sdlc log` refuses it, so only `nu
 _FIT_NOTE = re.compile(r"^fit (fits|does not fit): " + "; ".join(f"{k}=(yes|no)" for k in FIT_LINES))
 
 
+def _fit_records(root: Path, epic_id: str) -> list[tuple[re.Match, str]]:
+    return [(m, e["note"]) for e in memory.read_events(root, stage=FIT_STAGE, agent=FIT_AGENT, artifact_id=epic_id)
+            if (m := _FIT_NOTE.match(e["note"]))]
+
+
 def record_fit(root: Path, epic_id: str, answers: dict[str, str], by: str, note: str = "") -> dict:
-    """One ledger event that holds the four answers. The latest record of an epic decides."""
+    """One ledger event that holds the four answers. The latest record of an epic decides. A record
+    that says "fits" after one that said "does not fit" is a human's (the audit's A-8): it asks for
+    the passphrase at a terminal and cites the authorization."""
     if find(root, epic_id).kind != "epic":
         raise SystemExit(f"{epic_id} is not an epic; the fit check is recorded on the quick epic")
     if by == FIT_AGENT:
         raise SystemExit(f"the agent name {FIT_AGENT!r} is kept for events the CLI writes itself")
     if set(answers) != set(FIT_LINES) or any(v not in ("yes", "no") for v in answers.values()):
         raise SystemExit(f"the fit check needs yes or no for each of: {', '.join(FIT_LINES)}")
+    if "\n" in note or "\r" in note:
+        raise SystemExit("a fit note is one line")
     ok = all(answers[k] == "yes" for k in FIT_LINES)
+    nonce = None
+    if ok and any(m.group(1) == "does not fit" for m, _ in _fit_records(root, epic_id)):
+        nonce = human.authorize(root, "fit", epic_id, by if by in human.enrolled(root) else None,
+                                detail=f"record that {epic_id} fits the quick lane after a record that it did not")
     text = (f"fit {'fits' if ok else 'does not fit'}: " + "; ".join(f"{k}={answers[k]}" for k in FIT_LINES)
-            + f"; by={by}" + (f"; note={note}" if note else ""))
+            + f"; by={by}" + (f"; note={note}" if note else "") + (f" {human.cite(nonce)}" if nonce else ""))
     memory.log_event(root, FIT_STAGE, FIT_AGENT, epic_id, "info", note=text)
     return {"epic": epic_id, "fits": ok, "answers": answers, "by": by}
 
 
 def fits(root: Path, epic_id: str) -> bool:
-    """The latest fit record the CLI wrote for the epic holds on all four lines."""
-    for event in reversed(memory.read_events(root, stage=FIT_STAGE, agent=FIT_AGENT, artifact_id=epic_id)):
-        m = _FIT_NOTE.match(event["note"])
-        if m:
-            return m.group(1) == "fits" and all(g == "yes" for g in m.groups()[1:])
-    return False
+    """The latest fit record the CLI wrote for the epic holds on all four lines; after a record that
+    said it does not fit, only when it cites a human's authorization for that epic."""
+    records = _fit_records(root, epic_id)
+    if not records:
+        return False
+    m, text = records[-1]
+    if m.group(1) != "fits" or not all(g == "yes" for g in m.groups()[1:]):
+        return False
+    if not any(r.group(1) == "does not fit" for r, _ in records[:-1]):
+        return True
+    cited = re.search(r"\bauth=([0-9a-f]{16})$", text)
+    return bool(cited) and human.cited_problem(root, cited.group(1), "fit", epic_id) is None

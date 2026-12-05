@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import artifacts, cli, decisions, gate, ids, index, loop, memory, status, tier, verify  # noqa: E402
-from conftest import enroll_if_requested  # noqa: E402
+from conftest import code_review, enroll_if_requested, security_review  # noqa: E402
 
 
 # ---------- fixtures ----------
@@ -20,7 +20,7 @@ def root(tmp_path: Path, request) -> Path:
 @pytest.fixture
 def epic(root):
     ep = artifacts.new_artifact(root, "epic", "Export")
-    memory.log_event(root, "05-architecture", "nu-security-architect", ep.id, "ok")   # AGENTS.md rule 3 record
+    security_review(root, ep.id)                     # AGENTS.md rule 3 record: a security review of the design
     return ep
 
 
@@ -31,10 +31,10 @@ def story(root, epic, *, tier="async-review", acs=None, title="Do thing"):
     return s
 
 
-def review(root, s, *, author="engineering", reviewer="qa"):
-    r = artifacts.new_artifact(root, "review", f"Review {s.id}",
-                               fields={"Story": s.id, "Author": author, "Reviewer": reviewer, "Verdict": "pass"},
-                               body="Fine.\n")
+def review(root, s, *, author="nu-backend-engineer", reviewer="nu-code-reviewer"):
+    """The code review as the CLI records it: Stage 10 work by `author`, a request, then the review."""
+    memory.log_event(root, "10-implementation", author, s.id, "ok")
+    r = code_review(root, s.id, agent=None, reviewer=reviewer)
     index.write(root)
     return r
 
@@ -151,9 +151,10 @@ def test_done_needs_independent_review(root, epic):
     verify.run_story(root, s)
     advance(root, s)
     assert any("Reviewer differs" in e for e in status.transition(root, s.id, "Done"))
-    review(root, s, author="qa", reviewer="qa")
+    with pytest.raises(SystemExit, match="did Stage 10 work"):       # QA worked on it: QA cannot review it
+        review(root, s, author="nu-qa-automation-engineer", reviewer="nu-code-reviewer")
     assert any("Reviewer differs" in e for e in status.transition(root, s.id, "Done"))
-    review(root, s, author="engineering", reviewer="qa")
+    review(root, s, author="nu-backend-engineer", reviewer="nu-tech-lead")
     assert status.transition(root, s.id, "Done") == []
     assert reload(s).status == "Done"
 
@@ -235,7 +236,8 @@ def test_gate_release_requires_signoff_regardless_of_status(root, epic, as_human
 
 def test_gate_catches_self_review(root, epic):
     s = story(root, epic)
-    review(root, s, author="qa", reviewer="qa")
+    artifacts.new_artifact(root, "review", "older", fields={"Story": s.id, "Author": "qa", "Reviewer": "qa",
+                                                          "Verdict": "pass"})   # a review from before stamping
     assert any("never reviews its own work" in e for e in gate.run(root))
 
 
@@ -257,15 +259,20 @@ def test_cli_end_to_end(root, capsys, as_human):
     us = json.loads(capsys.readouterr().out)["id"]
     assert cli.main(["--root", r, "verify", "run", us]) == 0
     assert cli.main(["--root", r, "transition", us, "Ready"]) == 1      # no security review on record
-    assert cli.main(["--root", r, "log", "09-planning", "nu-security-architect", us, "ok"]) == 0
+    (root / "nu-sdlc" / "threat.md").write_text("No findings.\n\nChecked: the story\n")
+    assert cli.main(["--root", r, "review", "request", us, "--kind", "security", "--by", "nu-architect"]) == 0
+    assert cli.main(["--root", r, "new", "review", "Threat model", "--kind", "security", "--story", us, "--reviewer",
+                     "nu-security-architect", "--findings-file", str(root / "nu-sdlc" / "threat.md")]) == 0
     assert cli.main(["--root", r, "transition", us, "Ready"]) == 0
     assert cli.main(["--root", r, "transition", us, "In Progress"]) == 0
     assert cli.main(["--root", r, "transition", us, "Verified"]) == 0
     assert cli.main(["--root", r, "gate"]) == 0
     assert cli.main(["--root", r, "gate", "--release"]) == 1
     # the independent review of the work; the sign-off review below records the release decision only
+    assert cli.main(["--root", r, "log", "10-implementation", "nu-backend-engineer", us, "ok"]) == 0
+    assert cli.main(["--root", r, "review", "request", us, "--kind", "code", "--by", "nu-qa-reviewer"]) == 0
     assert cli.main(["--root", r, "new", "review", "Code", "--story", us, "--author", "engineering",
-                     "--reviewer", "nu-code-reviewer", "--verdict", "pass"]) == 0
+                     "--reviewer", "nu-code-reviewer", "--body", "No findings.\n\nChecked: the story\n"]) == 0
     with pytest.raises(SystemExit, match="human-only"):    # a sign-off line is never written by `new`
         cli.main(["--root", r, "new", "review", "R", "--story", us, "--author", "engineering",
                   "--reviewer", "qa", "--verdict", "pass", "--body", "ok\n\nOperator" + "-Signoff: Nu 2026-09-19"])

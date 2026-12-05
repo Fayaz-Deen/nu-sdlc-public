@@ -90,17 +90,22 @@ def _save(root: Path, rows: list[dict]) -> None:
 
 
 def defer(root: Path, story_id: str, question: str, options: list[str], *, asked_by: str = "agent",
-          date: str | None = None) -> dict:
-    """A new open decision, or the open one that already asks the same question about the same item."""
+          date: str | None = None, paths: list[str] | None = None) -> dict:
+    """A new open decision, or the open one that already asks the same question about the same item.
+    `paths` (the floor's not-quick decision): the sorted paths it asks about; the open one is brought
+    up to date, so the human answers about what is there now."""
     find(root, story_id)
     row = {"id": new_id("decision"), "story": story_id, "question": question, "options": options,
            "asked_by": asked_by, "asked": date or today(), "status": "open", "answer": None,
-           "answered_by": None, "answered": None}
+           "answered_by": None, "answered": None, **({"paths": sorted(paths)} if paths is not None else {})}
     with _locked(root):
         rows = load(root)
         same = next((r for r in rows if r["status"] == "open" and r["story"] == story_id
                      and r["question"].strip() == question.strip()), None)
         if same is not None:
+            if paths is not None and same.get("paths") != sorted(paths):
+                same["paths"] = sorted(paths)
+                _save(root, rows)
             return same
         rows.append(row)
         _save(root, rows)
@@ -130,10 +135,14 @@ def resolve(root: Path, decision_id: str, answer: str, *, by: str | None = None,
     answer goes to the ledger and stays on the row."""
     _, seen = _resolvable(root, decision_id)
     by = human.default_name(root, by)
+    shown = f"; paths: {', '.join(seen['paths'])}" if seen.get("paths") else ""
     nonce = human.authorize(root, "decision-resolve", decision_id, by,
-                            detail=f"answer {decision_id} ({human.show(seen['question'])}) with: {human.show(answer)}")
+                            detail=f"answer {decision_id} ({human.show(seen['question'] + shown, 400)}) with: {human.show(answer)}")
     with _locked(root):
         rows, r = _resolvable(root, decision_id)
+        if r.get("paths") != seen.get("paths"):    # the answer covers the paths the human was shown
+            raise SystemExit(f"{decision_id} now asks about other paths than the ones shown; nothing was answered. "
+                             "List it again and answer what it asks now")
         overturned = {k: r.pop(k, None) for k in _AGENT_ANSWER} if r["status"] != "open" else None
         if overturned:
             r["overturned"] = overturned

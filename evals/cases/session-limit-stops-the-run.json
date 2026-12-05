@@ -34,7 +34,7 @@
     "printf '%s\\n' '{\"story\": \"{story}\", \"tier\": \"autonomous\", \"blast_radius\": [\"calc.py\"], \"rationale\": \"one small change in the sample app\", \"ui_surface\": false, \"surface\": [\"backend\"]}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-session-limit-stops-the-run/tickets/{story}/outputs/nu-architect-output.json\"",
     "{nu} verify floor {story}",
     "{nu} verify run {story}",
-    "{nu} new review 'Add multiply' --story {story} --author Engineering --reviewer QA --verdict pass",
+    "{nu} review request {story} --kind code --by nu-qa-reviewer && {nu} new review 'Add multiply' --story {story} --reviewer nu-code-reviewer --body \"$(printf 'No findings.\\n\\nChecked: calc.py\\n')\"",
     "{nu} transition {story} Verified",
     "{nu} log 11-verification nu-qa-reviewer {story} ok",
     "printf '%s\\n' '{\"story\": \"{story}\", \"acceptance\": [{\"ac\": 1, \"result\": \"pass\"}], \"findings\": [], \"tier_tightening\": null}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-session-limit-stops-the-run/tickets/{story}/outputs/nu-qa-reviewer-output.json\"",

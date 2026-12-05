@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import artifacts, cli, decisions, gate, index, loop, memory, scan, status, verify  # noqa: E402
-from conftest import enroll_if_requested  # noqa: E402
+from conftest import code_review, enroll_if_requested  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 # the guard hook refuses a Bash command holding the sign-off marker, so the tests build it from parts
@@ -49,8 +49,7 @@ def done(root, s):
     move(root, s, "Ready", "In Progress")
     assert verify.run_story(root, artifacts.find(root, s.id))["all_pass"]
     move(root, s, "Verified")
-    artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA",
-                                                        "Verdict": "pass"})
+    code_review(root, s.id)
     move(root, s, "Done")
 
 
@@ -308,9 +307,16 @@ def test_init_writes_the_key_and_a_config_without_it_does_not_require_the_record
     move(root, s, "Ready")
 
 
+
+def older_repository(root):
+    p = root / "nu-sdlc" / "config.json"
+    p.write_text(json.dumps({k: v for k, v in json.loads(p.read_text()).items() if k != "security_review_kind"}))
+
+
 @pytest.mark.parametrize("tier", ["async-review", "hard-gate"])
 def test_ready_needs_a_security_review_on_record(root, tier):
     set_config(root, security_review_required=True)
+    older_repository(root)                                # no security_review_kind: the ledger line counts
     ep = epic(root)
     s = story(root, ep, tier=tier)
     errs = status.transition(root, s.id, "Ready")
@@ -327,6 +333,7 @@ def test_ready_needs_a_security_review_on_record(root, tier):
 @pytest.mark.parametrize("stage", ["05-architecture", "quick", "hotfix"])
 def test_a_record_on_the_epic_covers_its_stories(root, stage):
     set_config(root, security_review_required=True)
+    older_repository(root)                                # no security_review_kind: the ledger line counts
     ep = epic(root)
     s = story(root, ep, tier="async-review")
     memory.log_event(root, stage, "nu-security-architect", ep.id, "ok")

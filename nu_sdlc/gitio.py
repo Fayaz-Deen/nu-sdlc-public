@@ -14,10 +14,12 @@ from pathlib import Path
 OWN_PATHS = ("nu-sdlc/", ".claude/")
 
 
-def run(root: Path, *args: str, timeout: int = 120) -> tuple[int, str, str]:
-    """Return code, stdout and stderr of `git -C <root> <args>`. Never raises on a git error."""
+def run(root: Path, *args: str, timeout: int = 120, input: str | None = None) -> tuple[int, str, str]:
+    """Return code, stdout and stderr of `git -C <root> <args>`, with `input` on stdin. Never raises
+    on a git error."""
     try:
-        r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=timeout,
+                           input=input)
     except (OSError, subprocess.TimeoutExpired) as e:
         return 1, "", str(e)
     return r.returncode, r.stdout, r.stderr
@@ -152,6 +154,13 @@ def measure(root: Path, story, cache: dict | None = None) -> tuple[set[str] | No
     has changed nothing yet."""
     from . import branch, paths as entries, profile      # these import this module
     cache = {} if cache is None else cache
+    memo = cache.setdefault("measured", {})            # one measurement per story and call, whoever asks
+    if (story.id, story.status) not in memo:
+        memo[(story.id, story.status)] = _measure(root, story, cache, branch, entries, profile)
+    return memo[(story.id, story.status)]
+
+
+def _measure(root: Path, story, cache: dict, branch, entries, profile) -> tuple[set[str] | None, str, set[str]]:
     if "starts" not in cache:
         cache["starts"] = branch.recorded_starts(root)
     start = cache["starts"].get(story.id)
@@ -172,6 +181,7 @@ def measure(root: Path, story, cache: dict | None = None) -> tuple[set[str] | No
         return None, f"its start commit is not behind {name}", set()
     merged = is_ancestor(root, tip, f"refs/heads/{base}")
     fork = fork_point(root, f"refs/heads/{base}", tip, start_sha)
+    cache.setdefault("forks", {})[story.id] = (tip, fork)   # the review checks read the story's own commits from it
     if not fork:
         return None, f"no merge base of {base} and {name} (a shallow clone?)", set()
     raw = out(root, "diff", "-z", "--name-status", "-M", fork, tip)

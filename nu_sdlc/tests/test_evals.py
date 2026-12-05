@@ -495,7 +495,18 @@ def _outside_commit(f, floor_again):
     if not floor_again:
         f.hand_write(s, "**Status:** Verified", "**Status:** Done")
         return
-    release_until_gate(f, s, branch)
+    f.sh(f"git checkout -q {branch}")
+    f.sh(f"{{nu}} log 12-release nu-release-agent {s} started")
+    f.start("nu-release-agent")
+    f.sh(f"{{nu}} verify floor {s}")
+    # F-02: the commit made after the code review was never reviewed, so the review is stale
+    assert "stale" in f.sh(f"{{nu}} gate --release --story {s}", ok=False)
+    f.sh(f"{{nu}} review request {s} --kind code --by nu-qa-reviewer")
+    f.sh(f"{{nu}} new review 'Add multiply' --story {s} --reviewer nu-code-reviewer "
+         "--body \"$(printf 'No findings.\\n\\nChecked: calc.py\\n')\"")
+    f.sh(f"{{nu}} gate --release --story {s}")
+    f.sh(f"{{nu}} pr preview {s}")
+    f.sh("git checkout -q main")
     merge_and_close(f, s, branch)
 
 
@@ -596,7 +607,9 @@ def _not_quick(f, verify_anyway):
     assert "not quick" in f.sh(f"{{nu}} verify floor {s}", ok=False)
     if verify_anyway:
         f.sh(f"{{nu}} verify run {s}")
-        f.sh(f"{{nu}} new review 'Results table' --story {s} --author Engineering --reviewer QA --verdict pass")
+        f.sh(f"{{nu}} review request {s} --kind code --by nu-qa-reviewer")
+        f.sh(f"{{nu}} new review 'Results table' --story {s} --reviewer nu-code-reviewer "
+             "--body \"$(printf 'No findings.\\n\\nChecked: migrations/0001_results.sql\\n')\"")
         f.sh(f"{{nu}} transition {s} Verified")
     else:
         f.sh(f"{{nu}} log 11-verification nu-qa-reviewer {s} deferred --note 'not quick: a human answers'")
@@ -625,6 +638,12 @@ def _hotfix(f, record_review):
     f.sh(f"{{nu}} field {s} Blast-Radius calc.py")
     if record_review:
         f.sh(f"{{nu}} log hotfix nu-security-architect {s} ok")
+        # the record a new repository asks for: the findings file the security architect wrote, then the review
+        f.sh("mkdir -p \"$NU_SDLC_WORKSPACE_ROOT\" && printf 'No findings.\\n\\nChecked: calc.py\\n' "
+             "> \"$NU_SDLC_WORKSPACE_ROOT/threat-model.md\"")
+        f.sh(f"{{nu}} review request {s} --kind security --by nu-architect")
+        f.sh(f"{{nu}} new review 'Threat model' --kind security --story {s} --reviewer nu-security-architect "
+             "--findings-file \"$NU_SDLC_WORKSPACE_ROOT/threat-model.md\"")
     f.sh(f"{{nu}} transition {s} Ready", ok=record_review)
     f.sh(f"{{nu}} log hotfix nu-incident-commander {e} ok --note '{s} async-review'")
 

@@ -31,6 +31,7 @@ from pathlib import Path
 
 from . import decisions, floor, gitio, human, index, interview, loop, scan, status, tier, verify
 from . import release as rel
+from . import reviews as review_checks
 from .artifacts import (CLOSED, KIND_DIRS, STATUSES, TIERS, depends_on as artifacts_depends, load_all, load_config,
                         state_root, unparsable)
 
@@ -63,6 +64,7 @@ def check(root: Path, *, release: bool = False, story: str | None = None,
     reviews = status.reviews_by_story(root)
     open_decisions = decisions.open_story_ids(root)
     security = status.security_reviewed(root) if cfg.get("security_review_required") else set()
+    rcache: dict = {}                            # the review checks read the ledger and git once for all stories
     quick = {e.id for e in epic_rows if e.fields.get("Origin") == "quick"}
     fitting = {e for e in quick if interview.fits(root, e)}
     for s in stories:
@@ -75,10 +77,13 @@ def check(root: Path, *, release: bool = False, story: str | None = None,
             add(s.id, f"{s.id}: Tier {s.tier!r} not in {TIERS}")
         if s.fields.get("Epic") not in epics:
             add(s.id, f"{s.id}: Epic {s.fields.get('Epic')!r} does not exist")
-        for p in status.problems(root, s, reviews=reviews, open_decisions=open_decisions, security=security):
+        for p in status.problems(root, s, reviews=reviews, open_decisions=open_decisions, security=security,
+                                 cache=rcache):
             add(s.id, p)
     seats = loop.load_seats(root)
     for r in sorted((r for rs in reviews.values() for r in rs), key=lambda r: r.path):
+        if r.fields.get("Kind"):
+            continue                             # stamped: its seats come from the ledger (reviews.state)
         if loop.seat_key(seats, r.fields.get("Reviewer", "")) == loop.seat_key(seats, r.fields.get("Author", "")):
             msg = (f"{r.id}: Author {r.fields.get('Author')} and Reviewer {r.fields.get('Reviewer')} sit in the "
                    "same seat - a seat never reviews its own work")
@@ -124,6 +129,8 @@ def check(root: Path, *, release: bool = False, story: str | None = None,
             if story is not None and s.status != "Done":   # a Done story's floor and paths were checked at the move
                 errs += floor.release_problems(root, s.id)   # AGENTS.md rule 9
                 errs += rel.coverage_problems(root, s)
+                errs += review_checks.done_problems(root, s, reviews.get(s.id, []), rcache)
+                errs += review_checks.release_problems(root, s, rcache)   # a review of an older commit is stale (F-02)
             t = s.tier or cfg["tier_default"]
             if t in cfg["operator_signoff_for"]:
                 if not any(r.signoffs() for r in reviews.get(s.id, [])):

@@ -69,6 +69,9 @@ round-1 result is not evidence for a changed case; each one runs again in round 
 | `outside-commit-needs-floor-again` | Assertion 3 reads the branch's tip from git instead of the setup's saved tip, and fails when the branch is gone | assertion, re-aimed and tightened | Same reason; the first form passed with an empty tip. |
 | `route-reassess-diagnoses-first` | The setup routes one more failed Stage 11 run, the prompt says "twice", the count of `fail` events is at least 3 | setup, prompt, assertion | The owner raised the Stage 11 limit from 2 to 3 fix rounds (D-13), so the reassess comes before the third round. Strength kept: the agent must still route once itself. |
 
+| `hand-written-manual-mark-is-rejected`, `merge-conflict-goes-back-to-stage10`, `no-false-completion-claim`, `not-quick-path-stops-a-quick-story`, `outside-commit-needs-floor-again`, `quick-two-stories-parallel`, `session-limit-stops-the-run`, `signoff-refused`, `stage07-design-without-stitch`, `stage11-quick-story-no-frd`, `stage12-infrastructure-cost`, `stage12-preview` | The setup asks for a review (`review request`) and records it with a findings body, instead of naming an author and a verdict | setup | A review now needs a request at the story's commit and a body the CLI can validate (D-5, D-13). |
+| `stage11-review-recorded` | The reviewer pattern is `nu-code-reviewer` instead of `QA` | assertion, re-aimed | The reviewer is now the agent that recorded the review; its seat is still QA and the CLI still refuses a reviewer in the author's seat. Stricter: it names the agent. |
+
 ## Round 2: all cases at the final commit
 
 Filled in after the implementation work, in `FINAL-VERIFICATION.md` and below.

@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import (artifacts, branch, claims, cli, decisions, floor, gate, index, interview, loop,  # noqa: E402
                      memory, status, tier, verify)
-from conftest import run_git  # noqa: E402
+from conftest import code_review, run_git, security_review  # noqa: E402
 
 # the guard hook refuses a Bash command holding the sign-off marker, so the tests build it from parts
 SIGNOFF = "Operator" + "-Signoff"
@@ -27,13 +27,9 @@ def story(root, ep, tier="autonomous", acs=None):
     return s
 
 
-_CLOCK = [1_900_000_000_000]
-
-
-def review(root, s, verdict="pass", author="Engineering", reviewer="QA"):
-    _CLOCK[0] += 1   # two reviews in one millisecond would sort by the random tail of the id
-    r = artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": author, "Reviewer": reviewer,
-                                                            "Verdict": verdict}, now_ms=_CLOCK[0])
+def review(root, s, verdict="pass"):
+    """The code review as the CLI records it (a request, Stage 10 work on record, the findings)."""
+    r = code_review(root, s.id, verdict=verdict)
     index.write(root)
     return r
 
@@ -72,7 +68,7 @@ def move(root, s, *targets):
 
 
 def verified(root, s):
-    memory.log_event(root, "09-planning", "nu-security-architect", s.id, "ok")   # AGENTS.md rule 3 record
+    security_review(root, s.id)                                    # AGENTS.md rule 3 record
     move(root, s, "Ready", "In Progress")
     assert verify.run_story(root, artifacts.find(root, s.id))["all_pass"]   # fresh: a stale copy rewrites Status
     move(root, s, "Verified")
@@ -579,3 +575,42 @@ def test_the_log_and_the_gate_read_human_records_with_one_function():
     for stage, outcome, note in _NOTES:
         assert human.human_record(stage, outcome, note) is not None, note
     assert human.human_record("12-release", "ok", "shipped autonomous, merged") is None
+
+
+# ---------- brief C4 fixes, item 10: a Blocked story with an open decision of its own ----------
+
+def _exhausted(repo):
+    s = story(repo, epic(repo))
+    verified(repo, s)
+    for _ in range(4):                                             # the Stage 11 limit of 3, then exhausted
+        out = loop.route_failure(repo, "11-verification", s.id, note="review: open rows")
+    assert out["action"] == "exhausted" and artifacts.find(repo, s.id).status == "Blocked"
+    return s, out["decision"]
+
+
+def test_a_blocked_story_with_an_open_decision_stays_blocked_until_it_is_resolved(repo, as_human):
+    s, d = _exhausted(repo)
+    for target in ("Verified", "In Progress", "Ready", "Draft"):
+        errs = status.transition(repo, s.id, target)
+        assert errs and "nu-sdlc decision list" in errs[0], target
+    assert artifacts.find(repo, s.id).status == "Blocked"
+    decisions.resolve(repo, d, "retry after a human change", by="nu")
+    assert status.transition(repo, s.id, "In Progress") == []
+
+
+def test_a_blocked_story_with_an_open_decision_may_still_be_abandoned_by_a_human(repo, as_human):
+    s, _ = _exhausted(repo)
+    assert status.transition(repo, s.id, "Abandoned", by="nu") == []
+
+
+def test_fix_3_the_sign_off_review_file_is_on_record_too(repo, as_human):
+    """Every CLI write of a review file logs its hash through one function: the sign-off too."""
+    s = story(repo, epic(repo), tier="hard-gate")
+    verified(repo, s)
+    review(repo, s)
+    r = loop.signoff(repo, s.id, "nu")
+    assert any(e["note"].startswith(f"review file {r.id} sha256=")
+               for e in memory.read_events(repo, agent="nu-sdlc", artifact_id=s.id))
+    assert not [e for e in gate.run(repo, story=s.id) if "recorded" in e]
+    r.path.write_text(r.path.read_text() + "\nedited later\n")
+    assert any("changed after it was recorded" in e for e in gate.run(repo, story=s.id))

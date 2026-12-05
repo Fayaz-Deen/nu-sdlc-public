@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import artifacts, cli, decisions, index, loop, memory, status, verify  # noqa: E402
-from conftest import enroll_if_requested  # noqa: E402
+from conftest import code_review, enroll_if_requested, security_review  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -62,7 +62,7 @@ def test_next_skips_done_and_stops_when_all_done(root, epic):
     s = story(root, epic)
     status.transition(root, s.id, "Ready"); status.transition(root, s.id, "In Progress")
     cli.main(["--root", str(root), "verify", "run", s.id])
-    artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"})
+    code_review(root, s.id)
     assert status.transition(root, s.id, "Verified") == []
     assert status.transition(root, s.id, "Done") == []
     assert nxt(root)[0] == loop.EXIT_ALL_DONE
@@ -94,10 +94,10 @@ def test_next_respects_depends_on(root, epic):
 
 def test_next_hard_gate_verified_awaits_signoff_then_proceeds(root, epic, as_human):
     s = story(root, epic, tier="hard-gate")
-    memory.log_event(root, "09-planning", "nu-security-architect", s.id, "ok")   # AGENTS.md rule 3 record
+    security_review(root, s.id)                                                   # AGENTS.md rule 3 record
     status.transition(root, s.id, "Ready"); status.transition(root, s.id, "In Progress")
     cli.main(["--root", str(root), "verify", "run", s.id])
-    artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"})
+    code_review(root, s.id)
     assert status.transition(root, s.id, "Verified") == []
     rc, out = nxt(root)
     assert rc == loop.EXIT_AWAITING_HUMAN and "signoff" in out["stories"][0]["why"]
@@ -281,7 +281,7 @@ def test_release_gate_scoped_to_one_story(root, epic, git):
     b = story(root, epic, "B", tier="hard-gate")                    # unsigned, Draft
     status.transition(root, a.id, "Ready"); status.transition(root, a.id, "In Progress")
     cli.main(["--root", str(root), "verify", "run", a.id])
-    artifacts.new_artifact(root, "review", "r", fields={"Story": a.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"})
+    code_review(root, a.id)
     assert status.transition(root, a.id, "Verified") == []
     index.write(root)
     assert any("Operator-Signoff" in e for e in gate.run(root, release=True))      # repo-wide: B blocks
@@ -315,7 +315,7 @@ def test_next_resume_at_by_status_and_ledger(root, epic):
     out = nxt(root)[1]
     assert out["resume_at"] == "11-verification" and out["last_event"]["outcome"] == "fail"
     cli.main(["--root", str(root), "verify", "run", s.id])
-    artifacts.new_artifact(root, "review", "r", fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"})
+    code_review(root, s.id)
     assert status.transition(root, s.id, "Verified") == []
     assert nxt(root)[1]["resume_at"] == "12-release"
 

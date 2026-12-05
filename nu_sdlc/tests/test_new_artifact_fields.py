@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from nu_sdlc import artifacts, cli, gate, index, status  # noqa: E402
+from nu_sdlc import artifacts, branch, cli, gate, index, memory, status  # noqa: E402
 
 # the guard hook refuses a Bash command holding the sign-off marker, so the tests build it from parts
 SIGNOFF = "Operator" + "-Signoff"
@@ -115,10 +115,20 @@ def test_a_normal_story_and_epic_are_unchanged(repo):
     assert not [e for e in gate.run(repo) if s.id in e]
 
 
-def test_a_review_with_a_multi_line_body_is_still_allowed(repo):
+def test_a_review_with_a_multi_line_body_is_still_allowed(repo, git):
     ep = _epic(repo)
-    s = artifacts.new_artifact(repo, "story", "S", fields={"Epic": ep.id}, acs=[("a", "manual")])
-    assert _new(repo, "review", "r", "--story", s.id, "--author", "Engineering", "--reviewer", "QA",
+    s = artifacts.new_artifact(repo, "story", "S", fields={"Epic": ep.id, "Tier": "autonomous"}, acs=[("a", "manual")])
+    # a review is of a change: the story's branch holds src/a.py, Stage 10 work is on record, a request is open
+    assert status.transition(repo, s.id, "Ready") == []
+    branch.start(repo, s.id)
+    assert status.transition(repo, s.id, "In Progress") == []
+    (repo / "src").mkdir()
+    (repo / "src" / "a.py").write_text("A = 1\n")
+    git(repo, "add", "src/a.py")
+    git(repo, "commit", "-q", "-m", "a")
+    memory.log_event(repo, "10-implementation", "nu-backend-engineer", s.id, "ok")
+    assert cli.main(["--root", str(repo), "review", "request", s.id, "--kind", "code", "--by", "nu-qa-reviewer"]) == 0
+    assert _new(repo, "review", "r", "--story", s.id, "--author", "Engineering", "--reviewer", "nu-code-reviewer",
                 "--verdict", "pass", "--body", "Checked: src/a.py\n\nNo findings.") == 0
     r = artifacts.load_all(repo, "review")[0]
     assert r.fields["Verdict"] == "pass" and "No findings." in r.text

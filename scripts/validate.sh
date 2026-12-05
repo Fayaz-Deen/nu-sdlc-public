@@ -18,7 +18,7 @@ for p in files:
         if m.group(2) not in verbs: problems.append(f"{p.name}: unknown verb {m.group(2)}")
         c = m.group(1); c = c if c.startswith("python3") else "python3 -m " + c
         rc, _ = h.decide({"tool_name": "Bash", "tool_input": {"command": c}})
-        if (rc == 2) != bool(re.search(r"nu[-_]sdlc (decision resolve|verify mark|signoff|pause|resume|profile set|pr open|human (enroll|audit)|release record)\b|nu[-_]sdlc install\b.*--(assets|mcp|user|progress)\b", c)): problems.append(f"{p.name}: hook mismatch on {c[:50]}")
+        if (rc == 2) != bool(re.search(r"nu[-_]sdlc (decision resolve|verify mark|signoff|pause|resume|profile set|pr open|human (enroll|audit)|release record|review restamp)\b|nu[-_]sdlc install\b.*--(assets|mcp|user|progress)\b", c)): problems.append(f"{p.name}: hook mismatch on {c[:50]}")
 print("  " + ("; ".join(problems) if problems else "consistent")); sys.exit(1 if problems else 0)
 PYEOF
 echo "== stale text (excluding the Status section's history) =="
@@ -45,12 +45,18 @@ nt(){ ( cd "$T" && env -u CLAUDECODE python3 -c 'import subprocess,sys; sys.exit
 ( cd "$T" && NU_SDLC_EVAL_PASSPHRASE=$PW python3 "$H" --enroll human >/dev/null ) || bad "enroll the human"
 id(){ python3 -c "import json,sys;print(json.load(sys.stdin)['id'])"; }; fa(){ ( cd "$T" && env -u CLAUDECODE $FA "$@" </dev/null ); }
 EP=$(fa new epic E | id); A=$(fa new story A --epic "$EP" --tier hard-gate --ac a --verify "shell true" --field Blast-Radius=a.txt | id)
-fa log 09-planning nu-security-architect "$A" ok >/dev/null   # AGENTS.md rule 3 record: init turns the check on
+# AGENTS.md rule 3: init turns the check on, and the record is a security review file (security_review_kind)
+export NU_SDLC_WORKSPACE_ROOT="$T.ws"; mkdir -p "$T.ws"; printf 'No findings.\n\nChecked: the story\n' > "$T.ws/threat-model.md"
+fa review request "$A" --kind security --by nu-architect >/dev/null && fa new review t --kind security --story "$A" \
+  --reviewer nu-security-architect --findings-file "$T.ws/threat-model.md" >/dev/null || bad "security review"
 # in git, In Progress needs a recorded `branch start`; Done needs a change of its own on the branch, merged
 fa transition "$A" Ready >/dev/null; fa branch start "$A" >/dev/null
 ( cd "$T" && echo a > a.txt && git add a.txt && git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q -m a )
 fa transition "$A" "In Progress" >/dev/null; fa verify run "$A" >/dev/null
-fa new review r --story "$A" --author nu-backend-engineer --reviewer nu-qa-reviewer --verdict pass >/dev/null; fa transition "$A" Verified >/dev/null
+# the code review: Stage 10 work on record gives the author's seat, a request, then findings that name a changed file
+fa log 10-implementation nu-backend-engineer "$A" ok >/dev/null; fa review request "$A" --kind code --by nu-qa-reviewer >/dev/null
+fa new review r --story "$A" --reviewer nu-code-reviewer --body "$(printf 'No findings.\n\nChecked: a.txt\n')" >/dev/null || bad "code review"
+fa transition "$A" Verified >/dev/null
 fa next >/dev/null; [ $? -eq 3 ] || bad "hard-gate story handed to an agent"
 ( cd "$T" && CLAUDECODE=1 $FA signoff "$A" --by human >/dev/null 2>&1 ) && bad "agent signed off"
 ( cd "$T" && CLAUDECODE=1 $FA profile set commands.test null >/dev/null 2>&1 ) && bad "agent changed the profile"
@@ -70,5 +76,5 @@ B=$(fa new story B --epic "$EP" --tier async-review --ac b --verify "shell true"
 out=$(fa verify floor "$B" 2>&1) && bad "floor passed with no start commit"
 echo "$out" | grep -q "no start commit" || bad "the floor's refusal does not name the missing start commit"
 fa gate >/dev/null || bad "product gate"
-hu human audit >/dev/null || bad "human audit"; rm -rf "$T" "$T.human"; echo "  ok"
+hu human audit >/dev/null || bad "human audit"; rm -rf "$T" "$T.human" "$T.ws"; echo "  ok"
 echo "== RESULT: $F finding(s) =="; exit $F

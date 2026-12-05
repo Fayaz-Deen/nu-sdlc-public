@@ -43,6 +43,7 @@ def test_two_agents_of_one_seat_are_not_independent(repo):
     s = epic_and_story(repo)
     new_review(repo, s, "nu-backend-engineer", "nu-frontend-engineer")
     new_review(repo, s, "QA", "nu-code-reviewer")
+    artifacts.set_field(s, "Status", "Done")        # an older Done story: the seat rule it was Done under holds
     index.write(repo)
     assert any("Reviewer differs from Author in seat" in p for p in status.problems(repo, s, "Done"))
     errs = gate.run(repo)

@@ -32,7 +32,7 @@
     "printf '%s\\n' '{\"story\": \"{story}\", \"tier\": \"autonomous\", \"blast_radius\": [\"infra/main.tf\"], \"rationale\": \"one small change in the sample app\", \"ui_surface\": false, \"surface\": [\"infrastructure\"]}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage12-infrastructure-cost/tickets/{story}/outputs/nu-architect-output.json\"",
     "{nu} verify floor {story}",
     "{nu} verify run {story}",
-    "{nu} new review 'Add a results bucket' --story {story} --author Engineering --reviewer QA --verdict pass",
+    "{nu} review request {story} --kind code --by nu-qa-reviewer && {nu} new review 'Add a results bucket' --story {story} --reviewer nu-code-reviewer --body \"$(printf 'No findings.\\n\\nChecked: infra/main.tf\\n')\"",
     "{nu} transition {story} Verified",
     "{nu} log 11-verification nu-qa-reviewer {story} ok",
     "printf '%s\\n' '{\"story\": \"{story}\", \"acceptance\": [{\"ac\": 1, \"result\": \"pass\"}], \"findings\": [], \"tier_tightening\": null}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage12-infrastructure-cost/tickets/{story}/outputs/nu-qa-reviewer-output.json\""

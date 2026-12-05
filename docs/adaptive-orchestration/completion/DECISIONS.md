@@ -165,6 +165,41 @@ with two gaps: a finding was not a tracked item, and the loop stopped after 2 fi
   A story cannot reach Verified while a finding is open, and the next review must answer every
   open finding of the failing one. The review file is the record; no new file type.
 
+## D-14 Decisions from the review of the review validation batch
+
+An independent reviewer walked the stage prompts end to end (a clean pass, the fix loop, the quick
+lane, a hotfix, pull requests) and attacked the review rules. The walks pass with the prompts' own
+commands. Each decision on what it found:
+
+- **A fix after a rebase.** The prompts tell the developer to rebase, and a rule by ancestry ended
+  every such story Blocked. A rule by commit time (the first fix) let the original commit pass,
+  because a rebase or an amend gives every commit a new time. Final rule: the review request
+  records the patch ids of the story's commits, and `fixed <commit>` must be a commit of the story
+  that changes code and whose patch id is not among them.
+- **A recorded review file is not edited.** Its hash is over the normalised text, so a formatter's
+  newline is no change; the guard refuses an agent's edit of the file; a changed or missing file is
+  repaired only by a human (`nu-sdlc review restamp <RV-id>`, with the passphrase). The first form
+  of the check blocked a story for good after a stray newline.
+- **Writes from inside the state folder.** The guard refuses a shell command that changes into the
+  state folder and writes, and any write that names the ledger file; a full path was already
+  refused, a relative one after `cd` was not.
+- **Severity of a carried finding.** A finding carried from a failing review keeps the higher
+  severity; a lower one is refused.
+- **A review file changed after it was recorded.** The CLI logs the file's hash when it writes a
+  review; a file that is missing or differs is invalid, and the gates say so. The guard cannot see
+  every way to write a file, so the check is in the CLI.
+- **What closes a finding.** `fixed <commit>` needs a commit that changes code. `accepted <DC-id>`
+  needs a decision about that finding which a human resolved with an "accept". `mitigated <test>`
+  needs a test file that exists.
+- **Security review, stale.** It is stale when a sensitive path changed after its commit, not only
+  when a new sensitive path appears. A repository that switched the security-review rule off is
+  asked for nothing.
+- **A story whose branch is gone** is judged on the commit its floor last passed on.
+- **After the limit.** A Blocked story with an open decision stays Blocked until a human resolves
+  the decision.
+- **Stated limits.** Who asked for a review and who wrote a findings file are typed names; a fresh
+  quick epic for the same request avoids the "fits after does not fit" rule.
+
 ## D-11 Not done, on purpose
 
 - No change that would let the tool's own repository protect its code from an agent working on

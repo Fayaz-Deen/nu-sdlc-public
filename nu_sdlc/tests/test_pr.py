@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import artifacts, branch, cli, floor, gate, index, loop, memory, pr, profile, status, verify  # noqa: E402
-from conftest import run_git  # noqa: E402
+from conftest import code_review, run_git  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("as_human")
 PR_URL = "https://github.com/example/app/pull/7"
@@ -42,7 +42,7 @@ def verified(repo):
         assert status.transition(repo, s.id, target) == []
     assert cli.main(["--root", str(repo), "verify", "run", s.id]) == 0
     assert floor.run(repo, s.id)["ok"]
-    artifacts.new_artifact(repo, "review", "r", fields={"Story": s.id, "Author": "Engineering", "Reviewer": "QA", "Verdict": "pass"})
+    code_review(repo, s.id)
     assert status.transition(repo, s.id, "Verified") == []
     index.write(repo)
     assert gate.run(repo, release=True, story=s.id) == []

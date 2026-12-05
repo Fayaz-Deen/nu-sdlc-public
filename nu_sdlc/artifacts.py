@@ -31,7 +31,7 @@ QUICK_STORY_CAP = 3
 
 _H1 = re.compile(r"^#\s+(?P<id>[A-Z]{2}-[0-9A-Z]{12}):\s*(?P<title>.+?)\s*$", re.M)
 # [ \t], not \s: an empty value must not read the next line as its value
-_FIELD = re.compile(r"^>[ \t]*\*\*(?P<k>[A-Za-z-]+):\*\*[ \t]*(?P<v>.*?)[ \t]*$", re.M)
+_FIELD = re.compile(r"^>[ \t]*\*\*(?P<k>[A-Za-z][A-Za-z0-9-]*):\*\*[ \t]*(?P<v>.*?)[ \t]*$", re.M)
 _AC = re.compile(
     r"^- \*\*AC(?P<n>\d+):\*\*\s*(?P<text>.+?)\n"
     r"(?:  - \*\*Verify:\*\*\s*(?P<verify>.*?)\n)?"
@@ -402,10 +402,12 @@ def new_artifact(root: Path, kind: str, title: str, *, fields: dict[str, str] | 
     elif kind == "epic":
         fields["Status"] = "Draft"
     elif kind == "review":
-        for k in ("Story", "Author", "Reviewer", "Verdict"):
+        # a stamped review of an epic's design (reviews.record) names its Epic instead of a Story
+        subject = "Epic" if "Kind" in fields and "Epic" in fields else "Story"
+        for k in (subject, "Author", "Reviewer", "Verdict"):
             if k not in fields:
                 raise SystemExit(f"a review needs --{k.lower()}")
-        find(root, fields["Story"])
+        find(root, fields[subject])
     fields["Created"] = date
     fields.setdefault("Created-by", "nu-sdlc new")
 
@@ -436,7 +438,7 @@ def new_artifact(root: Path, kind: str, title: str, *, fields: dict[str, str] | 
         raise SystemExit(f"refused: {what} of this {kind} reads back differently from what was given. A new {kind} "
                          "starts as Draft with every criterion pending; Status, Verify, Verified and sign-off lines and "
                          "header fields come only from the options of `nu-sdlc new` and the CLI")
-    if kind == "review" and not signoff_auth:
+    if kind == "review" and not signoff_auth and "Kind" not in fields:   # reviews.record judges a stamped one
         _require_seats(root, fields["Author"], fields["Reviewer"])
     d.mkdir(parents=True, exist_ok=True)
     _write(p, text)

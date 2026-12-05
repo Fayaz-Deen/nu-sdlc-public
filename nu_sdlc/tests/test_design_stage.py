@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import artifacts, cli, interview, loop, memory, status  # noqa: E402
 from nu_sdlc.scan import _parse_frontmatter  # noqa: E402
+from conftest import security_review  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 SKILLS = REPO / "skills" / "enterprise-skills"
@@ -115,7 +116,7 @@ def test_next_hands_a_quick_story_to_10_and_follows_stage_07_once_it_starts(root
     """No CLI change: the prompt enters Stage 07; `next` resumes inside it and then goes on to 10."""
     s = artifacts.new_artifact(root, "story", "Page", fields={"Epic": epic.id, "Tier": "async-review"},
                                acs=[("When x, the system shall y", "shell true")])
-    memory.log_event(root, "quick", "nu-security-architect", s.id, "ok")   # AGENTS.md rule 3 record
+    security_review(root, s.id)                                            # AGENTS.md rule 3 record
     memory.log_event(root, "quick", "nu-architect", s.id, "ok", note="tier set")
     status.transition(root, s.id, "Ready")
     assert loop.next_story(root)[1]["resume_at"] == "10-implementation"

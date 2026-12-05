@@ -54,13 +54,43 @@ back to `nu-developer` (Stage 10) for the failing ACs only, then re-run `verify 
 `reassess` → `nu-code-reviewer` diagnoses first, as for the floor, then `nu-developer` gets its
 findings; `exhausted` → Blocked, back to `nu-sdlc next`.
 
-On PASS: the independent review — a seat other than the author. `nu-qa-reviewer` invokes
-`nu-code-reviewer` and names the test files this stage added or changed (`stage11_test_files`), so
-they are not held against the blast radius. It reads the diff and records exactly one review:
-`nu-sdlc new review "<title>" --story <US-id> --author Engineering --reviewer QA --verdict pass`
-(`--verdict fail` routes exactly like a verify FAIL). `--author` and `--reviewer` name a seat or an
-agent of a seat; the CLI judges independence by seat. After a `fail` review the fix needs a new
-`pass` review: Done needs an independent review with `Verdict: pass`, and the latest independent
-review must not be a fail. A sign-off review does not count as the independent review. If a commit was made after the floor ran, run
+On PASS: the independent review, by a seat other than the author's. `nu-qa-reviewer` asks for it:
+`nu-sdlc review request <US-id> --kind code --by nu-qa-reviewer` (the CLI records the story's tip
+and the paths it changed). Then it invokes `nu-code-reviewer` and names the test files this stage
+added or changed (`stage11_test_files`), so they are not held against the blast radius. It reads the
+diff and records exactly one review:
+`nu-sdlc new review "<title>" --story <US-id> --reviewer nu-code-reviewer --body "<findings>"`.
+The findings are a table, one row per finding: `| Finding | Severity | Disposition |`, Severity
+`critical`, `high`, `medium` or `low`, Disposition `open`, `fixed <commit>` or `accepted <DC-id>`.
+With nothing found the body says `No findings.` instead. Either way one `Checked: <paths>` line
+names the files it read, at least one of them a file the story changed. The author's seat comes
+from the ledger (the agents that logged Stage 10 work on the story); a reviewer in any of those
+seats is refused. The CLI sets the verdict: any `open` row makes it `fail` (`--verdict fail` may
+only make it stricter), and a `fail` review routes exactly like a verify FAIL. A story that is
+already Verified (a new review asked for at Stage 12) goes back first:
+`nu-sdlc transition <US-id> "In Progress"`, because the gate refuses a Verified story with an open
+finding, and with it a commit of the fix.
+
+The fix loop: QA writes findings as rows of the review's findings table; `nu-developer` fixes only
+the open rows and names the commit of each fix; QA checks each row again in the next review. That
+review lists every row the failing review left open, at its severity or higher, each with
+`fixed <commit>` (one of the story's own commits that changes code and is a new change: a rebased
+or reworded copy of the reviewed work does not count), `accepted <DC-id>` or still `open`; a row it
+leaves out stays open. To accept a finding instead of fixing it, a human decides:
+`nu-sdlc decision defer <US-id> "<the finding's text>" --option "accept the risk" --option "fix it"`;
+only a human's answer `accept the risk` lets a row say `accepted <DC-id>`. After a `fail` review the fix needs a new `pass`
+review. Verified and Done are refused while the latest code
+review has an open finding, and `nu-sdlc status` shows the count of open findings per story. A
+commit after the review makes it stale for Done; Stage 12 then asks for a new review. A sign-off
+review does not count as the independent review.
+
+A hard-gate story, or one whose floor logged `sensitive paths: ...`, needs for Done a story-level
+security review whose `Scope-Paths` hold those paths (in a repository whose `config.json` has
+`security_review_kind: "review"`). `nu-qa-reviewer` returns `needs a security review`; the main session invokes `nu-security-architect`, which writes the findings file, then invokes `nu-qa-reviewer` again for step 8 only, and `nu-qa-reviewer` records the review; steps 2 to 7 are not run again. `nu-security-architect` has no Bash: it writes its findings
+file with the Write tool, and `nu-qa-reviewer` records the review:
+`nu-sdlc review request <US-id> --kind security --by nu-qa-reviewer`, then
+`nu-sdlc new review "<title>" --kind security --story <US-id> --reviewer nu-security-architect --findings-file <path>`.
+
+If a commit was made after the floor ran, run
 `nu-sdlc verify floor <US-id>` again. Then **`nu-sdlc transition <US-id> Verified`**,
 `nu-sdlc log 11-verification nu-qa-reviewer <US-id> ok`, proceed to Stage 12.

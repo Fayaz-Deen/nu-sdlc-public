@@ -267,3 +267,62 @@ def test_a_hand_written_decision_or_ledger_mark_fails_the_gate(repo, as_human):
     assert any(d["id"] in e and "no human authorization" in e for e in errs)
     assert any(s.id in e and "no human authorization" in e for e in errs)
     assert json.loads(p.read_text().splitlines()[0])["status"] == "resolved"
+
+
+# ---------- brief C4 fixes 2, item 4: a shell write into the state folder by a relative path ----------
+
+ST = "nu" + "-sdlc"
+LG = "." + "ledger"
+CJ = "con" + "fig.json"
+
+
+@pytest.mark.parametrize("cmd", [
+    f"cd {ST}/{LG} && echo '{{}}' >> events.jsonl",
+    f"cd {ST} && sed -i '' 's/true/false/' {CJ}",
+    f"cd {ST} && python3 -c \"open('{CJ}','w').write('{{}}')\"",
+    f"cd {ST}/reviews && sed -i '' 's/open/fixed abc1234/' RV-X-r.md",
+    f"cd {ST} && cp /tmp/c {CJ}",
+    f"cd {ST} && jq '.x=1' {CJ} > c2 && mv c2 {CJ}",
+    f"pushd {ST} && touch x",
+    f"(cd {ST} && rm -f x)",
+    f"git -C {ST} add .",
+    "cp /tmp/e events.jsonl",
+    "python3 /tmp/x.py >> events.jsonl",
+])
+def test_a_shell_write_from_inside_the_state_folder_is_refused(repo, cmd):
+    rc, _ = verdict("Bash", {"command": cmd}, cwd=str(repo))
+    assert rc == 2, cmd
+
+
+def test_a_shell_write_whose_working_folder_is_the_state_folder_is_refused(repo):
+    rc, _ = verdict("Bash", {"command": "echo x > foo"}, cwd=str(repo / ST))
+    assert rc == 2
+    assert verdict("Bash", {"command": "ls && cat " + CJ}, cwd=str(repo / ST)) == (0, "")
+
+
+@pytest.mark.parametrize("cmd", [
+    f"cd {ST}/{LG} && echo x >> e*.jsonl; {M} status",                # a CLI call later in the command
+    f"cd {ST} && echo x >> reviews/RV-X-r.md; python3 -m nu_sdlc status",
+    f"D={ST}; cd $D && echo x > reviews/RV-X-r.md; {M} status",       # the folder named by a variable
+    f"bash -c 'cd {ST} && echo x > reviews/RV-X-r.md'",
+    f"sh -c \"cd {ST}; echo x > reviews/RV-X-r.md\"",
+    f"env -C {ST} sh -c 'echo x > reviews/RV-X-r.md'",
+    f"cd {ST} && {M} status > reviews/RV-X-r.md",                     # the CLI call itself writes there
+])
+def test_a_state_folder_write_hidden_by_a_cli_call_a_variable_or_a_shell_is_refused(repo, cmd):
+    rc, _ = verdict("Bash", {"command": cmd}, cwd=str(repo))
+    assert rc == 2, cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    f"cd {ST} && ls",
+    f"cd {ST} && cat {CJ}",
+    f"cd {ST} && grep x {LG}/events.jsonl",
+    f"cd {ST} && {M} status",
+    f"cd {ST} && {M} status 2>/dev/null",
+    f"cd {ST} && {M} status 2>&1 | head -5",
+    f"sed -i '' 's/a/b/' {CJ}",                              # a product repo's own config.json
+    "echo x >> notes.txt",
+])
+def test_reads_inside_the_state_folder_and_writes_outside_it_still_pass(repo, cmd):
+    assert verdict("Bash", {"command": cmd}, cwd=str(repo)) == (0, ""), cmd

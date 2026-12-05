@@ -36,6 +36,12 @@ change scope, a business rule or a shared contract is **deferred** by `nu-develo
 `nu-sdlc decision defer <US-id> "<question>" --option a --option b`. Work continues on what does not
 depend on it.
 
+The Stage 11 code review's author seats come from the Stage 10 events on record (this stage's own
+`started` and `ok` lines), and a reviewer in one of those seats is refused. On a return from a failing
+Stage 11 code review: QA writes findings as rows of the review's findings table; `nu-developer`
+fixes only the open rows and names the commit of each fix; QA checks each row again in the next
+review.
+
 `nu-developer` writes `outputs/nu-developer-output.json` from the specialists' replies
 (files touched, tests added, whether the change is breaking, open questions) and runs every
 `Verify:` command. `nu-sdlc gate` before every commit. Everything the story changed is committed

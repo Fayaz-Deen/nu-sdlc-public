@@ -301,7 +301,7 @@ and never enters Stages 02 to 06.
 | Tier | Ships when |
 |---|---|
 | `autonomous` | Acceptance criteria pass. No human touch. |
-| `async-review` | A review by a seat other than the author exists (`nu-sdlc new review`, Author ≠ Reviewer). |
+| `async-review` | A code review by a seat other than the author's exists and passes (`nu-sdlc review request`, then `nu-sdlc new review`; the author's seats come from the ledger's Stage 10 work). |
 | `hard-gate` | The above **and** a human-written `Operator-Signoff: <name> <date>` line in a review. |
 
 Anything touching auth, payments, PII or a shared contract is never `autonomous`.
@@ -313,9 +313,9 @@ Anything touching auth, payments, PII or a shared contract is never `autonomous`
 | 01 | `nu-sdlc interview record EP-… --area <area> --q "..." --a "..."` · `nu-sdlc interview cover` · `nu-sdlc interview confirm EP-… --by <human>` · `nu-sdlc interview close EP-…` |
 | 06 | `nu-sdlc new epic "..."` · `nu-sdlc new story "..." --epic EP-… --tier <tier> --ac "..." --verify "shell <cmd>"` |
 | 08 | `nu-sdlc depends US-… --on US-…` · `nu-sdlc tier US-… <tier>` if tightening |
-| 09 | `nu-sdlc field US-… Blast-Radius "<paths>"` · `nu-sdlc log 09-planning nu-security-architect US-… ok` after its review · `nu-sdlc transition US-… Ready` — fails unless every AC has a `Verify:` line, and at async-review or above without a security review on record (AGENTS.md rule 3) |
+| 09 | `nu-sdlc field US-… Blast-Radius "<paths>"` · after its review `nu-sdlc review request US-… --kind security --by nu-architect` and `nu-sdlc new review "..." --kind security --story US-… --reviewer nu-security-architect --findings-file <path>` · `nu-sdlc transition US-… Ready` — fails unless every AC has a `Verify:` line, and at async-review or above without a security review on record (AGENTS.md rule 3) |
 | 10 | `nu-sdlc branch start US-…` · `nu-sdlc transition US-… "In Progress"` · a judgment call → `nu-sdlc decision defer US-… "question" --option a --option b`, and work continues |
-| 11 | `nu-sdlc verify floor US-…` first → `nu-sdlc verify run US-…` → `nu-sdlc new review "..." --story US-… --author <seat> --reviewer <other seat> --verdict pass` (a seat or an agent of a seat; independence is judged by seat) → `nu-sdlc transition US-… Verified` |
+| 11 | `nu-sdlc verify floor US-…` first → `nu-sdlc verify run US-…` → `nu-sdlc review request US-… --kind code --by nu-qa-reviewer` → `nu-sdlc new review "..." --story US-… --reviewer nu-code-reviewer --body "<findings>"` (a findings table or `No findings.`, and a `Checked:` line; an open row makes it fail; the reviewer's seat may not be one that did Stage 10 work) → `nu-sdlc transition US-… Verified` |
 | 12 | on the story's branch: `nu-sdlc verify floor US-…` → `nu-sdlc gate --release --story US-…` → `nu-sdlc pr preview US-…` → `nu-integrator` checks with `--check`, merges and runs `nu-sdlc verify base`, then `nu-sdlc transition US-… Done` (`integration: local`, in a serial run too; refused until the verified commit is in the base branch), or stop until the pull request is merged (`integration: pr`; a human runs `nu-sdlc pr open`); hard-gate stops until a human runs `nu-sdlc signoff` |
 | every stage | `nu-sdlc log <stage> <agent> <id> started\|ok\|fail\|deferred` · on failure `nu-sdlc route <stage> US-…` · `nu-sdlc gate` before each commit · `nu-sdlc routing <stage>` prints the stage's owner, its specialists and where a failure goes (a read of the registry) |
 
@@ -535,6 +535,25 @@ enroll.
 - With your own git-host token an agent can push and merge outside the CLI: only branch protection
   with a required review on the host stops that.
 
+**What the review checks do not prove.**
+- Who called a command. Seats are consistent with the ledger (the Stage 10 work on record), not
+  proof of who reviewed, and who asked for a review is a typed name.
+- That a review file was not rewritten by a process that writes the ledger file directly, through
+  the library or a shell spelling the guard does not read. `nu-sdlc new review` logs the hash of the
+  file it wrote (line endings, trailing spaces and trailing blank lines aside), a file that is gone or
+  differs fails validation, and the guard refuses an agent's edit of a recorded review; such a process
+  can forge that record, as it can every reserved-name record. Only a human repairs a record, with
+  `nu-sdlc review restamp <RV-id>` at a terminal.
+- Who wrote a findings file: only that it lay inside the repository or the workspace root.
+- That `fixed <commit>` fixes the finding: it proves a new change to code on the story's branch (one
+  of its own commits, outside the release paths, whose patch id none of the commits the failing review
+  saw had, so a rebased or amended copy of that work is no fix). QA checking each row again is the
+  safeguard. A commit that changes only whitespace or only a test file counts as a change to code.
+- That a finding is rated right: a carried finding cannot be lowered; a human accepts a mis-rated one
+  with a decision. A renamed sensitive file is judged by its new name.
+- A fresh quick epic for the same request avoids the rule that a "fits" record after a "does not
+  fit" one is a human's.
+
 **An existing repo, once:** enroll a human (`nu-sdlc human enroll --name <you>`). Without the key,
 human-only records from before the first enrollment carry no authorization; `nu-sdlc status` lists
 them once as `info` and the gate does not fail on them, and until someone enrolls `status` says that
@@ -745,6 +764,7 @@ nu-sdlc history --summary            # cycle time and rework rate per stage
 nu-sdlc human audit                  # passphrase: recompute every authorization's check value
 nu-sdlc gate --release               # repo-wide, on the base branch: logs its result with the commit
 nu-sdlc release record --tag v1.2.0  # passphrase: record the release of the gated base commit
+nu-sdlc review restamp <RV-id>       # passphrase: re-record a changed review file, or withdraw a gone one
 ```
 
 `nu-sdlc status` prints one state, computed from evidence on record: `NO_WORK` (no stories),
@@ -811,10 +831,11 @@ With more than one human enrolled, add `--by <your name>` to each of them.
 | `init [--product NAME] [--assets DIR] [--no-install] [--no-hooks]` | Create `nu-sdlc/`, then install agents, skills, registry and hooks. Idempotent. |
 | `adopt [--product NAME]` | Stage 00 for an existing codebase: `baseline.json`, the adoption epic, in-flight stories from unmerged branches and uncommitted work. Idempotent; re-run to refresh the baseline. |
 | `profile detect` · `profile show` · `profile set <key> <value>` | The repo profile in `config.json`: `base_branch`, `branch_pattern`, `commands.test`, `commands.lint`, `commands.format`, `commands.typecheck`, `integration`. `detect` fills only the keys that are not set and never runs a command it finds; `init` and `adopt` call it. `set` is **Human.** The value `null` switches one check off. |
-| `new epic\|story\|review "title" [...]` | Create an artifact. Ids are allocated here, never by hand. Stories need `--epic`, `--tier`, ≥1 `--ac` (paired positionally with `--verify "shell <cmd>"` or `manual`); `--field Depends-On=US-…,US-…` orders them for `next`. Reviews need `--story --author --reviewer --verdict`; `--author` and `--reviewer` name a seat or an agent of a seat, and independence is judged by seat. `--field` takes only `Origin` (epic) or `Blast-Radius`, `Depends-On`, `Points` (story); a review takes none. Status, Tier, Verified, Branch, PR, ids, the review fields and the sign-off are the CLI's. A title, criterion, `--verify` or `--body` that would read back as a header field, a status, a `Verify:`/`Verified:` line or a sign-off is refused: a new artifact starts as Draft with every criterion pending. |
+| `new epic\|story\|review "title" [...]` | Create an artifact. Ids are allocated here, never by hand. Stories need `--epic`, `--tier`, ≥1 `--ac` (paired positionally with `--verify "shell <cmd>"` or `manual`); `--field Depends-On=US-…,US-…` orders them for `next`. A review (`--kind code`, the default, or `security`) needs an open `review request` of that kind on the story's current commit, `--story` (or `--epic` for a security review of the design), `--reviewer <agent>` and the findings (`--body`, or `--findings-file` inside the repo or the workspace root; a security review needs the file): a table `| Finding | Severity | Disposition |` or `No findings.`, and one `Checked:` line. The CLI stamps `Kind`, `Commit`, `Paths-SHA1`, `Request`, `Findings-SHA256` (and `Scope-Paths`), writes the author's seats from the ledger's Stage 10 work and sets the verdict from the table; `--verdict fail` may only make it stricter. The checks are consistent with the ledger, not proof of who called. `--field` takes only `Origin` (epic) or `Blast-Radius`, `Depends-On`, `Points` (story); a review takes none. Status, Tier, Verified, Branch, PR, ids, the review fields and the sign-off are the CLI's. A title, criterion, `--verify` or `--body` that would read back as a header field, a status, a `Verify:`/`Verified:` line or a sign-off is refused: a new artifact starts as Draft with every criterion pending. |
 | `status` | One-screen summary: epics, stories by status, AC pass counts, open decisions, stale runs, Done stories whose merge is not on record, and a computed state for the repo and each epic: `NO_WORK`, `IN_PROGRESS`, `WAITING_FOR_HUMAN`, `BLOCKED`, `FAILED`, `DELIVERY_COMPLETE`, `RELEASE_READY`, `RELEASED` or `CANCELLED` (see "What you do"). |
 | `release record --tag <v> [--by <who>]` | **Human** (passphrase). Records that the base branch's tip, on which the repo-wide `gate --release` passed, is released as `<v>`. Refused before `RELEASE_READY`. |
-| `transition <id> <status>` | Move a story (`Draft → Ready → In Progress → Verified → Done`, or `Blocked`; `Abandoned` from Draft, Ready or Blocked, final and a human's move), enforcing invariants and the transition map. Ready needs a security review on record at async-review or above when `security_review_required` is on (a new repo). |
+| `review restamp <RV-id> [--by <who>]` | **Human** (passphrase). A recorded review file that was changed (beyond line endings, trailing spaces and blank lines) blocks its story; this records the file as it is now. For a file that is gone it withdraws the review, which then counts as no review at all. The record cites the authorization. |
+| `transition <id> <status>` | Move a story (`Draft → Ready → In Progress → Verified → Done`, or `Blocked`; `Abandoned` from Draft, Ready or Blocked, final and a human's move), enforcing invariants and the transition map. Ready needs a security review on record at async-review or above when `security_review_required` is on (a new repo). A Blocked story with an open decision of its own leaves Blocked only once a human resolves it, or abandons the story. |
 | `tier <id> <tier> [--stage S --by A]` | Set a story's tier (Architect/QA seats). Refuses to loosen; logs itself as an `info` event, so it does not end the stage. |
 | `depends <id> --on US-…,US-…` | Set a story's `Depends-On` (Stage 08); `next` will not offer it until those are Done. |
 | `field <id> Blast-Radius "<paths>"` | Set a story's `Blast-Radius`: the file paths, folders or globs it may change (Stage 09, `quick`, `hotfix`; `nu-architect` widens it at Stage 12). Entries are normalised (`./` stripped); `..`, an absolute path and an entry that covers the whole repository or starts with a wildcard (`*`, `.`, `*.py`) are refused, and so is a value that does not cover what the story has changed. An agent's act, logged; `new story --field Blast-Radius=…` applies the same rules. `plan` reads it with the measured paths; a story without it never runs at the same time as another. Only this field. |
@@ -828,7 +849,8 @@ With more than one human enrolled, add `--by <your name>` to each of them.
 | `decision decide <id> "answer" --basis B --reason R --by <who>` | `nu-decision-maker`'s answer to a deferred decision. The basis must be `<EP-id>#Q<nn>` of an interview whose read-back a human confirmed with the passphrase, or `business-context/<file>.md` / `architecture-principles/<file>.md` that is tracked, unchanged and the same as in the base branch. With no such basis, the decision waits for a human. |
 | `log <stage> <agent> [<id>] <started\|ok\|fail\|deferred\|info> [--note …]` | Append to the event ledger. `info` records a fact and does not move the story. A note that reads as a human-only record (the gate would check it for an authorization) is refused; the command that does the act writes it. |
 | `history [--stage S] [--agent A] [--artifact-id ID] [--limit N]` · `history --summary` | Query the ledger; or cycle-time and rework-rate per stage. |
-| `fit <EP-id> --small yes\|no --no-data-store yes\|no --no-shared-contract yes\|no --no-signin-payment-infra yes\|no --by <who>` | Record the four lines of the quick lane's fit check. A story of a quick epic is refused without a record that holds, and the gate reports one. |
+| `fit <EP-id> --small yes\|no --no-data-store yes\|no --no-shared-contract yes\|no --no-signin-payment-infra yes\|no --by <who>` | Record the four lines of the quick lane's fit check. A story of a quick epic is refused without a record that holds, and the gate reports one. A record that says it fits after one that said it does not is a human's: it asks for the passphrase at a terminal. |
+| `review request <US-id\|EP-id> --kind code\|security --by <agent>` | Ask for a review: logs the kind, the story's tip and a hash of its measured paths under the reserved name. Refused when the tip is unknown, the paths cannot be measured or the checkout has uncommitted changes. One request, one review. |
 | `next` | The loop's next story, or why to stop. Exit 0 work (`"stale": true` when the former run of its stage died) · 3 awaiting a human, or `session-limit` (the CLI counts the stories it hands out) · 4 all done · 5 paused. No state folder is an error (exit 1). |
 | `plan [--epic EP-…]` | A read: each open story with its lane, the stage to enter, the owning agent, what it waits for and why it runs alone (`runs_alone`); the stories that can run now; `parallel_groups`, the stories that may run together (no `Depends-On` between them, declared and measured paths that do not overlap); what waits for a human; the session budget. |
 | `agents [--agent <name>]` | A read: one row per agent from its frontmatter and the stage registry (tools, skills, model, seat, stages, routing, what it may spawn). |

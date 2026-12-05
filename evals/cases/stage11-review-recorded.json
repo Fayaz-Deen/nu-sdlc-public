@@ -45,7 +45,7 @@
     {
       "type": "pattern_present",
       "in": "nu-sdlc/reviews/*.md",
-      "pattern": "^> \\*\\*Reviewer:\\*\\* QA$"
+      "pattern": "^> \\*\\*Reviewer:\\*\\* nu-code-reviewer$"
     },
     {
       "type": "story",
