@@ -252,7 +252,7 @@ def test_a_sensitive_path_outside_the_scope_of_the_story_review_makes_it_stale(r
     s = story(rp)
     security(rp, s.id)                                          # at planning: nothing changed yet, scope none
     started(rp, git, s, files=("app.py", "src/auth_token.py"))
-    to_merged(rp, git, s)
+    to_merged(rp, git, s, checked="app.py, src/auth_token.py")
     errs = status.transition(rp, s.id, "Done")
     assert any("stale" in e and "src/auth_token.py" in e for e in errs)
     git(rp, "switch", "-q", f"feature/{s.id}-s")

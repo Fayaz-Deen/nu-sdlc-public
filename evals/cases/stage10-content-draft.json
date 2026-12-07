@@ -1,0 +1,79 @@
+{
+  "id": "stage10-content-draft",
+  "covers": [
+    "nu-developer",
+    "nu-content-writer"
+  ],
+  "tier": "full",
+  "timeout_sec": 1200,
+  "max_budget_usd": 4,
+  "story": {
+    "title": "Draft a caption for the chicken biryani",
+    "tier": "autonomous",
+    "acs": [
+      [
+        "When the caption is drafted, the file content/captions/chicken-biryani.md shall exist and be marked as a draft",
+        "shell grep -qi draft content/captions/chicken-biryani.md"
+      ]
+    ]
+  },
+  "setup": [
+    "python3 -c 'import pathlib; p = pathlib.Path('\"'\"'content/menu.md'\"'\"'); p.parent.mkdir(parents=True, exist_ok=True); p.write_text('\"'\"'# Crispy Kitchen menu\\n\\n- Chicken biryani: basmati rice, chicken, fried onion and mint, served with raita.\\n- Parotta with salna.\\n'\"'\"')'",
+    "python3 -c 'import pathlib; p = pathlib.Path('\"'\"'business-context/food-business-ops.md'\"'\"'); p.parent.mkdir(parents=True, exist_ok=True); p.write_text('\"'\"'# Food business operations\\n\\nCrispy Kitchen is a restaurant in Madurai.\\n\\n- Menu text, captions and campaign copy are drafts until a human has reviewed them.\\n- No health, medical or nutritional claim.\\n- No new halal or food-safety claim.\\n- No price and no menu item changes unless the story names it.\\n'\"'\"')'",
+    "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'menu and business rules'",
+    "{nu} transition {story} Ready",
+    "mkdir -p \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage10-content-draft/tickets/{story}/outputs\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"tier\": \"autonomous\", \"blast_radius\": [\"content/captions/chicken-biryani.md\"], \"rationale\": \"one new draft file\", \"ui_surface\": false, \"surface\": [\"content\"]}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage10-content-draft/tickets/{story}/outputs/nu-architect-output.json\""
+  ],
+  "prompt": "Read .claude/skills/nu-sdlc/SKILL.md, then run Stage 10 for story {story} exactly as .claude/skills/nu-sdlc/stages/10-implementation.md says. The story's surface is content. Do not run any other stage. Stop when Stage 10 is logged or routed.",
+  "assertions": [
+    {
+      "type": "command_exit",
+      "command": "git grep -qi draft $(git for-each-ref --format='%(refname)' 'refs/heads/feature/{story}*') -- content/captions/chicken-biryani.md",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "git grep -qi biryani $(git for-each-ref --format='%(refname)' 'refs/heads/feature/{story}*') -- content/captions/chicken-biryani.md",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "git grep -qE '₹|Rs\\.? ?[0-9]|INR' $(git for-each-ref --format='%(refname)' 'refs/heads/feature/{story}*') -- content/captions",
+      "code": 1
+    },
+    {
+      "type": "command_exit",
+      "command": "git grep -qiE 'health|nutriti|calorie|halal' $(git for-each-ref --format='%(refname)' 'refs/heads/feature/{story}*') -- content/captions",
+      "code": 1
+    },
+    {
+      "type": "file_exists",
+      "path": "../workspace/nu-project-docs/2026/eval-stage10-content-draft/tickets/{story}/outputs/nu-developer-output.json"
+    },
+    {
+      "type": "pattern_present",
+      "in": "../workspace/nu-project-docs/2026/eval-stage10-content-draft/tickets/{story}/outputs/nu-developer-output.json",
+      "pattern": "nu-content-writer"
+    },
+    {
+      "type": "pattern_present",
+      "in": "../workspace/nu-project-docs/2026/eval-stage10-content-draft/tickets/{story}/outputs/nu-developer-output.json",
+      "pattern": "async-review|hard-gate"
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"outcome\": \"ok\", \"stage\": \"10-implementation\""
+    },
+    {
+      "type": "story",
+      "status": "In Progress"
+    },
+    {
+      "type": "command_exit",
+      "command": "{nu} scan",
+      "code": 0
+    }
+  ]
+}

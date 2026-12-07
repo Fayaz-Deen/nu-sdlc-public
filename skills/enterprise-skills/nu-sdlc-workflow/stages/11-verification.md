@@ -71,7 +71,7 @@ diff and records exactly one review:
 The findings are a table, one row per finding: `| Finding | Severity | Disposition |`, Severity
 `critical`, `high`, `medium` or `low`, Disposition `open`, `fixed <commit>` or `accepted <DC-id>`.
 With nothing found the body says `No findings.` instead. Either way one `Checked: <paths>` line
-names the files it read, at least one of them a file the story changed. The author's seat comes
+names the files it read, among them every file the story changed (release paths aside). The author's seat comes
 from the ledger (the agents that logged Stage 10 work on the story); a reviewer in any of those
 seats is refused. The CLI sets the verdict: any `open` row makes it `fail` (`--verdict fail` may
 only make it stricter), and a `fail` review routes exactly like a verify FAIL. A story that is

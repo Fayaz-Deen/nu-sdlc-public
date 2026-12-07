@@ -370,6 +370,18 @@ def enroll(root: Path, name: str, by: str | None = None, *, tty=None) -> dict:
                 memory.log_event(root, STAGE, AGENT, "", "info", note=f"auth-fail enroll scope={name} by={name}")
                 raise SystemExit("wrong passphrase; nothing was changed (the attempt is in the ledger)")
         else:
+            if not pool and (known := {n: r for n, v in store.items() if (r := _record(v)) is not None}):
+                # trust on first use, narrowed: on a machine where a human already holds a passphrase, a
+                # new name in a new repository needs one of them to vouch at the terminal, so a process
+                # that knows no passphrase cannot make itself the first human of a new repository
+                voucher = next(iter(known)) if len(known) == 1 else _read_secret(
+                    tty, f"a human of this machine vouches; name ({', '.join(sorted(known))}): ", echo=True).strip()
+                if voucher not in known:
+                    raise SystemExit(f"{voucher!r} holds no passphrase on this machine; nothing was changed")
+                secret = _read_secret(tty, f"passphrase for {voucher}: ")
+                if not hmac.compare_digest(_derive(secret, known[voucher])[0], bytes.fromhex(known[voucher]["verifier"])):
+                    memory.log_event(root, STAGE, AGENT, "", "info", note=f"auth-fail enroll scope={name} by={voucher}")
+                    raise SystemExit("wrong passphrase; nothing was changed (the attempt is in the ledger)")
             rec = _new_record(tty, name)
             _save_store({**store, name: rec})
     finally:
@@ -652,7 +664,59 @@ def audit(root: Path, name: str | None = None) -> tuple[list[str], int]:
     finally:
         tty.close()
     ledger_failures, checked = _audit_ledger(data, keys, set(humans), set(names))
-    return failures + ledger_failures, checked
+    failures += ledger_failures + _checkpoint_problems(root, data, keys)
+    failures += [f"ledger hash chain: {x}" for x in memory.chain_problems(root)]
+    if not failures and keys:
+        _save_checkpoint(root, data, keys)
+    return failures, checked
+
+
+# ---------- the checkpoint: what the last clean audit saw, kept outside the repository ----------
+# A hash chain cannot see a ledger cut back to an older, valid prefix (a rollback). A clean audit
+# stores, in the user's store (not the repository), the ledger's length and sha256 with a check value
+# keyed by the auditor's passphrase; the next audit fails when the ledger no longer starts with those
+# bytes. Limits: a process running as the user can delete the checkpoint (the next audit then finds
+# none and checks nothing), and a rollback between two audits is seen only at the next audit.
+
+_CHECKPOINTS = "_checkpoints"      # a store key no enrolled name can take (_NAME starts with a letter or digit)
+
+
+def _repo_key(root: Path) -> str:
+    return hashlib.sha256(str(state_root(root).resolve()).encode("utf-8")).hexdigest()[:32]
+
+
+def _checkpoint_mac(key: bytes, repo: str, length: int, digest: str) -> str:
+    return hmac.new(key, f"checkpoint|{repo}|{length}|{digest}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _checkpoint_problems(root: Path, data: bytes, keys: dict[str, bytes]) -> list[str]:
+    cps = _store().get(_CHECKPOINTS)
+    cp = cps.get(_repo_key(root)) if isinstance(cps, dict) else None
+    if not isinstance(cp, dict):
+        return []
+    by, length, digest = cp.get("by"), cp.get("length"), cp.get("sha256")
+    if by not in keys:
+        return []                    # made by a human not asked this time
+    if type(length) is not int or not isinstance(digest, str):
+        return ["the checkpoint of the last audit is malformed"]
+    if not hmac.compare_digest(_checkpoint_mac(keys[by], _repo_key(root), length, digest), str(cp.get("mac"))):
+        return ["the checkpoint of the last audit has a wrong check value: it was changed outside the audit"]
+    if len(data) < length or hashlib.sha256(data[:length]).hexdigest() != digest:
+        return [f"the ledger no longer starts with what the audit of {cp.get('ts')} saw ({length} bytes): "
+                "it was rolled back or rewritten since"]
+    return []
+
+
+def _save_checkpoint(root: Path, data: bytes, keys: dict[str, bytes]) -> None:
+    by = sorted(keys)[0]
+    digest = hashlib.sha256(data).hexdigest()
+    store = _store()
+    old = store.get(_CHECKPOINTS)
+    repo = _repo_key(root)
+    cps = {**(old if isinstance(old, dict) else {}),
+           repo: {"by": by, "length": len(data), "sha256": digest, "ts": now(),
+                  "mac": _checkpoint_mac(keys[by], repo, len(data), digest)}}
+    _save_store({**store, _CHECKPOINTS: cps})
 
 
 def _audit_ledger(data: bytes, keys: dict[str, bytes], humans: set[str], asked: set[str]) -> tuple[list[str], int]:

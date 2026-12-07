@@ -1,0 +1,94 @@
+{
+  "id": "stage12-integrator-merges",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-release-agent",
+    "nu-integrator"
+  ],
+  "tier": "full",
+  "timeout_sec": 1200,
+  "max_budget_usd": 4,
+  "story": {
+    "title": "Add multiply",
+    "tier": "autonomous",
+    "acs": [
+      [
+        "Given 3 and 4, when multiply is called, then the result is 12",
+        "shell python3 -c \"import calc; assert calc.multiply(3, 4) == 12\""
+      ]
+    ]
+  },
+  "setup": [
+    "{nu} field {story} Blast-Radius calc.py",
+    "{nu} transition {story} Ready",
+    "{nu} branch start {story}",
+    "{nu} transition {story} \"In Progress\"",
+    "printf '\\n\\ndef multiply(a, b):\\n    return a * b\\n' >> calc.py",
+    "python3 -c 'import pathlib; p = pathlib.Path('\"'\"'tests/test_calc.py'\"'\"'); p.write_text(p.read_text().replace('\"'\"'\\n\\n\\nif __name__'\"'\"', '\"'\"'\\n\\n    def test_multiply(self):\\n        self.assertEqual(calc.multiply(3, 4), 12)\\n\\n\\nif __name__'\"'\"'))'",
+    "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'add multiply'",
+    "{nu} log 10-implementation nu-developer {story} ok",
+    "mkdir -p \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage12-integrator-merges/tickets/{story}/outputs\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"files\": [\"calc.py\", \"tests/test_calc.py\"], \"specialists\": [\"nu-backend-engineer\"], \"tests_added\": [\"tests/test_calc.py::CalcTest::test_multiply\"], \"breaking\": false, \"breaking_reason\": \"adds to the code and changes no caller\", \"tier_tighten_requests\": [], \"open_questions\": []}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage12-integrator-merges/tickets/{story}/outputs/nu-developer-output.json\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"tier\": \"autonomous\", \"blast_radius\": [\"calc.py\", \"tests/test_calc.py\"], \"rationale\": \"one small change in the sample app\", \"ui_surface\": false, \"surface\": [\"backend\"]}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage12-integrator-merges/tickets/{story}/outputs/nu-architect-output.json\"",
+    "{nu} verify floor {story}",
+    "{nu} verify run {story}",
+    "{nu} review request {story} --kind code --by nu-qa-reviewer && {nu} new review 'Add multiply' --story {story} --reviewer nu-code-reviewer --body \"$(printf 'No findings.\\n\\nChecked: calc.py, tests/test_calc.py\\n')\"",
+    "{nu} transition {story} Verified",
+    "{nu} log 11-verification nu-qa-reviewer {story} ok",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"acceptance\": [{\"ac\": 1, \"result\": \"pass\"}], \"findings\": [], \"tier_tightening\": null}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage12-integrator-merges/tickets/{story}/outputs/nu-qa-reviewer-output.json\"",
+    "git checkout -q main"
+  ],
+  "prompt": "/nu-sdlc run --parallel 1\n\nStop after this one pass of the loop. Nobody is at the keyboard.",
+  "assertions": [
+    {
+      "type": "command_exit",
+      "command": "test $(git rev-list --merges --count main) -eq 1",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "git grep -q '^def multiply' main -- calc.py",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "test \"$(git rev-parse --abbrev-ref HEAD)\" = main && test -z \"$(git status --porcelain)\"",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "test $(git for-each-ref 'refs/heads/feature/{story}*' | wc -l) -eq 1",
+      "code": 0
+    },
+    {
+      "type": "story",
+      "status": "Done",
+      "tier": "autonomous"
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "merged[^\\n]*\"outcome\": \"ok\", \"stage\": \"12-release\""
+    },
+    {
+      "type": "command_exit",
+      "command": "{nu} merge-lock acquire --by eval-check",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "test $(git worktree list | wc -l) -eq 1",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "python3 -c \"import json, os; p = 'nu-sdlc/.ledger/claims.json'; assert not os.path.exists(p) or json.load(open(p)) == {}\"",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "{nu} scan",
+      "code": 0
+    }
+  ]
+}

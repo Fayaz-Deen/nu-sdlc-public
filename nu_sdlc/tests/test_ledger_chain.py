@@ -1,0 +1,253 @@
+"""The ledger's hash chain: edits, deletions, reorders and hand-appended events break it and fail the
+gate; a crash's partial line does not; an old ledger with no chain stays readable."""
+
+import json
+import multiprocessing
+import os
+
+from nu_sdlc import gate, memory
+
+
+def _ledger(root):
+    return root / "nu-sdlc" / ".ledger" / "events.jsonl"
+
+
+def _log(root, n=3):
+    for i in range(n):
+        memory.log_event(root, "10-implementation", "nu-developer", "", "info", note=f"event {i}")
+
+
+def _lines(root):
+    return _ledger(root).read_bytes().splitlines(keepends=True)
+
+
+def test_every_new_event_links_to_the_line_before(repo):
+    _log(repo)
+    r = memory.chain_report(repo)
+    assert r["problems"] == [] and r["chained"] >= 3
+    lines = [ln.rstrip(b"\n") for ln in _lines(repo) if ln.strip()]
+    assert json.loads(lines[-1])["prev"] == memory._line_hash(lines[-2])
+
+
+def test_edited_event_breaks_the_chain_and_fails_the_gate(repo):
+    _log(repo)
+    lines = _lines(repo)
+    lines[-2] = lines[-2].replace(b"event 1", b"event X")
+    _ledger(repo).write_bytes(b"".join(lines))
+    assert memory.chain_problems(repo)
+    assert any("ledger line" in e for e in gate.run(repo))
+
+
+def test_deleted_event_breaks_the_chain(repo):
+    _log(repo)
+    lines = _lines(repo)
+    del lines[-2]
+    _ledger(repo).write_bytes(b"".join(lines))
+    assert any("does not match" in p for p in memory.chain_problems(repo))
+
+
+def test_reordered_events_break_the_chain(repo):
+    _log(repo)
+    lines = _lines(repo)
+    lines[-1], lines[-2] = lines[-2], lines[-1]
+    _ledger(repo).write_bytes(b"".join(lines))
+    assert memory.chain_problems(repo)
+
+
+def test_hand_appended_event_without_link_is_a_problem(repo):
+    _log(repo)
+    with _ledger(repo).open("a") as f:
+        f.write(json.dumps({"ts": "2026-01-01T00:00:00Z", "stage": "x", "agent": "a", "outcome": "ok"}) + "\n")
+    assert any("without a chain link" in p for p in memory.chain_problems(repo))
+
+
+def test_hand_appended_event_with_forged_link_is_accepted_by_the_unkeyed_chain(repo):
+    # the documented limit: the chain has no secret, so a writer who recomputes the link passes it
+    _log(repo)
+    last = [ln.rstrip(b"\n") for ln in _lines(repo) if ln.strip()][-1]
+    ev = {"ts": "2026-01-01T00:00:00Z", "stage": "x", "agent": "a", "outcome": "ok", "prev": memory._line_hash(last)}
+    with _ledger(repo).open("a") as f:
+        f.write(json.dumps(ev) + "\n")
+    assert memory.chain_problems(repo) == []
+
+
+def test_truncated_tail_is_not_detected_by_the_chain_alone(repo):
+    # rollback: a shorter prefix is a valid chain. Only a checkpoint outside the repo can see it.
+    _log(repo)
+    _ledger(repo).write_bytes(b"".join(_lines(repo)[:-1]))
+    assert memory.chain_problems(repo) == []
+
+
+def test_partial_line_from_a_crash_is_reported_not_a_violation(repo):
+    _log(repo)
+    with _ledger(repo).open("ab") as f:
+        f.write(b'{"ts": "2026-01-01T00:00:00Z", "sta')          # a crash mid-write
+    memory.log_event(repo, "10-implementation", "nu-developer", "", "info", note="after the crash")
+    r = memory.chain_report(repo)
+    assert r["problems"] == [] and r["partial"]
+    assert memory.read_events(repo)[-1]["note"] == "after the crash"
+
+
+def test_legacy_ledger_without_links_stays_readable_and_chains_after(repo):
+    legacy = b"".join(json.dumps({"ts": "2026-01-01T00:00:00Z", "stage": "s", "agent": "a", "outcome": "ok",
+                                  "note": f"old {i}"}).encode() + b"\n" for i in range(3))
+    _ledger(repo).write_bytes(legacy)
+    _log(repo, 2)
+    r = memory.chain_report(repo)
+    assert r["problems"] == [] and r["legacy"] == 3 and r["chained"] == 2
+    assert len(memory.read_events(repo)) == 5
+
+
+def _writer(root, k):
+    for i in range(10):
+        memory.log_event(root, "10-implementation", f"w{k}", "", "info", note=f"{k}-{i}")
+
+
+def test_concurrent_writers_keep_one_unbroken_chain(repo):
+    procs = [multiprocessing.get_context("fork").Process(target=_writer, args=(repo, k)) for k in range(4)]
+    for p in procs:
+        p.start()
+    for p in procs:
+        p.join()
+    assert all(p.exitcode == 0 for p in procs)
+    r = memory.chain_report(repo)
+    assert r["problems"] == [] and r["partial"] == []
+    assert sum(1 for e in memory.read_events(repo) if e["agent"].startswith("w")) == 40
+
+
+def test_killed_writer_leaves_no_broken_chain(repo):
+    # a process killed after its write: the next writer links to the last whole line
+    pid = os.fork()
+    if pid == 0:
+        memory.log_event(repo, "10-implementation", "dying", "", "info", note="last words")
+        os._exit(0)
+    os.waitpid(pid, 0)
+    memory.log_event(repo, "10-implementation", "next", "", "info")
+    assert memory.chain_problems(repo) == []
+
+
+# ---- rollback: the checkpoint the last clean audit keeps in the user's store ----
+
+def test_audit_checkpoint_sees_a_rollback(repo, as_human):
+    from nu_sdlc import human, loop
+    loop.pause(repo)
+    loop.resume(repo)
+    assert human.audit(repo)[0] == []                   # clean: the checkpoint is written
+    before = _ledger(repo).read_bytes()
+    _log(repo, 2)
+    assert human.audit(repo)[0] == []                   # the ledger grew: still extends the checkpoint
+    _ledger(repo).write_bytes(before)                   # cut back to an older, valid chain
+    assert memory.chain_problems(repo) == []            # the chain alone cannot see it
+    failures, _ = human.audit(repo)
+    assert any("rolled back" in f for f in failures)
+
+
+def test_audit_checkpoint_tampering_is_seen(repo, as_human):
+    from nu_sdlc import human, loop
+    loop.pause(repo)
+    assert human.audit(repo)[0] == []
+    store = human._store()
+    cp = next(iter(store[human._CHECKPOINTS].values()))
+    cp["length"] = 1
+    human._save_store(store)
+    assert any("wrong check value" in f for f in human.audit(repo)[0])
+
+
+def test_audit_reports_a_broken_chain(repo, as_human):
+    from nu_sdlc import human, loop
+    loop.pause(repo)
+    lines = _lines(repo)
+    lines.insert(1, lines[0])
+    _ledger(repo).write_bytes(b"".join(lines))
+    assert any("hash chain" in f for f in human.audit(repo)[0])
+
+
+# ---- the state folder: NU_SDLC_STATE may only name this repository's own state folder ----
+
+import subprocess  # noqa: E402
+
+import pytest  # noqa: E402
+
+from nu_sdlc import artifacts  # noqa: E402
+
+
+@pytest.fixture
+def fresh_checks(monkeypatch):
+    monkeypatch.setattr(artifacts, "_STATE_CHECKS", {})
+
+
+def test_state_override_to_another_repository_is_refused(repo, tmp_path, monkeypatch, fresh_checks):
+    other = tmp_path / "other"
+    (other / "nu-sdlc").mkdir(parents=True)
+    (other / "nu-sdlc" / "config.json").write_text("{}")
+    subprocess.run(["git", "init", "-q", str(other)], check=True)
+    monkeypatch.setenv("NU_SDLC_STATE", str(other / "nu-sdlc"))
+    with pytest.raises(SystemExit, match="another git repository"):
+        artifacts.state_root(repo)
+
+
+def test_state_override_to_a_plain_folder_is_refused(repo, tmp_path, monkeypatch, fresh_checks):
+    weak = tmp_path / "weak"
+    weak.mkdir()
+    monkeypatch.setenv("NU_SDLC_STATE", str(weak))
+    with pytest.raises(SystemExit, match="refused"):
+        artifacts.state_root(repo)
+
+
+def test_state_override_through_a_symlink_to_elsewhere_is_refused(repo, tmp_path, monkeypatch, fresh_checks):
+    other = tmp_path / "x" / "nu-sdlc"
+    other.mkdir(parents=True)
+    (other / "config.json").write_text("{}")
+    (tmp_path / "links").mkdir()
+    link = tmp_path / "links" / "nu-sdlc"
+    link.symlink_to(other)
+    monkeypatch.setenv("NU_SDLC_STATE", str(link))
+    with pytest.raises(SystemExit):
+        artifacts.state_root(repo)
+
+
+def test_state_override_with_dotdot_to_own_state_is_accepted(repo, monkeypatch, fresh_checks):
+    monkeypatch.setenv("NU_SDLC_STATE", str(repo / "nu-sdlc" / ".." / "nu-sdlc"))
+    assert artifacts.state_root(repo).resolve() == (repo / "nu-sdlc").resolve()
+
+
+def test_state_override_from_a_worktree_of_the_same_repository_is_accepted(repo, tmp_path, monkeypatch, fresh_checks):
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "x", "--allow-empty"], check=True, capture_output=True)
+    wt = tmp_path / "wt"
+    subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "--detach", str(wt)], check=True, capture_output=True)
+    monkeypatch.setenv("NU_SDLC_STATE", str(repo / "nu-sdlc"))
+    assert artifacts.state_root(wt) == repo / "nu-sdlc"
+
+
+def test_missing_state_folder_refuses_logging(tmp_path):
+    with pytest.raises(SystemExit, match="nu-sdlc init"):
+        memory.log_event(tmp_path, "s", "a", "", "info")
+
+
+# ---- first enrollment: a new repository on a machine with a human needs that human to vouch ----
+
+def test_first_enrollment_of_a_new_name_needs_a_vouch_from_the_machines_human(tmp_path, as_human):
+    from nu_sdlc import cli as c, human
+    one, two = tmp_path / "one", tmp_path / "two"
+    for r in (one, two):
+        assert c.main(["--root", str(r), "init", "--product", "t", "--no-install"]) == 0
+    as_human.enroll(one, "nu")                                   # the machine's first human: nobody to ask
+    as_human.passphrases["intruder"] = "x" * 20
+    as_human.passphrases["nu"] = "wrong passphrase entirely"     # who types does not know nu's passphrase
+    with pytest.raises(SystemExit, match="wrong passphrase"):
+        as_human.enroll(two, "intruder")
+    assert human.enrolled(two) == {}
+    assert any("auth-fail enroll" in e["note"] for e in memory.read_events(two))
+
+
+def test_first_enrollment_with_a_correct_vouch_succeeds(tmp_path, as_human):
+    from nu_sdlc import cli as c, human
+    one, two = tmp_path / "one", tmp_path / "two"
+    for r in (one, two):
+        assert c.main(["--root", str(r), "init", "--product", "t", "--no-install"]) == 0
+    as_human.enroll(one, "nu")
+    as_human.passphrases["second"] = "y" * 20
+    as_human.enroll(two, "second")
+    assert "second" in human.enrolled(two)
+    assert any("vouches" in p or "passphrase for nu" in p for p in as_human.prompts)

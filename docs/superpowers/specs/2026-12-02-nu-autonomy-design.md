@@ -763,9 +763,13 @@ product repo.
   and 12 specialists, each passed once on 2026-12-03: `stage11-review-recorded` (`nu-code-reviewer`),
   `stage11-undeclared-contract-break` (`nu-api-contract-engineer`), `stage11-personal-data`
   (`nu-compliance-reviewer`) and `stage12-infrastructure-cost` (`nu-release-manager`,
-  `nu-finops-engineer`). No eval case covers `nu-environment-engineer` (the sample app has no run
-  command), `nu-content-writer` or the decision agent inside a workflow, and none of this has been
-  run on a real repo.
+  `nu-finops-engineer`). Three more cases exist and have not been run:
+  `stage11-environment-running-build` (`nu-environment-engineer`; its setup gives the sample app a
+  run command on port 48765 and a performance budget), `stage10-content-draft`
+  (`nu-content-writer`) and `stage12-integrator-merges` (`nu-integrator`, one story, no conflict).
+  No eval case covers the upgrade path of `maintain` (it needs a package manager and a network),
+  a merge conflict, or the decision agent inside a workflow, and none of this has been run on a
+  real repo.
 - Stage 11 can fail a story because of its own commit. When `nu-qa-automation-engineer` adds tests
   in a file the architect's `blast_radius` does not list, `nu-code-reviewer` records a blocker for
   a changed file outside the blast radius and the story is routed back to `nu-developer`, which has

@@ -7,7 +7,8 @@ On a quick story (its epic has `Origin: quick`) it runs before Stage 10 when the
 `nu-sdlc log 07-design nu-ux-researcher <US-id> started`.
 
 1. Invoke `nu-ux-researcher` for the journey. On a quick story, a journey question nobody can answer is deferred on that story: `nu-sdlc decision defer <US-id> "<question>" --option ... --option ...`. Work continues on the rest.
-2. Invoke `nu-ui-designer`. Before it writes the spec it chooses the visual direction of each page and explores it in Google Stitch when the `mcp__stitch__*` tools are connected (`nu-skill-visual-design`). Then it writes the component spec (`artifacts/07-design/component-spec.md`): a `## Visual direction` section and a `Motion:` line per component.
+2. When a design skill is installed in this session (`ui-ux-pro-max`, `frontend-design`), run it first for the page kind and pass what it returns to `nu-ui-designer` as a reference. It is a reference, not a decision: brand tokens and the request win. With no such skill, go on without it.
+   Invoke `nu-ui-designer`. Before it writes the spec it chooses the visual direction of each page and explores it in Google Stitch when the `mcp__stitch__*` tools are connected (`nu-skill-visual-design`). Then it writes the component spec (`artifacts/07-design/component-spec.md`): a `## Visual direction` section and a `Motion:` line per component.
 3. Invoke `nu-accessibility-engineer`, which returns findings on missing states, contrast and motion.
 4. Invoke `nu-ui-designer` again with those findings to fold them into the spec. Findings are settled here, not left for Stage 11.
 

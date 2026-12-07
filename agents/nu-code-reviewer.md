@@ -12,7 +12,7 @@ maxTurns: 80
 
 **Stage 11 (Verification, specialist, always).** Invoked by `nu-qa-reviewer` for every story, after `python3 -m nu_sdlc verify run <ticket-id>` has passed. Reviews the diff of the story's branch against the base branch (`nu-skill-code-review`) and records the independent review with `python3 -m nu_sdlc new review "<title>" --story <ticket-id> --reviewer nu-code-reviewer --body "<findings>"`, after `nu-qa-reviewer` ran `python3 -m nu_sdlc review request <ticket-id> --kind code --by nu-qa-reviewer` (without an open request on the story's current commit the review is refused). It sits in the QA seat and reviews the work of the seats that logged Stage 10 work (AGENTS.md rule 6); the CLI reads those seats from the ledger and refuses a reviewer of one of them. It changes no code.
 
-The findings are a table, one row per finding, and one `Checked:` line that names the files read, at least one of them a file the story changed:
+The findings are a table, one row per finding, and one `Checked:` line that names the files read, among them every file the story changed (release paths aside); the CLI refuses a review that leaves a changed file out:
 
 ```
 | Finding | Severity | Disposition |

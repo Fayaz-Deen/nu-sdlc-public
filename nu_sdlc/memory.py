@@ -8,6 +8,10 @@ crashed process can't corrupt history before it. The reader skips any
 line that isn't a well-formed event (bad JSON, or missing required keys)
 rather than raising, so one bad line never takes down `nu-sdlc history`.
 
+Each event since the hash chain carries `prev`, the sha256 of the line before it, so an edit,
+deletion, insertion or reorder is visible (`chain_problems`, part of the gate). See the chain
+section below for what it does not cover.
+
 Timestamps are UTC (RFC 3339, second precision). Durations are computed
 with calendar.timegm, never time.mktime, so a DST boundary between two
 events does not shift the result.
@@ -18,6 +22,8 @@ from __future__ import annotations
 import calendar
 import hashlib
 import json
+import os
+import re
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -75,11 +81,77 @@ def log_event(
             f.seek(-1, 2)
             if f.read(1) != b"\n":
                 f.write(b"\n")
+        f.seek(0)
+        data = f.read()
         if seal is not None:
-            f.seek(0)
-            event["note"] = seal(event["ts"], hashlib.sha256(f.read()).hexdigest())
-        f.write((json.dumps(event, sort_keys=True) + "\n").encode("utf-8"))
+            event["note"] = seal(event["ts"], hashlib.sha256(data).hexdigest())
+        # the link goes last, after the sorted fields, so a reader matching `"outcome": ..., "stage": ...`
+        # in the line text (the eval assertions do) still sees the same order as before the chain
+        event = {**dict(sorted(event.items())), "prev": _line_hash(_last_line(data))}
+        # one write of one whole line, then fsync: a crash leaves at most a partial last line
+        f.write((json.dumps(event) + "\n").encode("utf-8"))
+        f.flush()
+        os.fsync(f.fileno())
     return event
+
+
+# ---------- the hash chain ----------
+# Every event since this version carries `prev`: the sha256 of the line before it, as bytes (GENESIS
+# for the first line). An edit, a deletion, an insertion or a reorder inside the chain breaks a link.
+# The chain has no secret: a process that can write the file can rewrite the whole chain, and cutting
+# the tail leaves a valid shorter chain. `human audit` (keyed) and its checkpoint cover those.
+
+GENESIS = "0" * 64
+
+
+def _line_hash(line: bytes | None) -> str:
+    return GENESIS if line is None else hashlib.sha256(line).hexdigest()
+
+
+def _last_line(data: bytes) -> bytes | None:
+    lines = [ln for ln in data.split(b"\n") if ln.strip()]
+    return lines[-1] if lines else None
+
+
+def chain_report(root: Path) -> dict[str, Any]:
+    """{"problems": [...], "legacy": n, "partial": [line numbers], "chained": n, "head": sha256 of the last line}.
+    Legacy (unchained) events are accepted only before the first chained one. A line that is not an
+    event (a crash's partial write) is reported in `partial`; it breaks nothing while the next event
+    links to it."""
+    p = _events_path(root)
+    out: dict[str, Any] = {"problems": [], "legacy": 0, "partial": [], "chained": 0, "head": GENESIS}
+    if not p.exists():
+        return out
+    prev_line: bytes | None = None
+    seen_chain = False
+    for n, line in enumerate(p.read_bytes().split(b"\n"), 1):
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            obj = None
+        if not isinstance(obj, dict):
+            out["partial"].append(n)
+        elif "prev" not in obj:
+            if seen_chain:
+                out["problems"].append(f"ledger line {n}: an event without a chain link after chained events "
+                                       "(written by hand, or the ledger was edited)")
+            else:
+                out["legacy"] += 1
+        else:
+            seen_chain = True
+            out["chained"] += 1
+            if obj["prev"] != _line_hash(prev_line):
+                out["problems"].append(f"ledger line {n}: its link does not match the line before it "
+                                       "(an event was edited, deleted, inserted or moved)")
+        prev_line = line
+    out["head"] = _line_hash(prev_line)
+    return out
+
+
+def chain_problems(root: Path) -> list[str]:
+    return chain_report(root)["problems"]
 
 
 def _well_formed(obj: Any) -> Event | None:
@@ -169,11 +241,39 @@ def rework_rate_by_stage(root: Path, events: list[Event] | None = None) -> dict[
     return {s: fails.get(s, 0) / n for s, n in totals.items()}
 
 
+def performance(events: list[Event]) -> dict[str, Any]:
+    """Per agent and per failure category, from the ledger only. Advisory: a recommendation for whom
+    to pick, never a reason to skip a review, a seat rule, a tier or a human. Attribution limits: an
+    `ok` or `fail` counts for the agent that logged it, and a routed failure is logged under the agent
+    the route sent the retry to. Duration, model and token cost are not in the ledger and are not
+    reported (no guess)."""
+    agents: dict[str, dict[str, Any]] = {}
+    first: dict[tuple[str, str, str], str] = {}
+    categories: dict[str, int] = {}
+    for e in events:
+        if e["outcome"] == "fail" and (m := re.search(r"\bcategory=([a-z-]+)", e["note"])):
+            categories[m.group(1)] = categories.get(m.group(1), 0) + 1
+        if e["agent"] in ("nu-sdlc", "") or e["outcome"] not in _TERMINAL:
+            continue
+        a = agents.setdefault(e["agent"], {"ok": 0, "fail": 0, "stages": {}})
+        a[e["outcome"]] += 1
+        a["stages"][e["stage"]] = a["stages"].get(e["stage"], 0) + 1
+        first.setdefault((e["agent"], e["stage"], e["artifact_id"]), e["outcome"])
+    for name, a in agents.items():
+        firsts = [o for (ag, _, _), o in first.items() if ag == name]
+        a["first_pass_rate"] = round(sum(o == "ok" for o in firsts) / len(firsts), 3) if firsts else None
+        a["success_rate"] = round(a["ok"] / (a["ok"] + a["fail"]), 3) if a["ok"] + a["fail"] else None
+    return {"by_agent": agents, "failures_by_category": categories,
+            "not_recorded": ["duration per agent run", "model", "token or API cost"],
+            "use": "advisory only; never overrides capability, review independence, tier or human authorization"}
+
+
 def summary(root: Path) -> dict[str, Any]:
-    """One read, both metrics."""
+    """One read, all metrics."""
     events = read_events(root)
     return {
         "events": len(events),
         "cycle_time_seconds_by_stage": cycle_time_by_stage(root, events),
         "rework_rate_by_stage": rework_rate_by_stage(root, events),
+        "performance": performance(events),
     }

@@ -129,7 +129,7 @@ def code_review(root, sid, *, agent="nu-backend-engineer", reviewer="nu-code-rev
         found = gitio.measured_paths(root, artifacts.find(root, sid)) if gitio.head(root) else None
         usable, _ = release.release_paths(root)
         named = sorted(p for p in found or () if not release.is_release_path(p, usable)) or sorted(found or ())
-        body = f"No findings.\n\nChecked: {named[0] if named else 'the story'}\n"
+        body = f"No findings.\n\nChecked: {', '.join(named) if named else 'the story'}\n"
     reviews.request(root, sid, "code", "nu-qa-reviewer")
     return reviews.record(root, "Code review", kind="code", story=sid, reviewer=reviewer, body=body,
                           verdict=verdict)

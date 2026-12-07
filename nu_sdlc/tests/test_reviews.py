@@ -638,14 +638,14 @@ def test_r3_1_the_request_records_the_patch_ids_of_the_storys_own_commits(rp, gi
 
 def test_r3_1_a_rebased_copy_of_the_original_work_closes_nothing(rp, git):
     s = started(rp, git)
-    reviewed(rp, s.id, table(("SQL built from input", "high", "open")))
+    reviewed(rp, s.id, table(("SQL built from input", "high", "open"), checked="app.py, b.py"))
     git(rp, "switch", "-q", "main")
     (rp / "other.py").write_text("1\n")
     commit(rp, git, "main moves on")
     git(rp, "switch", "-q", f"feature/{s.id}-s")
     git(rp, "rebase", "-q", "main")
     rebased = git(rp, "rev-parse", "HEAD")                       # the original work, rewritten
-    r = reviewed(rp, s.id, table(("SQL built from input", "high", f"fixed {rebased}")))
+    r = reviewed(rp, s.id, table(("SQL built from input", "high", f"fixed {rebased}"), checked="app.py, b.py"))
     assert r.fields["Verdict"] == "fail"
     (rp / "app.py").write_text("VALUE = 9\n")
     new = commit(rp, git, "the real fix, after the rebase")
@@ -655,7 +655,7 @@ def test_r3_1_a_rebased_copy_of_the_original_work_closes_nothing(rp, git):
 
 def test_r3_1_a_message_only_amend_closes_nothing_and_a_new_commit_does(rp, git):
     s = started(rp, git)
-    reviewed(rp, s.id, table(("SQL built from input", "high", "open")))
+    reviewed(rp, s.id, table(("SQL built from input", "high", "open"), checked="app.py, b.py"))
     git(rp, "commit", "-q", "--amend", "-m", "fix: the SQL")
     amended = git(rp, "rev-parse", "HEAD")
     r = reviewed(rp, s.id, table(("SQL built from input", "high", f"fixed {amended}")))
@@ -673,14 +673,14 @@ def test_r3_1_a_rebased_copy_is_refused_when_the_base_changed_lines_near_it(rp, 
     s = started(rp, git)
     (rp / "b.py").write_text(lines.replace("line5 = 5", "line5 = 55"))
     commit(rp, git, "the reviewed work")
-    reviewed(rp, s.id, table(("SQL built from input", "high", "open")))
+    reviewed(rp, s.id, table(("SQL built from input", "high", "open"), checked="app.py, b.py"))
     git(rp, "switch", "-q", "main")
     (rp / "b.py").write_text(lines.replace("line7 = 7", "line7 = 77"))   # inside the default 3 lines of context
     commit(rp, git, "main changes a nearby line")
     git(rp, "switch", "-q", f"feature/{s.id}-s")
     git(rp, "rebase", "-q", "main")
     rebased = git(rp, "rev-parse", "HEAD")
-    r = reviewed(rp, s.id, table(("SQL built from input", "high", f"fixed {rebased}")))
+    r = reviewed(rp, s.id, table(("SQL built from input", "high", f"fixed {rebased}"), checked="app.py, b.py"))
     assert r.fields["Verdict"] == "fail"
 
 

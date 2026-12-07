@@ -73,6 +73,12 @@ the questions of `quick` and `hotfix`), because a subagent cannot ask a user.
   An agent that needs another's output starts in sequence, after that agent has returned.
 - **Plan first.** Run `nu-sdlc plan` at the start of `run` and `run --parallel`, and after any
   stop, to see what can run now, what waits and why, and what waits for a human.
+- **Validate a task plan before you run it.** When a request needs a plan of tasks beyond the
+  stage order (which agents, in what order, on which paths), write it as JSON and run
+  `nu-sdlc graph <plan.json> --epic <EP-id>`. Run only a plan it accepts, layer by layer as its
+  `layers` give; on a refusal, fix the plan, never the policy. When requirements, design or the
+  measured paths change, write the new plan and run `nu-sdlc graph <new.json> --previous <old.json>`:
+  rerun only the tasks under `redo`, keep the evidence of those under `keep`.
 - **One writer per file and per working tree.** Two agents that change code start together only
   when `nu-sdlc plan` puts their stories in one `parallel_groups` entry (the CLI checks that no
   `Depends-On` links them and that their `Blast-Radius` lists do not overlap; a story without
@@ -173,8 +179,10 @@ story was released or deployed unless `nu-sdlc status` prints `RELEASED`.
 07–12. Stage 12 logs `ok` only once the story is Done (the CLI refuses it before); while it waits for
 a pull request or a sign-off it logs `deferred`, as `stages/12-release.md` says. When the stage's `nu-sdlc` command exits non-zero,
 or a specialist's output fails the stage's contract, run **`nu-sdlc route <stage> <story-id> --note
-"<what failed>"`** and do what it says: `retry` → re-invoke the named agent once more for this
-stage; `reassess` → start the route's `agent` to diagnose (it reads, changes nothing and reports
+"<what failed>"`**, with `--category <kind>` when the kind is clear (`requirements`, `architecture`,
+`implementation`, `test-defect`, `environment`, `tool`, `dependency`, `integration`, `security`,
+`insufficient-evidence`, `authorization`), and do what it says: `retry` → re-invoke the named agent
+(the category may name another than the stage's usual one) once more for this stage; `reassess` → start the route's `agent` to diagnose (it reads, changes nothing and reports
 the cause), then re-invoke the route's `then` with those findings: it is not an extra attempt;
 `exhausted` → the story is now Blocked with a deferred decision; go back to `nu-sdlc next`. When a
 human answers that decision with "abandon the story", a human runs the transition to `Abandoned`;
@@ -232,7 +240,7 @@ moves on:
 | 08 Dependencies | `nu-sdlc depends US-... --on US-...,US-...` |
 | 09 Planning | `nu-sdlc tier US-... <tier> --stage 09-planning --by nu-architect` if tightening; `nu-sdlc field US-... Blast-Radius "<paths>"`; after its review `nu-sdlc review request US-... --kind security --by nu-architect` and `nu-sdlc new review "..." --kind security --story US-... --reviewer nu-security-architect --findings-file <path>`, and `nu-sdlc log 09-planning nu-security-architect US-... ok`; `nu-sdlc transition US-... Ready` (fails unless every AC has a `Verify:` line, and at async-review or above without the security review on record) |
 | 10 Implementation | `nu-sdlc branch start US-...`, then `nu-sdlc transition US-... "In Progress"`; a judgment call → `nu-sdlc decision defer US-... "question" --option a --option b` and keep going |
-| 11 Verification | `nu-sdlc verify floor US-...` first (FAIL → `nu-sdlc route`), then `nu-sdlc verify run US-...`, then `nu-sdlc review request US-... --kind code --by nu-qa-reviewer` and `nu-sdlc new review "..." --story US-... --reviewer nu-code-reviewer --body "<findings table or No findings., and Checked: <paths>>"` (an open row makes it fail), then `nu-sdlc transition US-... Verified` |
+| 11 Verification | `nu-sdlc verify floor US-...` first (FAIL → `nu-sdlc route`; `--clean` runs the checks in a fresh worktree of the commit, and the floor lists any ignored file it saw), then `nu-sdlc verify run US-...`, then `nu-sdlc review request US-... --kind code --by nu-qa-reviewer` and `nu-sdlc new review "..." --story US-... --reviewer nu-code-reviewer --body "<findings table or No findings., and Checked: <paths>>"` (an open row makes it fail), then `nu-sdlc transition US-... Verified` |
 | 12 Release | on the story's branch: `nu-sdlc verify floor US-...`, `nu-sdlc gate --release --story US-...` (a path outside the Blast-Radius → `nu-architect` widens it with `nu-sdlc field US-... Blast-Radius "<paths>"` when it belongs to the story, then the gate again), `nu-sdlc pr preview US-...`; then `integration: local` → `nu-integrator` checks with `nu-sdlc gate --release --story US-... --check`, merges and runs `nu-sdlc verify base`, then `nu-sdlc transition US-... Done` (refused until the verified commit is in the base branch), `integration: pr` → stop until the pull request is merged (a human runs `nu-sdlc pr open`; `nu-sdlc pr sync US-...` closes the story); unsigned hard-gate (the gate fails only with "cannot release") → no route, log `deferred`, report that a human must run `nu-sdlc signoff`, return to `nu-sdlc next` |
 | Discover | `nu-sdlc new epic "Discover: <idea>"`, then `nu-sdlc decision defer <EP-id> "..." --option ... --option none`; a human resolves it |
 | Hotfix | `nu-sdlc new epic "<problem>" --field Origin=hotfix`, `nu-sdlc interview record` (at most 4), `nu-sdlc new story ... --tier async-review`, `nu-sdlc tier US-... hard-gate --stage hotfix --by nu-architect` if tightening, `nu-sdlc field US-... Blast-Radius "<paths>"`, `nu-sdlc review request US-... --kind security --by nu-architect` and `nu-sdlc new review "..." --kind security --story US-... --reviewer nu-security-architect --findings-file <path>`, `nu-sdlc log hotfix nu-security-architect US-... ok`, `nu-sdlc transition US-... Ready` |
@@ -240,7 +248,8 @@ moves on:
 | Maintain | `nu-sdlc new epic "Maintenance: ..."`; per group `nu-sdlc new story "Upgrade <group>" --epic EP-... --tier <tier> --ac "..." --verify "shell <commands.test>"` |
 | Parallel run | `nu-sdlc plan` (`parallel_groups`), `nu-sdlc next --parallel N --claimant <name>` (exit 6: all claimed), `nu-sdlc release-claim US-... --claimant <name>`; `nu-integrator` takes `nu-sdlc merge-lock acquire --by <name>` and frees it with `release` |
 | open decision | `nu-decision-maker` runs `nu-sdlc decision decide <DC-id> "<answer>" --basis <ref> --reason "..." --by nu-decision-maker` |
-| any failure | `nu-sdlc route <stage> US-... --note "..."` |
+| any failure | `nu-sdlc route <stage> US-... --note "..." [--category <kind>]` |
+| a task plan | `nu-sdlc graph <plan.json> [--previous <old.json>] [--epic <EP-id>]` (exit 1: refused, read `errors`) |
 | any | `nu-sdlc log`, `nu-sdlc gate` before every commit (on a story's branch it judges that story and the repo-wide checks), `nu-sdlc routing <stage>`, `nu-sdlc status` (the completion state), `nu-sdlc plan` (`runs_alone` says why a story runs alone), `nu-sdlc agents`, `nu-sdlc profile show`, `nu-sdlc decision list`, `nu-sdlc history --summary`; a human only: `nu-sdlc release record --tag <v>` |
 
 Never write an id, a `Verified:` line, a `Status:` value or an `Operator-Signoff:` line by hand.

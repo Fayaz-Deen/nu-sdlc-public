@@ -212,7 +212,7 @@ def cmd_verify(a) -> int:
         print(f"verify base: {'PASS' if rep['ok'] else 'FAIL'} ({rep['branch']} at {(rep['commit'] or '')[:7]})")
         return 0 if rep["ok"] else 1
     if a.sub == "floor":
-        rep = floor.run(root, a.id)
+        rep = floor.run(root, a.id, clean=True if getattr(a, "clean", False) else None)
         for c in rep["checks"]:
             print(f"  {c['check']}: {c['state']}" + (f"  {c['cmd']}" if c.get("cmd") else ""))
             for line in c.get("tail", []):
@@ -226,6 +226,11 @@ def cmd_verify(a) -> int:
                 print(f"  {r} (a decision is deferred to a human)")
         if rep["base"] is None:
             print("  no start commit: run `nu-sdlc branch start` first")
+        ev = rep["evidence"]
+        print(f"  evidence: {ev['sha256'][:16]} ({'clean worktree' if ev['isolated'] else 'this checkout'})")
+        if ev["ignored_present"]:
+            print(f"  ignored files present ({len(ev['ignored_present'])}; they are in no commit and can change a result; "
+                  f"`--clean` runs without them): {', '.join(ev['ignored_present'][:5])}")
         print(f"floor: {'PASS' if rep['ok'] else 'FAIL'} ({a.id} at {rep['commit'][:7]})")
         return 0 if rep["ok"] else 1
     story = artifacts.find(root, a.id)
@@ -465,6 +470,23 @@ def cmd_plan(a) -> int:
     return 0
 
 
+def cmd_graph(a) -> int:
+    """Validate a proposed execution graph against policy; with --previous, say what a replan keeps."""
+    from . import graph
+    root = Path(a.root)
+    plan = graph.load(Path(a.file))
+    out = graph.validate(plan, sensitive_paths=artifacts.load_config(root)["sensitive_paths"],
+                         seats=loop.load_seats(root))
+    if a.previous:
+        out["replan"] = graph.replan(graph.load(Path(a.previous)), plan)
+    if a.epic and out["ok"]:
+        artifacts.find(root, a.epic)                       # an unknown id is refused before anything is written
+        memory.log_event(root, "loop", floor.AGENT, a.epic, "info",
+                         note=f"graph validated sha256={out['sha256']} tasks={len(plan['tasks'])} min_tier={out['min_tier']}")
+    _p(out)
+    return 0 if out["ok"] else 1
+
+
 def cmd_agents(a) -> int:
     rows = loop.agents(Path(a.root))
     if a.agent is None:
@@ -499,7 +521,7 @@ def cmd_routing(a) -> int:
 
 
 def cmd_route(a) -> int:
-    _p(loop.route_failure(Path(a.root), a.stage, a.story, note=a.note or ""))
+    _p(loop.route_failure(Path(a.root), a.stage, a.story, note=a.note or "", category=a.category))
     index.write(Path(a.root))
     return 0
 
@@ -577,6 +599,8 @@ def build() -> argparse.ArgumentParser:
     m = v.add_parser("mark"); m.add_argument("id"); m.add_argument("--ac", type=int, required=True); m.add_argument("--by", help=_BY)
     fl = v.add_parser("floor", help="tests, lint, format, typecheck, secrets and the test guard on the story's current commit")
     fl.add_argument("id")
+    fl.add_argument("--clean", action="store_true",
+                    help="run the checks in a fresh worktree of the commit: no untracked or ignored file of this checkout")
     v.add_parser("base", help="the repo's test command on the base branch after a merge, logged with the commit")
     p.set_defaults(f=cmd_verify)
 
@@ -704,6 +728,9 @@ def build() -> argparse.ArgumentParser:
     p.set_defaults(f=cmd_next)
     p = sp.add_parser("plan", help="what can run now, what waits and why, what may run together, what waits for a human (a read, JSON)")
     p.add_argument("--epic", help="only the stories of this epic"); p.set_defaults(f=cmd_plan)
+    p = sp.add_parser("graph", help="validate a proposed execution graph (JSON file) against policy; exit 1 when refused")
+    p.add_argument("file"); p.add_argument("--previous", help="the plan it replaces: which tasks keep their evidence")
+    p.add_argument("--epic", help="log the validated plan's hash on this epic"); p.set_defaults(f=cmd_graph)
     p = sp.add_parser("agents", help="each agent's frontmatter joined with the stage registry and the seats (a read, JSON)")
     p.add_argument("--agent", help="one agent's row"); p.set_defaults(f=cmd_agents)
     p = sp.add_parser("release-claim", help="free a story claimed by `next --parallel`"); p.add_argument("story")
@@ -716,7 +743,9 @@ def build() -> argparse.ArgumentParser:
     p = sp.add_parser("routing", help="who owns a stage, the specialists it may invoke, where a failure goes (a read)")
     p.add_argument("stage"); p.set_defaults(f=cmd_routing)
     p = sp.add_parser("route", help="a stage failed for a story: retry (with which agent) or Blocked + deferred decision")
-    p.add_argument("stage"); p.add_argument("story"); p.add_argument("--note", default=""); p.set_defaults(f=cmd_route)
+    p.add_argument("stage"); p.add_argument("story"); p.add_argument("--note", default="")
+    p.add_argument("--category", help="the kind of failure; the recovery strategy follows it (loop.FAILURE_STRATEGY)")
+    p.set_defaults(f=cmd_route)
     p = sp.add_parser("pause", help="[human] stop `nu-sdlc next` until resume"); p.add_argument("--by", help=_BY); p.add_argument("--note", default=""); p.set_defaults(f=cmd_pause)
     p = sp.add_parser("resume", help="[human] lift a pause"); p.add_argument("--by", help=_BY); p.set_defaults(f=cmd_resume)
     p = sp.add_parser("signoff", help="[human] record Operator-Signoff for a hard-gate story"); p.add_argument("story"); p.add_argument("--by", help=_BY); p.set_defaults(f=cmd_signoff)
