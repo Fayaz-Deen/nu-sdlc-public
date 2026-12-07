@@ -19,8 +19,10 @@ way, so the two can't drift.
                 reports session durations alongside stage cycle times.
   PreToolUse    (Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__.*) runs
                 nu_sdlc._hooks.block_handwritten_state; exit 2 blocks the call.
-                Any other exit is normalised to 0 so an environment where
-                `nu_sdlc` isn't importable fails open, not wedged.
+                Any other exit (nu_sdlc not importable, a crash) runs a shell
+                fallback: a protected action (push, merge, commit, sign-off,
+                state or agent-config write, non-read MCP tool) is blocked,
+                anything else allowed. Fails closed, not wedged.
   UserPromptSubmit, and PostToolUse on AskUserQuestion, run
                 nu_sdlc._hooks.human_turn: one reply of the human is counted, so
                 `nu-sdlc interview confirm` can tell that the human spoke after the
@@ -49,12 +51,25 @@ from pathlib import Path
 
 SETTINGS_REL = Path(".claude") / "settings.json"
 
+from ._hooks.fallback import PROTECTED as _FALLBACK_PATTERN
+
+# The guard decides (exit 0 or 2). Any other exit means Python could not run it (nu_sdlc not
+# importable, a crash before main): then the same coarse pattern the guard's own fallback uses blocks
+# a protected action from the saved payload, and anything else goes on. Fail closed, not wedged.
 _PRE_TOOL_USE_CMD = (
+    'p=$(cat); printf \'%s\' "$p" | python3 -m nu_sdlc._hooks.block_handwritten_state; rc=$?; '
+    '[ "$rc" -eq 0 ] && exit 0; [ "$rc" -eq 2 ] && exit 2; '
+    f"printf '%s' \"$p\" | grep -Eq '{_FALLBACK_PATTERN}|\"tool_name\": *\"mcp__' && "
+    '{ echo "nu-sdlc guard did not run (exit $rc): a protected action is blocked until python3 -m nu_sdlc '
+    'works; ordinary edits and reads still run" >&2; exit 2; }; exit 0'
+)
+# the command of earlier versions (any exit but 2 allowed): `merge` replaces it with the one above
+_OLD_PRE_TOOL_USE_CMDS = (
     "python3 -m nu_sdlc._hooks.block_handwritten_state; rc=$?; "
-    '[ "$rc" -eq 2 ] && exit 2; exit 0'
+    '[ "$rc" -eq 2 ] && exit 2; exit 0',
 )
 
-# The PreToolUse command fails open, so a session where `nu_sdlc` cannot be imported has no guard.
+# When `nu_sdlc` cannot be imported the guard runs only its shell fallback (protected actions blocked).
 # SessionStart says so in one line, which Claude Code shows the session.
 _GUARD_CHECK_CMD = (
     'python3 -c "import nu_sdlc._hooks.block_handwritten_state" >/dev/null 2>&1 || '
@@ -182,8 +197,11 @@ def _upgrade_legacy(event: str, groups: list) -> bool:
     group only when nothing is left in it; the merge then adds the guard under the current matcher.
     A user's own hook in that group keeps its matcher: it must not start to run for MCP tools."""
     changed = False
-    for g in [g for g in groups if isinstance(g, dict) and g.get("matcher") in _LEGACY_MATCHERS.get(event, ())]:
-        kept = [h for h in g.get("hooks") or [] if not (isinstance(h, dict) and h.get("command") == _PRE_TOOL_USE_CMD)]
+    ours = {_PRE_TOOL_USE_CMD, *_OLD_PRE_TOOL_USE_CMDS}
+    for g in [g for g in groups if isinstance(g, dict) and (g.get("matcher") in _LEGACY_MATCHERS.get(event, ())
+                                                           or event == "PreToolUse")]:
+        drop = ours if g.get("matcher") in _LEGACY_MATCHERS.get(event, ()) else set(_OLD_PRE_TOOL_USE_CMDS)
+        kept = [h for h in g.get("hooks") or [] if not (isinstance(h, dict) and h.get("command") in drop)]
         if kept == (g.get("hooks") or []):
             continue
         changed = True

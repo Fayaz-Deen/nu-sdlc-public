@@ -754,7 +754,41 @@ def agents(root: Path) -> list[dict[str, Any]]:
 REVERIFY_ROUTE = "release re-verify failed"   # the note prefix of a release re-check sent back to Stage 10
 
 
-def route_failure(root: Path, stage: str, story_id: str, note: str = "") -> dict[str, Any]:
+# ---------- failure categories: the recovery strategy follows the kind of failure ----------
+# category -> (who acts next instead of the trigger's on_fail, or None to keep it; the action word).
+# `escalate` asks a human at once (a retry cannot fix it); `stop` refuses the protected action and
+# asks a human; `replan` sends the plan back to the architect. Attempts still count against
+# max_retries, and the same category twice in a row changes strategy: the reassess agent diagnoses.
+FAILURE_STRATEGY: dict[str, tuple[str | None, str]] = {
+    "requirements": (None, "escalate"),
+    "authorization": (None, "stop"),
+    "architecture": ("nu-architect", "reassess"),
+    "implementation": (None, "retry"),
+    "test-defect": ("nu-qa-automation-engineer", "investigate-test"),
+    "environment": ("nu-environment-engineer", "repair-environment"),
+    "tool": ("nu-environment-engineer", "repair-environment"),
+    "dependency": ("nu-architect", "replan"),
+    "integration": ("nu-integrator", "integrate-sequentially"),
+    "security": ("nu-appsec-engineer", "security-review"),
+    "insufficient-evidence": ("nu-qa-reviewer", "reverify"),
+}
+_CATEGORY = re.compile(r"\bcategory=([a-z-]+)\b")
+
+
+def _category_of(note: str) -> str | None:
+    m = _CATEGORY.search(note or "")
+    return m.group(1) if m else None
+
+
+def route_failure(root: Path, stage: str, story_id: str, note: str = "", category: str | None = None) -> dict[str, Any]:
+    if category is not None and category not in FAILURE_STRATEGY:
+        raise SystemExit(f"category {category!r} is not one of {', '.join(sorted(FAILURE_STRATEGY))}")
+    if category:
+        note = f"category={category}" + (f" {note}" if note else "")
+    return _route_failure(root, stage, story_id, note, category)
+
+
+def _route_failure(root: Path, stage: str, story_id: str, note: str, category: str | None) -> dict[str, Any]:
     """Records the failure, then: retry with triggers[stage].on_fail while
     attempts <= max_retries; otherwise Blocked + a deferred decision. Before the last retry of a
     stage with 2 or more, a trigger's `reassess` agent diagnoses first, then `then` retries; a
@@ -770,13 +804,13 @@ def route_failure(root: Path, stage: str, story_id: str, note: str = "") -> dict
             and release.reverify_failed_on_tip(root, story)):
         tip = (release.story_tip(root, story) or "")[:7]
         out = _route(root, "11-verification", story, f"{REVERIFY_ROUTE} on {tip}" + (f": {note}" if note else ""),
-                     send_back=True, reassess_first=True)
+                     send_back=True, reassess_first=True, category=category)
         return {**out, "routed_from": "12-release"}
-    return _route(root, stage, story, note, send_back=stage == "10-implementation")
+    return _route(root, stage, story, note, send_back=stage == "10-implementation", category=category)
 
 
 def _route(root: Path, stage: str, story: Artifact, note: str, *, send_back: bool,
-           reassess_first: bool = False) -> dict[str, Any]:
+           reassess_first: bool = False, category: str | None = None) -> dict[str, Any]:
     story_id = story.id
     trig = trigger_for(load_registry(root), stage)
     events = memory.read_events(root, stage=stage, artifact_id=story_id)
@@ -785,15 +819,35 @@ def _route(root: Path, stage: str, story: Artifact, note: str, *, send_back: boo
     # under that name is a check's own record (a release re-check), not a routed attempt.
     since = max((i + 1 for i, e in enumerate(events) if e["agent"] == _ROUTE_AGENT and e["outcome"] == "deferred"
                  and e["note"].startswith(_EXHAUSTED)), default=0)
-    attempt = sum(1 for e in events[since:] if e["outcome"] == "fail" and e["agent"] != _ROUTE_AGENT) + 1
+    fails = [e for e in events[since:] if e["outcome"] == "fail" and e["agent"] != _ROUTE_AGENT]
+    attempt = len(fails) + 1
+    repeated = bool(category) and bool(fails) and _category_of(fails[-1]["note"]) == category
     memory.log_event(root, stage, trig.get("on_fail", "orchestrator"), story_id, "fail", note=note)
     max_retries = int(trig.get("max_retries", DEFAULT_MAX_RETRIES))
+    agent_for, action = FAILURE_STRATEGY.get(category or "", (None, "retry"))
+    if category == "security" and story.kind == "story" and (story.tier or "autonomous") == "autonomous":
+        from . import tier as tiers
+        artifacts.set_tier(root, story_id, "async-review")     # a security finding raises the risk; never lowers it
+        tiers.record(root, story_id, "async-review")
+    if action in ("escalate", "stop"):
+        return _exhaust(root, stage, story, note, attempt, trig,
+                        reason=("a requirements question a retry cannot answer" if action == "escalate"
+                                else "an authorization failure: the protected action stops"),
+                        extra={"category": category, "strategy": action})
     if attempt <= max_retries:
         out = {"action": "retry", "stage": stage, "story": story_id, "agent": trig.get("on_fail"),
                "attempt": attempt, "max_retries": trig.get("max_retries", DEFAULT_MAX_RETRIES)}
         # before the last retry; for a release re-check that fails what Stage 11 passed, on every attempt
         if trig.get("reassess") and max_retries >= 2 and (attempt == max_retries or reassess_first):
             out = {**out, "action": "reassess", "agent": trig["reassess"], "then": trig.get("on_fail")}
+        elif repeated:
+            # the same kind of failure twice: the same fix again is not a strategy; diagnose first
+            out = {**out, "action": "reassess", "agent": trig.get("reassess") or "nu-architect",
+                   "then": agent_for or trig.get("on_fail"), "reason": f"{category} failed twice in a row"}
+        elif category:
+            out = {**out, "agent": agent_for or trig.get("on_fail"), "strategy": action}
+        if category:
+            out = {**out, "category": category}
         errs = []
         if send_back and story.kind == "story" and story.status == "Verified":
             # back to Stage 10 (a merge conflict or a failed release re-check at 12): `next` resumes
@@ -801,6 +855,13 @@ def _route(root: Path, stage: str, story: Artifact, note: str, *, send_back: boo
             errs = status.transition(root, story_id, "In Progress")
         state = artifacts.find(root, story_id).status if story.kind == "story" else story.kind
         return {**out, "status": state, **({"transition_errors": errs} if errs else {})}
+    return _exhaust(root, stage, story, note, attempt, trig, reason="", extra={"category": category} if category else {})
+
+
+def _exhaust(root: Path, stage: str, story: Artifact, note: str, attempt: int, trig: dict, *, reason: str,
+             extra: dict) -> dict[str, Any]:
+    """Blocked + a deferred decision for a human; a released story is never moved back."""
+    story_id = story.id
     errs: list[str] = []
     if story.kind != "story":
         state = f"{story.kind} (not transitioned; decision deferred)"
@@ -809,14 +870,14 @@ def _route(root: Path, stage: str, story: Artifact, note: str, *, send_back: boo
     else:
         errs = status.transition(root, story_id, "Blocked")   # Blocked has no preconditions; errs stays empty
         state = "Blocked" if not errs else story.status
-    q = f"{stage} failed {attempt} time(s) for {story_id}" + (f": {note}" if note else "")
+    q = f"{stage} failed {attempt} time(s) for {story_id}" + (f" ({reason})" if reason else "") + (f": {note}" if note else "")
     d = decisions.defer(root, story_id, q, ["retry after a human change", "re-scope the story", "abandon the story"],
                         asked_by=f"nu-sdlc route ({stage})")
     memory.log_event(root, stage, _ROUTE_AGENT, story_id, "deferred", note=f"{_EXHAUSTED} {attempt}; decision {d['id']}")
     index.write(root)
     return {"action": "exhausted", "stage": stage, "story": story_id, "attempt": attempt,
             "max_retries": trig.get("max_retries", DEFAULT_MAX_RETRIES),
-            "status": state, "decision": d["id"], "transition_errors": errs}
+            "status": state, "decision": d["id"], "transition_errors": errs, **extra}
 
 
 # ---------- signoff ----------

@@ -285,8 +285,9 @@ def _still_open(ctx: _Ctx, row: Row, commit: str | None, seen: tuple[str, str] |
 
 
 def _checked_problem(ctx: _Ctx, kind: str, checked: list[str], found: set[str] | None) -> str | None:
-    """A code review of a story names at least one path the story changed (code first): `*`, a folder
-    or a path it did not change does not count."""
+    """A code review of a story names every path the story changed, release paths aside
+    (`review_full_coverage`, default on; off: at least one): `*`, a folder or a path it did not change
+    does not count."""
     if kind != "code" or not ctx.git:
         return None
     if found is None:
@@ -307,6 +308,11 @@ def _checked_problem(ctx: _Ctx, kind: str, checked: list[str], found: set[str] |
     if not named & pool:
         return ("the `Checked:` line names no measured path the story changed; name at least one of: "
                 + ", ".join(sorted(pool)[:10]))
+    if _cfg(ctx.root, ctx.cache).get("review_full_coverage", True) and (missed := sorted(pool - named)):
+        # coverage: every path the story changed (release paths aside) is named, so a review that read
+        # one file cannot pass for a change of ten
+        return (f"the `Checked:` line leaves {len(missed)} changed path(s) unreviewed; name each: "
+                + ", ".join(missed[:10]) + (" ..." if len(missed) > 10 else ""))
     return None
 
 

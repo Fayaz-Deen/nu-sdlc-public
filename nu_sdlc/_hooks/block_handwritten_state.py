@@ -1,5 +1,6 @@
 """PreToolUse hook: the line between the system doing the work and the human
-driving. Deterministic, tested, fails open.
+driving. Deterministic, tested. Fails closed for protected actions when it
+cannot decide (fallback.py); ordinary edits and reads still run.
 
 Claude Code runs this before a Bash, Edit, Write, MultiEdit, NotebookEdit or
 MCP tool call (matcher "Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__.*" in
@@ -113,6 +114,7 @@ from __future__ import annotations
 
 import json
 import re
+import signal
 import sys
 from pathlib import PurePath
 
@@ -480,8 +482,9 @@ def _gate_problems(cwd: str) -> list[str]:
     """The plain gate's violations for the project root, or [] when the root has no state folder.
     On a branch a story owns (its recorded `branch start`) while that story is In Progress or
     Verified, the gate judges that story and the repo-wide checks; on any other branch, or one
-    whose story is Done, Abandoned, Blocked, Draft or Ready, the whole repo. Fails open: any error
-    inside the check allows the commit and never crashes the hook.
+    whose story is Done, Abandoned, Blocked, Draft or Ready, the whole repo. Fails closed: when the
+    state folder exists and the check itself errors, the commit is refused with the error; a human
+    can commit in a terminal.
     The guard is not a git hook, so `git commit --no-verify` is checked like any other commit."""
     try:
         import os
@@ -494,8 +497,13 @@ def _gate_problems(cwd: str) -> list[str]:
         owner = branch.owner(root, gitio.current_branch(Path(cwd or root)))
         running = owner is not None and artifacts.find(root, owner).status in ("In Progress", "Verified")
         return gate.run(root, story=owner if running else None)
-    except (Exception, SystemExit):
-        return []
+    except (Exception, SystemExit) as e:
+        try:
+            has_state = bool(os.environ.get("NU_SDLC_STATE")) or (
+                Path(os.environ.get("CLAUDE_PROJECT_DIR") or cwd or ".") / STATE_DIR / "config.json").is_file()
+        except Exception:
+            has_state = True
+        return [f"the gate could not run ({type(e).__name__}: {str(e)[:200]}); the commit is refused until it does"] if has_state else []
 
 
 def _state_root_relation(file_path: str) -> str:
@@ -696,14 +704,49 @@ def decide(payload: dict) -> tuple[int, str]:
     return 0, ""
 
 
+WATCHDOG_SEC = 15   # below the hook's 20 s timeout: past it the guard decides by the fallback, not Claude Code
+
+
+class _Overtime(Exception):
+    pass
+
+
+def _on_alarm(signum, frame):
+    raise _Overtime()
+
+
 def main() -> int:
+    """Exit 2 blocks, 0 allows. When the guard cannot decide (unreadable payload, an error, overtime),
+    fallback.decide blocks a protected action and allows anything else: fail closed, not wedged."""
+    from nu_sdlc._hooks import fallback
     try:
-        payload = json.load(sys.stdin)
-    except (json.JSONDecodeError, ValueError, OSError):
-        return 0
-    if not isinstance(payload, dict):
-        return 0
-    rc, reason = decide(payload)
+        raw = sys.stdin.read()
+    except (OSError, ValueError):
+        raw = ""
+    tool = ""
+    try:
+        try:
+            payload = json.loads(raw)
+        except ValueError:
+            rc, reason = fallback.decide(raw, "", "the tool-call payload is not JSON")
+        else:
+            if isinstance(payload, dict) and isinstance(payload.get("tool_name") or "", str):
+                tool = payload.get("tool_name") or ""
+            if not isinstance(payload, dict) or not isinstance(payload.get("tool_input") or {}, dict):
+                rc, reason = fallback.decide(raw, tool, "the tool-call payload is not an object")
+            else:
+                if hasattr(signal, "SIGALRM"):
+                    signal.signal(signal.SIGALRM, _on_alarm)
+                    signal.alarm(WATCHDOG_SEC)
+                try:
+                    rc, reason = decide(payload)
+                finally:
+                    if hasattr(signal, "SIGALRM"):
+                        signal.alarm(0)
+    except _Overtime:
+        rc, reason = fallback.decide(raw, tool, f"the check ran past {WATCHDOG_SEC} s")
+    except Exception as e:                         # a guard bug must not become an allowed protected action
+        rc, reason = fallback.decide(raw, tool, f"the check failed: {type(e).__name__}")
     if rc == 2:
         sys.stderr.write(reason + "\n")
     return rc

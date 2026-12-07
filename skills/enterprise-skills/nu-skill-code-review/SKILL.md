@@ -46,7 +46,7 @@ The `--body` of `nu-sdlc new review`:
 
 Checked: src/orders/api.py, tests/test_orders.py
 ```
-With no finding: the line `No findings.` instead of the table, and the `Checked:` line. `Checked:` names the files read, at least one of them a file the story changed.
+With no finding: the line `No findings.` instead of the table, and the `Checked:` line. `Checked:` names the files read, among them every file the story changed (release paths aside): the CLI refuses a review that leaves one out.
 
 ## Do not
 - Do not review your own seat's work.

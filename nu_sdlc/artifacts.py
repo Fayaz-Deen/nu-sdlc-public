@@ -72,7 +72,52 @@ def state_root(root: Path) -> Path:
     p = Path(override)
     if not p.is_absolute() or not p.is_dir():   # a typo would make an empty state and report "all done"
         raise SystemExit(f"NU_SDLC_STATE must be the absolute path of an existing state folder; found {override!r}")
+    if (why := _foreign_state(str(Path(root).resolve()), str(p.resolve()))):
+        raise SystemExit(f"NU_SDLC_STATE={override!r} is refused: {why}. It may only name the state folder of "
+                         "this repository's main checkout (one git repository, its worktrees included)")
     return p
+
+
+_STATE_CHECKS: dict[tuple[str, str], str] = {}
+
+
+def _git_rev_parse(path: str, what: str) -> str | None:
+    import subprocess
+    try:
+        r = subprocess.run(["git", "-C", path, "rev-parse", what], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0 or not r.stdout.strip():
+        return None
+    d = Path(r.stdout.strip())
+    return str((d if d.is_absolute() else Path(path) / d).resolve())
+
+
+def _git_common_dir(path: str) -> str | None:
+    """The repository's shared git folder, or None; for a folder that is not a worktree's top level, None:
+    a `nu-sdlc` folder nested deeper in the tree is not a state folder."""
+    if _git_rev_parse(path, "--show-toplevel") != str(Path(path).resolve()):
+        return None
+    return _git_rev_parse(path, "--git-common-dir")
+
+
+def _foreign_state(root: str, override: str) -> str:
+    """Why the override cannot be this repository's state folder, or "". The override, symbolic links
+    resolved, is a folder named `nu-sdlc` holding config.json, and its parent shares one git
+    repository with `root` (a worktree shares its main checkout's). Cached per process."""
+    key = (root, override)
+    if key not in _STATE_CHECKS:
+        o = Path(override)
+        if o.name != STATE_DIR or not (o / "config.json").is_file():
+            why = f"it resolves to {override}, not a `{STATE_DIR}` folder holding config.json"
+        elif o == Path(root) / STATE_DIR:
+            why = ""
+        else:
+            mine, theirs = _git_rev_parse(root, "--git-common-dir"), _git_common_dir(str(o.parent))
+            why = "" if mine and mine == theirs else (
+                "it belongs to another git repository" if mine and theirs else "its git repository cannot be told")
+        _STATE_CHECKS[key] = why
+    return _STATE_CHECKS[key]
 
 
 def load_config(root: Path) -> dict:

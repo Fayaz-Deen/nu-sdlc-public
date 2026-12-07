@@ -29,7 +29,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import decisions, floor, gitio, human, index, interview, loop, scan, status, tier, verify
+from . import decisions, floor, gitio, human, index, interview, loop, memory, scan, status, tier, verify
 from . import release as rel
 from . import reviews as review_checks
 from .artifacts import (CLOSED, KIND_DIRS, STATUSES, TIERS, depends_on as artifacts_depends, load_all, load_config,
@@ -101,6 +101,7 @@ def check(root: Path, *, release: bool = False, story: str | None = None,
             for p in _radius_problems(s):
                 add(s.id, p)
     repo += index.check(root)
+    repo += memory.chain_problems(root)   # the ledger's hash chain is unbroken
     repo += human.problems(root)   # every human-only effect cites its authorization (no check value: `human audit`)
     clean = not repo and not any(per.values())
     for e in tier.check(root, write_ledger=clean and not check_only):

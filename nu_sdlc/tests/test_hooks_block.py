@@ -920,10 +920,12 @@ def test_a_parallel_worktree_reads_the_state_it_points_to(repo, tmp_path, monkey
     assert commit_in(worktree)[0] == 2
 
 
-def test_a_check_that_cannot_run_fails_open(repo, monkeypatch):
+def test_a_check_that_cannot_run_fails_closed(repo, monkeypatch):
+    # was fail-open before the hardening: a gate that cannot run now refuses the commit
     broken_story(repo)
     monkeypatch.setenv("NU_SDLC_STATE", "relative/not/a/state")      # state_root refuses it
-    assert commit_in(repo) == (0, "")
+    rc, reason = commit_in(repo)
+    assert rc == 2 and "could not run" in reason
 
 
 def test_text_that_only_names_a_commit_does_not_run_the_gate(repo):

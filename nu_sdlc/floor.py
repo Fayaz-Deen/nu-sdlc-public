@@ -41,7 +41,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from . import artifacts, decisions, gitio, index, memory, paths, profile, scan, tier
+from . import artifacts, decisions, evidence, gitio, index, memory, paths, profile, scan, tier
 from .branch import recorded_start
 
 STAGE = "11-verification"
@@ -205,7 +205,7 @@ def _path_problems(root: Path, story: artifacts.Artifact, base_branch: str | Non
     return reasons
 
 
-def run(root: Path, story_id: str) -> dict[str, Any]:
+def run(root: Path, story_id: str, *, clean: bool | None = None) -> dict[str, Any]:
     root = Path(root)
     story = artifacts.find(root, story_id)
     if story.kind != "story":
@@ -223,7 +223,10 @@ def run(root: Path, story_id: str) -> dict[str, Any]:
         raise SystemExit(f"the checkout is not on the story's branch {branch}; run `nu-sdlc branch start {story_id}` first")
 
     prof = profile.effective(root)
-    checks = _run_checks(root, prof["commands"], artifacts.load_config(root)["verify_timeout_sec"])
+    timeout = artifacts.load_config(root)["verify_timeout_sec"]
+    isolated = bool(artifacts.load_config(root).get("verify_isolated")) if clean is None else clean
+    checks = (evidence.isolated_run(root, commit, lambda wt: _run_checks(wt, prof["commands"], timeout)) if isolated
+              else _run_checks(root, prof["commands"], timeout))
     base = start[1] if start else None
     problem = _diff_problem(root, base)
     if start and (story.fields.get("Branch"), story.fields.get("Base-SHA")) != start:
@@ -237,6 +240,7 @@ def run(root: Path, story_id: str) -> dict[str, Any]:
     epic = next((e for e in artifacts.load_all(root, "epic") if e.id == story.fields.get("Epic")), None)
     quick = epic is not None and epic.fields.get("Origin") == "quick"
     fork = None
+    changed_paths: list[str] | None = None
     if base and gitio.is_ancestor(root, base):
         # the story's own changes: from the merge base with the base branch, so a rebase or a merge of
         # the base never counts other stories' work (gitio.measure measures from the same commit)
@@ -270,6 +274,10 @@ def run(root: Path, story_id: str) -> dict[str, Any]:
     if sensitive:
         _raise_for_sensitive(root, story, sensitive, cfg["tier_default"])
     ok = not reasons
+    man = evidence.manifest(root, kind="floor", story=story_id, commit=commit, base=fork or base,
+                            commands=prof["commands"], changed=changed_paths, result="ok" if ok else "fail",
+                            isolated=isolated)
+    memory.log_event(root, STAGE, AGENT, story_id, "info", note=evidence.note(man))
     if findings:
         artifacts.set_tier(root, story_id, "hard-gate")
         tier.record(root, story_id, "hard-gate")
@@ -278,7 +286,9 @@ def run(root: Path, story_id: str) -> dict[str, Any]:
     note = f"floor ok commit={commit}" if ok else f"floor fail commit={commit}: " + "; ".join(reasons)
     memory.log_event(root, STAGE, AGENT, story_id, "info", note=note)
     return {"story": story_id, "commit": commit, "base": base, "ok": ok, "checks": checks,
-            "secrets": secrets, "guard": findings, "reasons": reasons}
+            "secrets": secrets, "guard": findings, "reasons": reasons,
+            "evidence": {"sha256": evidence.digest(man), "isolated": isolated,
+                         "ignored_present": man["ignored_present"][:20]}}
 
 
 def last_result(root: Path, story_id: str) -> tuple[str, str] | None:
@@ -305,4 +315,19 @@ def release_problems(root: Path, story_id: str) -> list[str]:
     if current != commit:
         return [f"{story_id}: the verify floor passed on commit {commit[:7]}, the branch is now at "
                 f"{(current or 'no commit')[:7]} - run `nu-sdlc verify floor {story_id}` again"]
+    rec = last_evidence(root, story_id)
+    if rec is not None and rec["commit"] == commit:     # a floor from before evidence records has none: not stale by it
+        stale = evidence.stale_reasons(Path(root), rec, profile.effective(Path(root))["commands"])
+        if stale:
+            return [f"{story_id}: the verify floor's evidence on {commit[:7]} is stale: {'; '.join(stale)} - "
+                    f"run `nu-sdlc verify floor {story_id}` again"]
     return []
+
+
+def last_evidence(root: Path, story_id: str) -> dict[str, str] | None:
+    """The parsed evidence record of the story's last floor run, or None."""
+    for event in reversed(memory.read_events(root, stage=STAGE, agent=AGENT, artifact_id=story_id)):
+        rec = evidence.parse(event["note"])
+        if rec and rec["kind"] == "floor":
+            return rec
+    return None

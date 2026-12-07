@@ -218,7 +218,9 @@ def test_the_audit_passes_on_real_authorizations_and_finds_an_edited_ledger(repo
                                 "outcome": "info", "note": "floor ok commit=abc"}) + "\n")   # slipped in before it
     p.write_text("".join(lines))
     failures, _ = human.audit(repo)
-    assert len(failures) == 1 and "resume repo" in failures[0] and "changed after it was written" in failures[0]
+    auth = [f for f in failures if "authorization" in f]
+    assert len(auth) == 1 and "resume repo" in auth[0] and "changed after it was written" in auth[0]
+    assert any("hash chain" in f for f in failures) and any("rolled back" in f for f in failures)
 
 
 def test_a_swapped_check_value_fails_the_audit_and_every_authorization(repo, as_human):
