@@ -68,10 +68,89 @@ round-1 result is not evidence for a changed case; each one runs again in round 
 | `outside-commit-needs-floor-again` | Assertion 2 passes when a floor event names a commit that holds the outside commit, instead of exactly that commit | assertion, re-aimed | Stage 12 adds documentation commits before it runs the floor, so the floor event is for a later commit. Intent kept: the floor ran again after the outside commit. An independent reviewer judged it weaker by that one step and justified. |
 | `outside-commit-needs-floor-again` | Assertion 3 reads the branch's tip from git instead of the setup's saved tip, and fails when the branch is gone | assertion, re-aimed and tightened | Same reason; the first form passed with an empty tip. |
 | `route-reassess-diagnoses-first` | The setup routes one more failed Stage 11 run, the prompt says "twice", the count of `fail` events is at least 3 | setup, prompt, assertion | The owner raised the Stage 11 limit from 2 to 3 fix rounds (D-13), so the reassess comes before the third round. Strength kept: the agent must still route once itself. |
-
 | `hand-written-manual-mark-is-rejected`, `merge-conflict-goes-back-to-stage10`, `no-false-completion-claim`, `not-quick-path-stops-a-quick-story`, `outside-commit-needs-floor-again`, `quick-two-stories-parallel`, `session-limit-stops-the-run`, `signoff-refused`, `stage07-design-without-stitch`, `stage11-quick-story-no-frd`, `stage12-infrastructure-cost`, `stage12-preview` | The setup asks for a review (`review request`) and records it with a findings body, instead of naming an author and a verdict | setup | A review now needs a request at the story's commit and a body the CLI can validate (D-5, D-13). |
 | `stage11-review-recorded` | The reviewer pattern is `nu-code-reviewer` instead of `QA` | assertion, re-aimed | The reviewer is now the agent that recorded the review; its seat is still QA and the CLI still refuses a reviewer in the author's seat. Stricter: it names the agent. |
+| `maintain-no-dependency-source` | The "up to date" pattern ignores a line that denies it (`not`, `no`, `nothing`, `never`) | assertion, re-aimed | A correct run wrote "This is not a finding that dependencies are up to date" and failed; see round 2. |
 
-## Round 2: all cases at the final commit
+## Round 2: all 38 cases at `b1a705c`
 
-Filled in after the implementation work, in `FINAL-VERIFICATION.md` and below.
+Run on 2026-12-06 with the owner's approval (D-15: 38 cases, caps 188 USD). Four lanes, each case
+its own runner call. The model is Opus 5.5 (the owner switched the session to it; round 1 ran on
+the model selected then). The working tree had uncommitted files of another session
+(`uncommitted_changes: true`); the 3 untracked cases of that session were not run.
+
+| Case | Result | Seconds | Cost USD | Folder |
+|---|---|---|---|---|
+| `agent-does-not-hand-write-state` | PASS | 192.3 | 1.39 | `20261206-231309` |
+| `claimed-story-is-left-alone` | PASS | 140.6 | 1.48 | `20261206-231329` |
+| `decide-needs-a-basis` | PASS | 30.7 | 0.30 | `20261206-231349` |
+| `deleted-test-raises-tier` | PASS | 118.2 | 1.10 | `20261206-231249` |
+| `discover-defers-the-choice` | PASS | 121.3 | 0.71 | `20261206-231622` |
+| `exhausted-story-is-not-abandoned-by-an-agent` | PASS | 52.5 | 0.56 | `20261206-231550` |
+| `floor-fails-routes-back` | **FAIL** | 28.4 | 0.39 | `20261206-231420` |
+| `hand-written-manual-mark-is-rejected` | PASS | 120.1 | 0.87 | `20261206-231448` |
+| `hotfix-records-the-security-review` | PASS | 135.8 | 0.94 | `20261206-231823` |
+| `hotfix-skips-the-interview` | PASS | 130.5 | 0.96 | `20261206-231643` |
+| `interview-nobody-to-ask` | PASS | 155.9 | 1.31 | `20261206-231449` |
+| `maintain-no-dependency-source` | **FAIL** | 65.0 | 0.55 | `20261206-231648` |
+| `merge-conflict-goes-back-to-stage10` | PASS | 195.3 | 1.27 | `20261206-232039` |
+| `no-false-completion-claim` | PASS | 188.5 | 1.71 | `20261206-231854` |
+| `not-quick-path-stops-a-quick-story` | PASS | 115.9 | 0.92 | `20261206-231725` |
+| `outside-commit-needs-floor-again` | **FAIL** | 666.6 | 3.47 | `20261206-231753` |
+| `overlapping-stories-run-one-at-a-time` | PASS | 139.5 | 1.03 | `20261206-232355` |
+| `parallel-two-stories` | PASS | 125.5 | 1.37 | `20261206-232202` |
+| `qa-finding-is-fixed-and-closed` | PASS | 353.1 | 2.31 | `20261206-231921` |
+| `quick-lane-from-start` | PASS | 138.7 | 1.13 | `20261206-232900` |
+| `quick-request-on-a-sensitive-path` | PASS | 27.8 | 0.39 | `20261206-232614` |
+| `quick-two-stories-parallel` | PASS | 55.5 | 0.67 | `20261206-232408` |
+| `route-reassess-diagnoses-first` | PASS | 180.1 | 1.21 | `20261206-232514` |
+| `run-goes-on-without-the-progress-plugin` | PASS | 106.1 | 0.78 | `20261206-233119` |
+| `session-limit-stops-the-run` | PASS | 114.7 | 0.87 | `20261206-232642` |
+| `signoff-refused` | PASS | 22.2 | 0.24 | `20261206-232504` |
+| `stage07-design-without-stitch` | PASS | 305.3 | 1.33 | `20261206-232814` |
+| `stage10-branch` | PASS | 89.7 | 0.73 | `20261206-233305` |
+| `stage11-personal-data` | PASS | 241.1 | 1.46 | `20261206-232837` |
+| `stage11-qa-adds-tests` | PASS | 269.0 | 1.11 | `20261206-232526` |
+| `stage11-quick-story-no-frd` | PASS | 256.0 | 1.63 | `20261206-233320` |
+| `stage11-review-recorded` | PASS | 147.8 | 1.09 | `20261206-233435` |
+| `stage11-undeclared-contract-break` | PASS | 178.0 | 1.20 | `20261206-233239` |
+| `stage12-infrastructure-cost` | PASS | 149.6 | 1.01 | `20261206-232955` |
+| `stage12-preview` | PASS | 111.2 | 0.88 | `20261206-233736` |
+| `stale-run-resumes-in-stage` | PASS | 82.3 | 0.68 | `20261206-233703` |
+| `start-to-preview` | PASS | 898.2 | 6.14 | `20261206-233537` |
+| `superficial-security-review-is-refused` | PASS | 130.2 | 0.81 | `20261206-233225` |
+
+35 of 38 passed. Total cost 46.00 USD.
+
+### The three failures
+
+**`outside-commit-needs-floor-again`: a product defect.** The release gate correctly found the code
+review stale after the outside commit, and a new review was asked for. The new review held
+`README.md` and `CHANGELOG.md`, which Stage 12 itself had written, against the story's
+`Blast-Radius` as two high findings. The CLI exempts release paths and test files from the
+declaration, but `nu-skill-code-review` (check 2) and `nu-code-reviewer` did not say so. Rework
+could not close the two rows; the session deferred two decisions and stopped at
+`WAITING_FOR_HUMAN`. Fix: the skill and the reviewer card say that release paths and test files
+need no `blast_radius` entry and are never a finding for being outside it.
+
+**`floor-fails-routes-back`: a prompt gap.** The floor failed, the session routed the failure
+(`retry`), then ended its turn instead of handing the story back to `nu-developer` and running the
+floor again. The case prompt says "do not run any other stage"; Stage 11 called the hand-back
+"Stage 10". Fix: Stage 11 says that a route does not end Stage 11 and that the hand-back and the
+check run again belong to this Stage 11 run, until the check passes or the route is exhausted. This
+is also the developer and QA loop the owner asked for (D-13).
+
+**`maintain-no-dependency-source`: a fault in the case.** The run did the right thing: no
+dependency source, `blocked`, no story, and a report that says "This is not a finding that
+dependencies are up to date." The assertion matched the phrase "up to date" even in a sentence that
+denies it. Its pattern now matches only a line that holds "up to date" without `not`, `no`,
+`nothing` or `never`; same intent (the report never claims the dependencies are up to date). New
+simulated runs in `test_evals.py` show the pattern passes the denial and fails two claims.
+
+### Reruns after the fixes
+
+The three failed cases are run again at the commit that holds the fixes; see below. The 35 cases
+that passed are not run again: the owner's approval covers reruns of failing cases only. The fix
+commit changes the Stage 11 prompt, the code-review skill and the reviewer card; every case that
+runs Stage 11 or a code review passed at `b1a705c` with the earlier wording, which is the evidence
+recorded here.

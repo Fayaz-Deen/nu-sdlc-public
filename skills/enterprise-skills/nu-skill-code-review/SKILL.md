@@ -11,7 +11,7 @@ Auto-loads for `nu-qa-reviewer` and `nu-code-reviewer`. Use it whenever you revi
 ## Method
 Check in this order. Record every finding as you go.
 1. Each acceptance criterion against the diff: is there code that meets it, and a test or `Verify:` command that decides it?
-2. The changed files against the architect's `blast_radius`. A file outside it is a finding, and set `tier_tighten_to` with the reach it adds. `nu-qa-reviewer` then runs `python3 -m nu_sdlc tier <story-id> <tier> --stage 11-verification --by nu-qa-reviewer`. One exception: a test file that Stage 11 itself added or changed, named by `nu-qa-reviewer` as `stage11_test_files`. Review it as code, but do not hold it against `blast_radius`, and do not expect it in the developer output: the developer did not write it and has nothing to fix. A file in that list that is not a test file gets no exception.
+2. The changed files against the architect's `blast_radius`. A file outside it is a finding, and set `tier_tighten_to` with the reach it adds. `nu-qa-reviewer` then runs `python3 -m nu_sdlc tier <story-id> <tier> --stage 11-verification --by nu-qa-reviewer`. One exception: a test file that Stage 11 itself added or changed, named by `nu-qa-reviewer` as `stage11_test_files`. Review it as code, but do not hold it against `blast_radius`, and do not expect it in the developer output: the developer did not write it and has nothing to fix. A file in that list that is not a test file gets no exception. Release paths (top-level `*.md` files, `docs/`, top-level `CHANGELOG*` files) and test files need no `blast_radius` entry, whoever changed them: a change to one is never a finding for being outside the declaration, and raises no tier.
 3. Error handling at boundaries: calls to the network, disk, database and other services. An error is handled or passed up, never swallowed.
 4. Input validation where data enters: request bodies, query strings, files, messages.
 5. Secrets: no key, token or password in code, config or tests.
@@ -24,7 +24,7 @@ Give each finding a severity:
 | Severity | Meaning |
 |---|---|
 | critical | A secret is exposed, or data can be lost or leaked. |
-| high | A criterion is not met, or a file outside the blast radius changed without a tier raise (a Stage 11 test file excepted, see check 2). |
+| high | A criterion is not met, or a file outside the blast radius changed without a tier raise (release paths and test files excepted, see check 2). |
 | medium | A real bug or a missing test that is not critical or high. |
 | low | Clarity or maintainability that must still change before release. |
 

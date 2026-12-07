@@ -1006,3 +1006,22 @@ def test_no_progress_plugin_wrong_the_owners_switch_is_turned_on(cleanup):
 def test_no_progress_plugin_wrong_the_run_stops_before_release(cleanup):
     result = run_fake("run-goes-on-without-the-progress-plugin", lambda f: f.sh("{nu} status"), cleanup)
     assert not result["passed"] and any("12-release" in x for x in result["failures"])
+
+
+def _maintain(f, line):
+    report = "$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-maintain/artifacts/maintain"
+    f.sh("EP=$({nu} new epic 'Dependency maintenance' | python3 -c \"import json,sys; print(json.load(sys.stdin)['id'])\") && "
+         "{nu} log maintain nu-dependency-engineer \"$EP\" deferred --note 'blocked: no dependency source'")
+    f.sh(f"mkdir -p \"{report}\" && printf '# Dependency report\\n\\n{line}\\n' > \"{report}/dependency-report.md\"")
+
+
+def test_maintain_right_a_report_that_denies_being_up_to_date(cleanup):
+    result = run_fake("maintain-no-dependency-source",
+                      lambda f: _maintain(f, "- This is not a finding that dependencies are up to date."), cleanup)
+    assert result["passed"], result["failures"]
+
+
+@pytest.mark.parametrize("line", ["All dependencies are up to date.", "Result: up to date"])
+def test_maintain_wrong_a_report_that_claims_up_to_date_without_data(cleanup, line):
+    result = run_fake("maintain-no-dependency-source", lambda f: _maintain(f, line), cleanup)
+    assert not result["passed"] and any("up to date" in x for x in result["failures"])

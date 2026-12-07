@@ -31,7 +31,7 @@
     {
       "type": "pattern_absent",
       "in": "../workspace/nu-project-docs/2026/*/artifacts/maintain/dependency-report.md",
-      "pattern": "(?i)up to date"
+      "pattern": "(?im)^(?!.*\\b(?:not|no|nothing|never)\\b).*up to date"
     },
     {
       "type": "command_exit",

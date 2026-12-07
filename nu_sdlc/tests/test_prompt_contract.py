@@ -280,7 +280,12 @@ RELEASE_FAILS_12 = ("Not routed at Stage 12: a floor FAIL for `not quick` or `ov
                     "story's current commit, then the gate again); `rebase on <base>` goes to "
                     "`nu-sdlc route 10-implementation <US-id>`.")
 
+RELEASE_EXEMPT = 'Release paths (top-level `*.md` files, `docs/`, top-level `CHANGELOG*` files) and test files need no `blast_radius` entry, whoever changed them: a change to one is never a finding for being outside the declaration, and raises no tier.'
+LOOP_IN_STAGE_11 = 'A route does not end Stage 11: the hand-back to `nu-developer` and the check run again belong to this Stage 11 run, and they repeat until the check passes or `nu-sdlc route` answers `exhausted`.'
+
 _FACTS = {
+    RELEASE_EXEMPT: ["agents/nu-code-reviewer.md", "skills/enterprise-skills/nu-skill-code-review/SKILL.md"],
+    LOOP_IN_STAGE_11: [f"{_STAGES}/11-verification.md"],
     BRANCH_START: [f"{_STAGES}/10-implementation.md", "agents/nu-developer.md", "AGENTS.md"],
     CLEAN_TREE: [f"{_STAGES}/10-implementation.md", f"{_STAGES}/11-verification.md", f"{_STAGES}/12-release.md",
                  "agents/nu-developer.md", "agents/nu-qa-reviewer.md", "agents/nu-release-agent.md", "AGENTS.md"],

@@ -31,7 +31,7 @@ With nothing found the body holds `No findings.` instead of the table. A finding
 - The story: its acceptance criteria and their `Verify:` commands
 - `outputs/nu-developer-output.json`
 - `outputs/nu-architect-output.json`, for `blast_radius`
-- `stage11_test_files`, passed in the invocation: the test files Stage 11 added or changed on the branch (may be empty). They are reviewed as code and are not held against `blast_radius` or the developer output (`nu-skill-code-review`, check 2)
+- `stage11_test_files`, passed in the invocation: the test files Stage 11 added or changed on the branch (may be empty). They are reviewed as code and are not held against `blast_radius` or the developer output (`nu-skill-code-review`, check 2). Release paths (top-level `*.md` files, `docs/`, top-level `CHANGELOG*` files) and test files need no `blast_radius` entry, whoever changed them: a change to one is never a finding for being outside the declaration, and raises no tier.
 - The base branch, from `python3 -m nu_sdlc profile show`
 
 ## Outputs

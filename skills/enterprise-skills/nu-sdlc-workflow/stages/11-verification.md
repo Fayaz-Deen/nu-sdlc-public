@@ -15,7 +15,7 @@ uncommitted changes. The floor also refuses a checkout that is not on the story'
   again; `reassess` → start the route's `agent` (`nu-code-reviewer`) to diagnose (it reads, changes
   nothing, records no review and reports the cause), then hand back to the route's `then`
   (`nu-developer`) with those findings; a reassess is not an extra attempt; `exhausted` → Blocked,
-  back to `nu-sdlc next`. No specialist runs on a failing floor.
+  back to `nu-sdlc next`. No specialist runs on a failing floor. A route does not end Stage 11: the hand-back to `nu-developer` and the check run again belong to this Stage 11 run, and they repeat until the check passes or `nu-sdlc route` answers `exhausted`.
 - **FAIL with the reason `no test command`** is not the story's fault and is not routed. Only a
   human sets it (`nu-sdlc profile set commands.test <command>`, or `null` to switch the check off).
   `nu-sdlc decision defer <US-id> "Which test command does this repo use?" --option "set a command" --option "switch the check off"`,
@@ -57,7 +57,7 @@ writes `Verified:`. A `manual` AC stays pending until a human runs `nu-sdlc veri
 On FAIL: `nu-sdlc route 11-verification <US-id> --note "AC<n>: <tail of output>"`. `retry` → hand
 back to `nu-developer` (Stage 10) for the failing ACs only, then re-run `verify run`;
 `reassess` → `nu-code-reviewer` diagnoses first, as for the floor, then `nu-developer` gets its
-findings; `exhausted` → Blocked, back to `nu-sdlc next`. Stage 11 gives 3 fix rounds; before the
+findings; `exhausted` → Blocked, back to `nu-sdlc next`. As for the floor, the fix and `verify run` repeat in this Stage 11 run until it passes or the route is exhausted. Stage 11 gives 3 fix rounds; before the
 last one the route answers `reassess`: `nu-code-reviewer` diagnoses, then `nu-developer` fixes.
 
 On PASS: the independent review, by a seat other than the author's.
