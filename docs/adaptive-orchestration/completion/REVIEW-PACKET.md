@@ -130,15 +130,13 @@ The three failures:
 Every change to an existing case is listed with its reason in `EVALUATION-RESULTS.md` (setup
 lines for new CLI rules; four re-aimed assertions, none removed).
 
-Not yet done: rerun of the three failed cases at the fix commit. The 35 passing cases ran with
+Reruns at the fix commit `bb4e811` (2026-12-07): all three passed, 3.94 USD; round 2 total 49.94 USD. The 35 passing cases ran with
 the earlier Stage 11 and review-skill wording; the owner's approval covers reruns of failing cases
 only, so they will not be rerun unless the owner asks.
 
 ## 8. Not verified or not done
 
 - CI: not observed for any of the 7 local commits (nothing is pushed; the owner pushes).
-- The three reruns, a fresh clone of the final commit, `FINAL-VERIFICATION.md` and
-  `FINAL-REPORT.md`.
 - Python 3.10 and 3.13 (CI versions): only 3.9 ran locally.
 - The usage window of the owner's account was at 93 percent of its seven-day limit during round 2;
   further live runs may stop on that limit.

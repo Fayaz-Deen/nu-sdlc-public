@@ -149,7 +149,15 @@ simulated runs in `test_evals.py` show the pattern passes the denial and fails t
 
 ### Reruns after the fixes
 
-The three failed cases are run again at the commit that holds the fixes; see below. The 35 cases
+The three failed cases ran again at `bb4e811`, the commit that holds the fixes, on 2026-12-07:
+
+| Case | Result | Seconds | Cost USD | Folder |
+|---|---|---|---|---|
+| `floor-fails-routes-back` | PASS | 150.5 | 1.24 | `20261207-002518` |
+| `maintain-no-dependency-source` | PASS | 48.9 | 0.48 | `20261207-002749` |
+| `outside-commit-needs-floor-again` | PASS | 364.4 | 2.22 | `20261207-002534` |
+
+All 3 passed, 3.94 USD. Round 2 in all: 49.94 USD of the approved caps of 188 USD. The 35 cases
 that passed are not run again: the owner's approval covers reruns of failing cases only. The fix
 commit changes the Stage 11 prompt, the code-review skill and the reviewer card; every case that
 runs Stage 11 or a code review passed at `b1a705c` with the earlier wording, which is the evidence
