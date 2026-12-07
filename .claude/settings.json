@@ -7,6 +7,11 @@
             "type": "command",
             "timeout": 20,
             "command": "python3 -m nu_sdlc --root \"${CLAUDE_PROJECT_DIR:-.}\" log session claude-code \"\" started >/dev/null 2>&1; python3 -m nu_sdlc --root \"${CLAUDE_PROJECT_DIR:-.}\" status 2>/dev/null || true"
+          },
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "python3 -c \"import nu_sdlc._hooks.block_handwritten_state\" >/dev/null 2>&1 || echo 'nu-sdlc: the PreToolUse guard is NOT active in this session: python3 cannot import nu_sdlc. Fix: pip install -e <nu-sdlc checkout>, or set PYTHONPATH to the checkout, then start a new session.'"
           }
         ]
       }
@@ -24,12 +29,12 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Edit|Write|MultiEdit",
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__.*",
         "hooks": [
           {
             "type": "command",
             "timeout": 20,
-            "command": "python3 -m nu_sdlc._hooks.block_handwritten_state; rc=$?; [ \"$rc\" -eq 2 ] && exit 2; exit 0"
+            "command": "p=$(cat); printf '%s' \"$p\" | python3 -m nu_sdlc._hooks.block_handwritten_state; rc=$?; [ \"$rc\" -eq 0 ] && exit 0; [ \"$rc\" -eq 2 ] && exit 2; printf '%s' \"$p\" | grep -Eq 'git[^;&|]*[[:space:]](push|merge|rebase|reset|update-ref|remote|commit|filter-branch|replace)([^[:alnum:]-]|$)|gh[[:space:]]+(pr|api|release|repo)[[:space:]]|Operator-Signoff|(decision[[:space:]]+resolve|verify[[:space:]]+mark|signoff|human[[:space:]]+(enroll|audit)|release[[:space:]]+record|review[[:space:]]+restamp|profile[[:space:]]+set|pr[[:space:]]+open)|nu-sdlc/(epics|stories|reviews|pr|interviews|\\.ledger|INDEX\\.md|config\\.json|decisions\\.jsonl|stage-registry\\.json)|\\.claude/(settings|agents|skills|hooks)|\\.mcp\\.json|NU_SDLC_STATE|NU_SDLC_HUMAN_STORE|CLAUDECODE|\"tool_name\": *\"mcp__' && { echo \"nu-sdlc guard did not run (exit $rc): a protected action is blocked until python3 -m nu_sdlc works; ordinary edits and reads still run\" >&2; exit 2; }; exit 0"
           }
         ]
       }
