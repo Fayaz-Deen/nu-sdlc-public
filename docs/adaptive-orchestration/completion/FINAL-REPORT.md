@@ -173,7 +173,7 @@ case), smoke 5 of 5. Python 3.9 locally; CI uses 3.10 and 3.13.
 
 ## 19. CI results
 
-Not observed for any commit after `784662d`: none is pushed. CI runs after the owner's push.
+The owner pushed `9f03216` to `public` on 2026-12-07. CI run 47748707295 failed on both Python 3.10 and 3.13 in one step, `scripts/validate.sh`: tests (2087), scan and gate passed, but its end to end run made a repository with `git init`, whose default branch on the runner is `master`, and then switched to `main`. Local git defaults to `main`, which hid it. Fixed in the next commit with `git init -b main`; `validate.sh` then gave 0 findings here with git set to default to `master`. CI on that commit is to be observed after the owner's next push; `origin` was not pushed.
 
 ## 20. Remaining risks
 

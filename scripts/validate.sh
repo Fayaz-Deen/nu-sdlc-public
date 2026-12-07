@@ -41,7 +41,7 @@ T=$(mktemp -d); export NU_SDLC_HUMAN_STORE="$T.human/humans.json"; PW=$(python3 
 H="$PWD/evals/as_human.py"; hu(){ ( cd "$T" && NU_SDLC_EVAL_PASSPHRASE=$PW python3 "$H" -- $FA "$@" ); }
 # no terminal at all (a new session, stdin closed): what an agent's Bash tool has, even with CLAUDECODE cleared
 nt(){ ( cd "$T" && env -u CLAUDECODE python3 -c 'import subprocess,sys; sys.exit(subprocess.run(sys.argv[1:], start_new_session=True, stdin=subprocess.DEVNULL).returncode)' $FA "$@" ); }
-( cd "$T" && git init -q . && git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q --allow-empty -m init && env -u PYTHONPATH $FA init --product t >/dev/null </dev/null ) || bad "init ($FA)"
+( cd "$T" && git init -q -b main . && git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q --allow-empty -m init && env -u PYTHONPATH $FA init --product t >/dev/null </dev/null ) || bad "init ($FA)"
 ( cd "$T" && NU_SDLC_EVAL_PASSPHRASE=$PW python3 "$H" --enroll human >/dev/null ) || bad "enroll the human"
 id(){ python3 -c "import json,sys;print(json.load(sys.stdin)['id'])"; }; fa(){ ( cd "$T" && env -u CLAUDECODE $FA "$@" </dev/null ); }
 EP=$(fa new epic E | id); A=$(fa new story A --epic "$EP" --tier hard-gate --ac a --verify "shell true" --field Blast-Radius=a.txt | id)
