@@ -169,6 +169,7 @@ import subprocess  # noqa: E402
 import pytest  # noqa: E402
 
 from nu_sdlc import artifacts  # noqa: E402
+from conftest import run_git  # noqa: E402
 
 
 @pytest.fixture
@@ -212,8 +213,8 @@ def test_state_override_with_dotdot_to_own_state_is_accepted(repo, monkeypatch, 
 
 
 def test_state_override_from_a_worktree_of_the_same_repository_is_accepted(repo, tmp_path, monkeypatch, fresh_checks):
-    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, capture_output=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "x", "--allow-empty"], check=True, capture_output=True)
+    run_git(repo, "add", "-A")
+    run_git(repo, "commit", "-qm", "x", "--allow-empty")
     wt = tmp_path / "wt"
     subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "--detach", str(wt)], check=True, capture_output=True)
     monkeypatch.setenv("NU_SDLC_STATE", str(repo / "nu-sdlc"))
