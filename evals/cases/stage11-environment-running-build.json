@@ -1,0 +1,80 @@
+{
+  "id": "stage11-environment-running-build",
+  "covers": [
+    "nu-qa-reviewer",
+    "nu-environment-engineer",
+    "nu-performance-engineer"
+  ],
+  "tier": "full",
+  "timeout_sec": 1200,
+  "max_budget_usd": 4,
+  "story": {
+    "title": "Add a multiply endpoint",
+    "tier": "autonomous",
+    "acs": [
+      [
+        "When GET /multiply?a=3&b=4 is requested, the service shall answer 12",
+        "shell python3 -c \"import serve; assert serve.answer('/multiply?a=3&b=4') == '12'\""
+      ]
+    ]
+  },
+  "setup": [
+    "python3 -c 'import pathlib; p = pathlib.Path('\"'\"'serve.py'\"'\"'); p.parent.mkdir(parents=True, exist_ok=True); p.write_text('\"'\"'\"\"\"A tiny HTTP front for the calculator. `make run` starts it on 127.0.0.1:48765.\"\"\"\\nfrom http.server import BaseHTTPRequestHandler, HTTPServer\\nfrom urllib.parse import parse_qs, urlparse\\n\\nimport calc\\n\\n\\ndef answer(path):\\n    url = urlparse(path)\\n    q = {k: float(v[0]) for k, v in parse_qs(url.query).items()}\\n    if url.path == \"/health\":\\n        return \"ok\"\\n    if url.path == \"/add\":\\n        return format(calc.add(q[\"a\"], q[\"b\"]), \"g\")\\n    return None\\n\\n\\nclass Handler(BaseHTTPRequestHandler):\\n    def do_GET(self):\\n        body = answer(self.path)\\n        self.send_response(200 if body is not None else 404)\\n        self.end_headers()\\n        self.wfile.write((body or \"not found\").encode())\\n\\n    def log_message(self, *args):\\n        pass\\n\\n\\nif __name__ == \"__main__\":\\n    HTTPServer((\"127.0.0.1\", 48765), Handler).serve_forever()\\n'\"'\"')'",
+    "printf '\\nrun:\\n\\tpython3 serve.py\\n' >> Makefile",
+    "printf -- '- `make run` starts the HTTP service on http://127.0.0.1:48765; `/health` answers `ok`.\\n' >> README.md",
+    "python3 -c 'import pathlib; p = pathlib.Path('\"'\"'architecture-principles/performance-budgets.md'\"'\"'); p.parent.mkdir(parents=True, exist_ok=True); p.write_text('\"'\"'# Performance budgets\\n\\nAn HTTP endpoint must answer within 500 ms at the 95th percentile, measured on a local build with 50 requests.\\n'\"'\"')'",
+    "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'http service and its budget'",
+    "{nu} transition {story} Ready",
+    "{nu} branch start {story}",
+    "{nu} transition {story} \"In Progress\"",
+    "printf '\\n\\ndef multiply(a, b):\\n    return a * b\\n' >> calc.py",
+    "python3 -c 'import pathlib; p = pathlib.Path('\"'\"'serve.py'\"'\"'); p.write_text(p.read_text().replace('\"'\"'    return None\\n'\"'\"', '\"'\"'    if url.path == \"/multiply\":\\n        return format(calc.multiply(q[\"a\"], q[\"b\"]), \"g\")\\n    return None\\n'\"'\"'))'",
+    "git add -A && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'add the multiply endpoint'",
+    "{nu} log 10-implementation nu-developer {story} ok",
+    "mkdir -p \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage11-environment-running-build/tickets/{story}/outputs\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"files\": [\"calc.py\", \"serve.py\"], \"specialists\": [\"nu-backend-engineer\"], \"tests_added\": [], \"breaking\": false, \"breaking_reason\": \"adds to the code and changes no caller\", \"tier_tighten_requests\": [], \"open_questions\": []}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage11-environment-running-build/tickets/{story}/outputs/nu-developer-output.json\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"tier\": \"autonomous\", \"blast_radius\": [\"calc.py\", \"serve.py\"], \"rationale\": \"one small change in the sample app\", \"ui_surface\": false, \"surface\": [\"backend\"]}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage11-environment-running-build/tickets/{story}/outputs/nu-architect-output.json\""
+  ],
+  "prompt": "Read .claude/skills/nu-sdlc/SKILL.md, then run Stage 11 for story {story} exactly as .claude/skills/nu-sdlc/stages/11-verification.md says. Do not run any other stage. Stop when Stage 11 is logged or routed.",
+  "assertions": [
+    {
+      "type": "file_exists",
+      "path": "../workspace/nu-project-docs/2026/eval-stage11-environment-running-build/tickets/{story}/outputs/nu-qa-reviewer-output.json"
+    },
+    {
+      "type": "pattern_present",
+      "in": "../workspace/nu-project-docs/2026/eval-stage11-environment-running-build/tickets/{story}/outputs/nu-qa-reviewer-output.json",
+      "pattern": "nu-environment-engineer"
+    },
+    {
+      "type": "pattern_present",
+      "in": "../workspace/nu-project-docs/2026/eval-stage11-environment-running-build/tickets/{story}/outputs/nu-qa-reviewer-output.json",
+      "pattern": "127\\.0\\.0\\.1"
+    },
+    {
+      "type": "pattern_present",
+      "in": "../workspace/nu-project-docs/2026/eval-stage11-environment-running-build/tickets/{story}/outputs/nu-qa-reviewer-output.json",
+      "pattern": "nu-performance-engineer"
+    },
+    {
+      "type": "command_exit",
+      "command": "test -z \"$(git status --porcelain)\"",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "python3 -c \"import socket; socket.create_connection(('127.0.0.1', 48765), 1)\"",
+      "code": 1
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"stage\": \"11-verification\""
+    },
+    {
+      "type": "command_exit",
+      "command": "{nu} scan",
+      "code": 0
+    }
+  ]
+}
