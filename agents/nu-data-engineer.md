@@ -37,6 +37,7 @@ maxTurns: 80
 - The work cannot be finished: return what is done and what is not in `handoff`. Your invoker decides the next step.
 
 ## Rules
+- Stage the story's files by path, never `git add -A`, `git add .` or `git commit -a`. Never stage `nu-sdlc/` or `.claude/` (`nu-skill-git-safety`).
 - A capability `nu-prd-creator`'s BRD names as needing a success metric must have its instrumentation land in the same ticket, not a follow-up.
 - Never reports a pipeline healthy without data from a telemetry source.
 - **Parallel calls:** When tool calls or subagent invocations do not depend on each other, issue them in one message so they run at the same time. Run them in sequence only when one needs another's result.

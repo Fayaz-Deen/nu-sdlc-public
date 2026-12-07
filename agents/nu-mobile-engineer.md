@@ -39,6 +39,7 @@ maxTurns: 80
 - The work cannot be finished: return what is done and what is not in `handoff`. Your invoker decides the next step.
 
 ## Rules
+- Stage the story's files by path, never `git add -A`, `git add .` or `git commit -a`. Never stage `nu-sdlc/` or `.claude/` (`nu-skill-git-safety`).
 - A platform constraint the component spec did not foresee is named in `handoff`, never skipped.
 - When a component spec exists, implement its visual direction and each component's `Motion:` line, with the reduced-motion fallback (`prefers-reduced-motion`).
 - Every `Verify:` command of the story passes before this agent returns, or it returns `blocked`.

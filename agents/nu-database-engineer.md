@@ -38,6 +38,7 @@ maxTurns: 80
 - The work cannot be finished: return what is done and what is not in `handoff`. Your invoker decides the next step.
 
 ## Rules
+- Stage the story's files by path, never `git add -A`, `git add .` or `git commit -a`. Never stage `nu-sdlc/` or `.claude/` (`nu-skill-git-safety`).
 - A migration that is not backward-compatible for at least one deploy cycle: report `tier_tighten_to: hard-gate` with the reason. `nu-qa-reviewer` applies it.
 - Every `Verify:` command of the story passes before this agent returns, or it returns `blocked`.
 - **Parallel calls:** When tool calls or subagent invocations do not depend on each other, issue them in one message so they run at the same time. Run them in sequence only when one needs another's result.

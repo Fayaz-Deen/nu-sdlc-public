@@ -62,7 +62,9 @@ stage logged `deferred`, or `nu-sdlc route` returned `exhausted`.
   `nu-sdlc pr preview <US-id>` and is not transitioned. A human runs `nu-sdlc pr open <US-id>` for
   each and merges them.
 - **`integration: local`** — the coordinator stops after the gate and the preview pass and does
-  **not** transition the story. You then invoke `nu-integrator` for one story at a time; it never
+  **not** transition the story. An agent merges into the base branch only as the integrator does.
+  `nu-integrator` checks with `nu-sdlc gate --release --story <US-id> --check`, merges, then runs
+  `nu-sdlc verify base`. You then invoke `nu-integrator` for one story at a time; it never
   runs the release gate from `<main>` (the coordinator ran it in the story's worktree): it checks,
   read-only, with `nu-sdlc gate --release --story <US-id> --check` that the gate passed for the
   story's current branch tip, then holds

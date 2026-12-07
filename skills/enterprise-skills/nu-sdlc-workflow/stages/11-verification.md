@@ -5,8 +5,9 @@
 First the floor, before any specialist: **`nu-sdlc verify floor <US-id>`**. On the story's current
 commit it runs the test, lint, format and typecheck commands of the repo profile
 (`nu-sdlc profile show`), scans the files the story changed for secrets, and runs the test guard.
-It refuses a working tree with uncommitted changes, and a checkout that is not on the story's
-branch: run `nu-sdlc branch start <US-id>` and try again.
+`nu-sdlc verify run` and `nu-sdlc verify floor` check a commit: they refuse a working tree with
+uncommitted changes. The floor also refuses a checkout that is not on the story's branch: run
+`nu-sdlc branch start <US-id>` and try again.
 
 - **FAIL** (a command failed, a secret was found, or the story has no usable start commit):
   `nu-sdlc route 11-verification <US-id> --note "floor: <reasons>"`.
@@ -33,6 +34,10 @@ branch: run `nu-sdlc branch start <US-id>` and try again.
   story to hard-gate, so a human signs off before release. Go on.
 - A check printed as `not configured` is not a pass. Name it in `outputs/nu-qa-reviewer-output.json`.
 
+The floor's FAIL reasons that are not routed: `no test command` (a human sets it), `not quick` and
+`overlap with <US-id>` (back to `nu-sdlc next`); `rebase on <base>` goes to
+`nu-sdlc route 10-implementation <US-id>`.
+
 Then `nu-qa-reviewer` coordinates: `nu-qa-automation-engineer` always; `nu-appsec-engineer`
 when the tier is async-review/hard-gate or the story touches auth/payments/PII;
 `nu-performance-engineer` for the budgets; `nu-accessibility-engineer` if Stage 07 ran or the
@@ -52,9 +57,12 @@ writes `Verified:`. A `manual` AC stays pending until a human runs `nu-sdlc veri
 On FAIL: `nu-sdlc route 11-verification <US-id> --note "AC<n>: <tail of output>"`. `retry` → hand
 back to `nu-developer` (Stage 10) for the failing ACs only, then re-run `verify run`;
 `reassess` → `nu-code-reviewer` diagnoses first, as for the floor, then `nu-developer` gets its
-findings; `exhausted` → Blocked, back to `nu-sdlc next`.
+findings; `exhausted` → Blocked, back to `nu-sdlc next`. Stage 11 gives 3 fix rounds; before the
+last one the route answers `reassess`: `nu-code-reviewer` diagnoses, then `nu-developer` fixes.
 
-On PASS: the independent review, by a seat other than the author's. `nu-qa-reviewer` asks for it:
+On PASS: the independent review, by a seat other than the author's.
+`nu-qa-reviewer` asks for the code review and `nu-code-reviewer` records it.
+`nu-sdlc review request` comes before every `nu-sdlc new review`. `nu-qa-reviewer` asks for it:
 `nu-sdlc review request <US-id> --kind code --by nu-qa-reviewer` (the CLI records the story's tip
 and the paths it changed). Then it invokes `nu-code-reviewer` and names the test files this stage
 added or changed (`stage11_test_files`), so they are not held against the blast radius. It reads the
@@ -74,9 +82,9 @@ finding, and with it a commit of the fix.
 The fix loop: QA writes findings as rows of the review's findings table; `nu-developer` fixes only
 the open rows and names the commit of each fix; QA checks each row again in the next review. That
 review lists every row the failing review left open, at its severity or higher, each with
-`fixed <commit>` (one of the story's own commits that changes code and is a new change: a rebased
-or reworded copy of the reviewed work does not count), `accepted <DC-id>` or still `open`; a row it
-leaves out stays open. To accept a finding instead of fixing it, a human decides:
+`fixed <commit>` (one of the story's own commits that changes code and is a new change),
+`accepted <DC-id>` or still `open`; a row it leaves out stays open. A rebased or reworded copy of
+the reviewed work is not a fix. To accept a finding instead of fixing it, a human decides:
 `nu-sdlc decision defer <US-id> "<the finding's text>" --option "accept the risk" --option "fix it"`;
 only a human's answer `accept the risk` lets a row say `accepted <DC-id>`. After a `fail` review the fix needs a new `pass`
 review. Verified and Done are refused while the latest code

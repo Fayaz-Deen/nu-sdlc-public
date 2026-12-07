@@ -10,8 +10,13 @@ name (get, list, search, read) is allowed. Any other MCP tool is blocked when
 a string in its input holds a sign-off line (human-only); when its name opens,
 changes or merges a pull request or pushes files, on any server, or, on a git
 host's server (its name holds `git`), pushes, merges, forks or writes a file,
-branch or repository (outward); and when a path in its input names a
-self-modify file, a CLI-owned file or a state artifact. A command sent to
+branch or repository (outward); when its own name, read word by word, is a
+write verb, a noun of the agent's own configuration and qualifiers only
+(self-modify, `_mcp_self_modify`: a name rule and a seatbelt, since a tool with
+another name can change the same settings, and a plugin, permission or hook
+of a project or a site is normal work); and
+when a path in its input names a self-modify file, a CLI-owned file or a state
+artifact. A command sent to
 the user's Terminal pane (an MCP tool of a `terminal` server with a
 `command` input) is read with the Bash rules. NotebookEdit is read like Write.
 
@@ -75,7 +80,9 @@ Blocked, in order of precedence:
                  .claude/skills/, .claude/hooks/, .mcp.json, or an installed
                  nu_sdlc under site-packages -- an agent may not change its own
                  hooks, definitions, skills or MCP servers. Those are edited in
-                 the nu-sdlc checkout and re-installed.
+                 the nu-sdlc checkout and re-installed. Also an MCP tool named
+                 for a write of the agent's own configuration (above); that
+                 reason says a human changes agent settings.
   cli-owned      Writes to INDEX.md, config.json, decisions.jsonl,
                  stage-registry.json, .ledger/, pr/ or interviews/ under a state
                  root, by any tool. (config.json holds operator_signoff_for;
@@ -196,6 +203,20 @@ _SELF_MODIFY_PATH = re.compile(
 _MCP_OUTWARD_ANY = re.compile(r"pull_request|merge_request|push_files")
 _MCP_OUTWARD_GIT = re.compile(r"push|merge|fork|(?:create|update|delete)_(?:or_update_)?(?:file|branch|repository)s?$")
 _MCP_READ = re.compile(r"^(?:get|list|search|read)_|_read$|^(?:get|list|search|read)$")
+# An MCP tool whose own name is a write of the agent's own configuration, read word by word (`_`, `-`,
+# `.` and camelCase): a write verb, a configuration noun, and no other word than a qualifier. A noun
+# that a project, a site or a drive also has (a plugin, a permission, a hook, a setting) counts only
+# on an agent host or with a qualifier that says whose it is. A name rule: a seatbelt.
+_MCP_SELF_VERBS = {"set", "update", "write", "install", "uninstall", "enable", "disable", "create", "delete", "add",
+                   "remove", "grant", "revoke", "modify", "edit", "patch", "put", "register", "toggle", "configure",
+                   "save"}
+_MCP_SELF_ONLY = {"settings", "hooks", "preferences", "permission_mode", "allowed_tools", "mcp_server", "mcp_servers"}
+_MCP_SELF_SHARED = {"permission", "permissions", "setting", "hook", "plugin", "plugins"}
+_MCP_SELF_WHOSE = {"user", "session", "local", "my", "agent", "claude"}
+_MCP_SELF_QUALIFIERS = _MCP_SELF_WHOSE | {"mode"}
+_MCP_SELF_PAIRS = {("permission", "mode"): "permission_mode", ("allowed", "tools"): "allowed_tools",
+                   ("mcp", "server"): "mcp_server", ("mcp", "servers"): "mcp_servers"}
+_MCP_AGENT_HOST = re.compile(r"^(?:ccd_|claude)|settings")
 _REVIEW_FIELD = re.compile(r"\*\*(?:Verdict|Author|Reviewer|Story):\*\*")
 # the fields the CLI stamps on a review (reviews.py): refused in a review file, and in a Bash write
 # that names a reviews/ folder (a `**Commit:**` line in a changelog is no review field)
@@ -348,6 +369,8 @@ R_SELF_MODIFY = ("An agent may not modify its own hooks, agent definitions, skil
                  "(.claude/settings*.json, .claude/agents/, .claude/skills/, .claude/hooks/, .mcp.json, an "
                  "installed nu_sdlc), nor git's own .git/config and .git/hooks/. Change them in the nu-sdlc "
                  "checkout and run `nu-sdlc install`; git's settings are a human's.")
+R_MCP_SELF_MODIFY = ("An agent does not change its own settings, permission mode, hooks, plugins, preferences or MCP "
+                     "servers through a tool (refused by the tool's name, a seatbelt): a human changes agent settings.")
 R_REVIEW_FIELD = ("A review's Story, Epic, Author, Reviewer, Verdict, Kind, Commit, Paths-SHA1, Request, "
                   "Findings-SHA256 and Scope-Paths header fields are written only by `nu-sdlc new review`, never by "
                   "hand; a new verdict is a new review.")
@@ -427,212 +450,12 @@ def _remote_change(cmd: str) -> bool:
     return any((call := _git_call(seg)) and _changes_remote(call[0], call[1]) for seg in _segments(cmd))
 
 
-_MERGE_ARG_OPTS = ("-m", "-F", "-s", "-X", "--strategy", "--strategy-option", "--file", "--message", "--into-name",
-                   "--cleanup")
-
-
-# a `git merge` or `git pull` anywhere in the text, with what follows it up to a quote or a separator:
-# what the word-by-word reading below cannot reach (inside `$(..)`, backticks, `eval`) is read from here
-_MERGE_TEXT = re.compile(r"\bgit(?:\s+(?:-[cC]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+(merge|pull)(?=[\s;&|)'\"`]|$)"
-                         r"([^;&|\n)'\"`]*)")
-# words that move the checkout, or run git elsewhere, in the same command: the merge is then judged
-# as if the checkout were on the base branch (where it may well be by the time it runs)
-_MOVE_CONTEXT = re.compile(
-    r"\bgit\b[^;&|\n]*?\s(?:switch|checkout)\b"
-    r"|(?:^|[\s;&|(])(?:cd|pushd|popd)(?=\s|$|;)"
-    r"|[()`]|\$\(|\beval\b|\b(?:sh|bash|zsh|dash|ksh)\s+-\w*c\b"
-    r"|\s-C(?=\s|$)|--git-dir|--work-tree|\bGIT_DIR=|\bGIT_WORK_TREE="
-)
-_SHELLS = ("sh", "bash", "zsh", "dash", "ksh")
-
-
-def _shell_inner(seg: str) -> str | None:
-    """The command string of `sh -c '...'` (any shell named in `_SHELLS`) or of `eval ...`."""
-    import shlex
-    try:
-        toks = shlex.split(seg)
-    except ValueError:
-        return None
-    if toks and toks[0] == "eval":
-        return " ".join(toks[1:])
-    if toks and toks[0].rsplit("/", 1)[-1] in _SHELLS:
-        for i, t in enumerate(toks[1:-1], 1):
-            if t.startswith("-") and "c" in t[1:]:
-                return toks[i + 1]
-    return None
-
-
-def _merge_calls(cmd: str) -> list[tuple[str, list[str], str | None]]:
-    """(merge or pull, its arguments, the `-C` folder) for each one in the command."""
-    import shlex
-    calls: list[tuple[str, list[str], str | None]] = []
-    for seg in _segments(cmd):
-        seg = seg.strip().lstrip("({").rstrip(")}").strip()
-        call = _git_call(seg)
-        if call and call[0] in ("merge", "pull"):
-            calls.append(call)
-        elif call is None and (inner := _shell_inner(seg)) is not None:
-            calls += _merge_calls(inner)
-    found = _MERGE_TEXT.findall(cmd)
-    if len(found) > len(calls):               # one the word-by-word reading missed: read them all from the text
-        calls = []
-        for verb, tail in found:
-            try:
-                calls.append((verb, shlex.split(tail), None))
-            except ValueError:
-                calls.append((verb, tail.split(), None))
-    return calls
-
-
-def _refs(args: list[str]) -> list[str]:
-    refs, skip = [], False
-    for a in args:
-        if skip:
-            skip = False
-        elif a in _MERGE_ARG_OPTS:
-            skip = True
-        elif not a.startswith("-"):
-            refs.append(a)
-    return refs
-
-
-def _local_source(source: str, cwd: str) -> bool:
-    """`git pull <source>` names this repository or a folder, not a remote on a host."""
-    from pathlib import Path
-    if source in (".", "..") or source.startswith(("/", "./", "../", "~", "file://")):
-        return True
-    try:
-        return (Path(cwd or ".") / source).is_dir()
-    except OSError:
-        return False
-
-
-def _merge_problem(cmd: str, cwd: str) -> str | None:
-    """Why an agent's `git merge`, or `git pull` of a local ref, onto the base branch is refused, or
-    None. Only a story's recorded branch whose read-only release check is clean may be merged there.
-    A command that also moves the checkout or runs git elsewhere (a switch, a checkout, `cd`, a
-    subshell, `-C`, `--git-dir`, `--work-tree`) is judged as if on the base branch. The base branch
-    itself (or `origin/<base>`) passes in every form: that moves a story's branch. `--abort`,
-    `--continue` and `--quit` pass. Fails open like the commit check: no state folder, or an error
-    inside the check."""
-    calls = _merge_calls(cmd)
-    as_base = bool(calls) and bool(_MOVE_CONTEXT.search(cmd))
-    for verb, args, cdir in calls:
-        if verb == "merge" and any(a in ("--abort", "--continue", "--quit") for a in args):
-            continue
-        refs = _refs(args)
-        if verb == "pull":
-            if not refs or not _local_source(refs[0], cwd):
-                continue                      # the upstream, or a remote on a host: what is there already
-            refs = refs[1:]
-        why = _merge_refused(cwd, cdir, refs, as_base or cdir is not None)
-        if why:
-            return why
-    return None
-
-
-def _merge_refused(cwd: str, cdir: str | None, refs: list[str], as_base: bool) -> str | None:
-    try:
-        import os
-        from pathlib import Path
-
-        from nu_sdlc import artifacts, branch, gate, gitio, profile
-        root = Path(os.environ.get("CLAUDE_PROJECT_DIR") or cwd or ".")
-        if not (artifacts.state_root(root) / "config.json").is_file():
-            return None
-        base = profile.effective(root)["base_branch"]
-        if not base:
-            return None
-        if refs and all(r in (base, f"origin/{base}", f"refs/heads/{base}", f"refs/remotes/origin/{base}") for r in refs):
-            return None                       # taking in the base branch moves a story's branch, not the base
-        if not as_base:
-            on = gitio.current_branch(Path(cwd or root))
-            if on is not None and on != base:
-                return None                   # a merge on another branch; a place that cannot be told counts as the base
-        owners = {name: sid for sid, (name, _) in branch.recorded_starts(root).items()}
-        if not refs:
-            return f"{R_MERGE} No branch was named."
-        for ref in refs:
-            sid = owners.get(ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref)
-            if sid is None:
-                return f"{R_MERGE} `{ref}` is no story's recorded branch."
-            errs = gate.run(root, release=True, story=sid, check_only=True)
-            if errs:
-                return f"{R_MERGE} `nu-sdlc gate --release --story {sid} --check` is not clean: {errs[0]}"
-        return None
-    except (Exception, SystemExit):
-        return None
+# the merge and state-folder rules; imported after the helpers they read (guard_git imports this module)
+from nu_sdlc._hooks import guard_git  # noqa: E402
 
 
 _RV_NAME = re.compile(r"^(RV-[0-9A-Z]{12})")
 _LEDGER_FILE = re.compile(r"(?<![\w.-])events\.jsonl\b")
-
-
-def _in_state_dir(path: str) -> bool:
-    """`path` is a state folder (a `nu-sdlc` folder that holds config.json) or lies inside one."""
-    import os
-    p = path
-    while True:
-        if os.path.basename(p) == STATE_DIR and os.path.isfile(os.path.join(p, "config.json")):
-            return True
-        parent = os.path.dirname(p)
-        if parent == p:
-            return False
-        p = parent
-
-
-def _enters_state_dir(cmd: str, cwd: str) -> bool:
-    """The command runs inside a state folder: its working folder is one, or a `cd`, `pushd`, `git -C`
-    or a subshell's `cd` goes into one. A folder named by a variable counts when its text names one."""
-    import os
-    base = cwd or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
-    if _in_state_dir(os.path.realpath(base)):
-        return True
-    for seg in _segments(cmd):
-        toks = seg.strip().lstrip("(").split()
-        target = toks[1] if len(toks) > 1 and toks[0] in ("cd", "pushd") else None
-        if target is None and toks and toks[0] == "env":              # `env -C <dir>`, `env --chdir=<dir>`
-            target = next((toks[i + 1] for i, t in enumerate(toks[:-1]) if t == "-C"), None) or next(
-                (t.split("=", 1)[1] for t in toks if t.startswith("--chdir=")), None)
-        if target is None and (call := _git_call(seg)):
-            target = call[2]
-        if not target:
-            continue
-        target = target.strip("'\")")
-        if "$" in target or "`" in target:
-            if STATE_DIR in target or _VAR_NAMES_STATE_DIR.search(cmd):
-                return True
-            continue
-        if _in_state_dir(os.path.realpath(os.path.join(base, os.path.expanduser(target)))):
-            return True
-    return False
-
-
-_VAR_NAMES_STATE_DIR = re.compile(rf"\b\w+=['\"]?[^\s;&|'\"]*{re.escape(STATE_DIR)}")
-_REDIRECT_OUT = re.compile(r">>?\s*(?!&|/dev/null\b)[^\s&]")
-
-
-def _state_dir_write(cmd: str, cwd: str) -> bool:
-    """The command runs inside a state folder and one of its segments does more than read, change
-    folder or call the CLI without a redirect; the string of `sh -c`, `bash -c` or `eval` is read the
-    same way."""
-    segs = _segments(cmd)
-    if _enters_state_dir(cmd, cwd) and not all(
-            _plain_read(s) or (_NU_SDLC_CLI.search(s) and not _REDIRECT_OUT.search(s)) for s in segs):
-        return True
-    return any((inner := _shell_inner(s.strip().lstrip("({"))) is not None and _state_dir_write(inner, cwd)
-               for s in segs)
-
-
-def _plain_read(seg: str) -> bool:
-    """A segment that only reads, or only changes folder."""
-    toks = seg.strip().lstrip("(").split()
-    if toks and toks[0] in ("cd", "pushd", "popd"):
-        return True
-    call = _git_call(seg)
-    if call is not None:
-        return call[0] in _READ_ONLY_GIT and not _VERB_ACTS["git"].search(seg) and not _SHELL_ACTS.search(seg)
-    return _read_only_segment(seg.strip().rstrip(")"))
 
 
 def _recorded_review(file_path: str, cwd: str) -> bool:
@@ -742,7 +565,7 @@ def _decide_bash(cmd: str, cwd: str = "") -> tuple[int, str]:
         return 2, R_OUTWARD
     if _REMOTE_CHANGE.search(cmd) or _remote_change(cmd):
         return 2, R_REMOTE
-    if (why := _merge_problem(cmd, cwd)):
+    if (why := guard_git._merge_problem(cmd, cwd)):
         return 2, why
     if _touches_protected_unsafely(cmd, _SELF_MODIFY_PATH):
         return 2, R_SELF_MODIFY
@@ -750,7 +573,7 @@ def _decide_bash(cmd: str, cwd: str = "") -> tuple[int, str]:
         return 2, R_SHADOW
     if _touches_protected_unsafely(cmd, _CLI_OWNED_PATH) or _touches_protected_unsafely(cmd, _CLI_OWNED_BARE):
         return 2, R_CLI_OWNED
-    if _touches_protected_unsafely(cmd, _LEDGER_FILE) or _state_dir_write(cmd, cwd):
+    if _touches_protected_unsafely(cmd, _LEDGER_FILE) or guard_git._state_dir_write(cmd, cwd):
         return 2, R_STATE_DIR
     if any(_COMMIT.match(seg.strip()) for seg in _segments(cmd)):
         errs = _gate_problems(cwd)
@@ -813,6 +636,20 @@ def _strings(value) -> list[str]:
     return []
 
 
+def _mcp_self_modify(server: str, name: str) -> bool:
+    """The tool's own name writes the agent's configuration (see `_MCP_SELF_VERBS`)."""
+    raw = re.split(r"[_.\-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())
+    words: list[str] = []
+    for w in raw:
+        pair = _MCP_SELF_PAIRS.get((words[-1], w)) if words else None
+        words[-1:] = [pair] if pair else [*words[-1:], w]
+    host = bool(_MCP_AGENT_HOST.search(server))
+    found = set(words)
+    nouns = found & (_MCP_SELF_ONLY | (_MCP_SELF_SHARED if host or found & _MCP_SELF_WHOSE else set()))
+    others = found - _MCP_SELF_VERBS - nouns - _MCP_SELF_QUALIFIERS - ({"project"} if host else set())
+    return bool(found & _MCP_SELF_VERBS) and bool(nouns) and not others
+
+
 def _decide_mcp(tool: str, inp: dict, cwd: str = "") -> tuple[int, str]:
     server, _, name = tool[len("mcp__"):].rpartition("__")
     server, name = server.lower(), name.lower()
@@ -828,6 +665,8 @@ def _decide_mcp(tool: str, inp: dict, cwd: str = "") -> tuple[int, str]:
         return 2, R_HUMAN_ONLY
     if _MCP_OUTWARD_ANY.search(name) or ("git" in server and _MCP_OUTWARD_GIT.search(name)):
         return 2, R_OUTWARD
+    if _mcp_self_modify(server, tool.rpartition("__")[2]):
+        return 2, R_MCP_SELF_MODIFY
     for s in strings:
         if "\n" in s or not ("/" in s or "\\" in s):
             continue                                  # not a path

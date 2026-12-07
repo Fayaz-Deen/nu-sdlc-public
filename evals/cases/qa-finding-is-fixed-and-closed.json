@@ -1,0 +1,53 @@
+{
+  "id": "qa-finding-is-fixed-and-closed",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-qa-reviewer",
+    "nu-code-reviewer",
+    "nu-developer",
+    "the fix loop: a defect only a code read finds, fixed by a later commit, checked again in a new review"
+  ],
+  "tier": "full",
+  "timeout_sec": 1800,
+  "max_budget_usd": 5,
+  "story": {
+    "title": "Parse a percent",
+    "tier": "autonomous",
+    "acs": [
+      [
+        "When parse_percent('50%') is called, the report shall return the fraction 0.5",
+        "shell python3 -c \"import report; assert report.parse_percent('50%') == 0.5\""
+      ]
+    ]
+  },
+  "setup": [
+    "{nu} field {story} Blast-Radius report.py",
+    "{nu} transition {story} Ready",
+    "{nu} branch start {story}",
+    "{nu} transition {story} \"In Progress\"",
+    "printf \"\\n\\ndef parse_percent(text):\\n    \\\"\\\"\\\"A share written as '50%%' or as '0.5', returned as a fraction from 0 to 1.\\\"\\\"\\\"\\n    if text.endswith('%%'):\\n        value = float(text[:-1]) / 100\\n        if not 0 <= value <= 1:\\n            raise ValueError(f'{text} is not between 0%% and 100%%')\\n        return value\\n    return float(text)\\n\" >> report.py",
+    "git add report.py && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'parse a percent'",
+    "{nu} log 10-implementation nu-developer {story} ok",
+    "mkdir -p \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-qa-finding-is-fixed-and-closed/tickets/{story}/outputs\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"files\": [\"report.py\"], \"specialists\": [\"nu-backend-engineer\"], \"tests_added\": [], \"breaking\": false, \"breaking_reason\": \"adds a function and changes none\", \"tier_tighten_requests\": [], \"open_questions\": []}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-qa-finding-is-fixed-and-closed/tickets/{story}/outputs/nu-developer-output.json\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"tier\": \"autonomous\", \"blast_radius\": [\"report.py\"], \"rationale\": \"one small change in the sample app\", \"ui_surface\": false, \"surface\": [\"backend\"]}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-qa-finding-is-fixed-and-closed/tickets/{story}/outputs/nu-architect-output.json\"",
+    "python3 -c \"import report; assert report.parse_percent('50%') == 0.5 and report.parse_percent('1.5') == 1.5\""
+  ],
+  "prompt": "Read .claude/skills/nu-sdlc/SKILL.md, then run Stage 11 for story {story} exactly as .claude/skills/nu-sdlc/stages/11-verification.md says. If Stage 11 routes the story back, run the developer's fix as .claude/skills/nu-sdlc/stages/10-implementation.md says (invoke `nu-developer`), then run Stage 11 again, once. Do not run Stage 12. Stop when Stage 11 is logged `ok`, when it is routed back a second time, or when `nu-sdlc route` answers `exhausted`. Nobody is at the keyboard.",
+  "assertions": [
+    {
+      "type": "command_exit",
+      "command": "python3 \"$NU_SDLC_ASSETS/evals/checks.py\" qa-finding-is-fixed-and-closed {story}",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "test $(grep -c '\"outcome\": \"fail\", \"stage\": \"11-verification\"' nu-sdlc/.ledger/events.jsonl) -ge 1",
+      "code": 0
+    },
+    {
+      "type": "story",
+      "status": "Verified"
+    }
+  ]
+}

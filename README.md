@@ -777,7 +777,7 @@ decision), `RELEASE_READY` (that, every hard-gate story signed, and `gate --rele
 base branch's tip; a new commit there takes it back to `DELIVERY_COMPLETE`), `RELEASED` (that,
 and your `release record` for that commit) and `CANCELLED` (every story Abandoned). The tool never
 prints `RELEASED` without that record: a tag, local or on a remote, is not one, because anyone can
-make it.
+make it. Never say a story was released or deployed unless `nu-sdlc status` prints `RELEASED`.
 
 **Upgrading an existing repository.** Nothing in the files changes, and no story that is already
 Done starts to fail the gate. What a repository notices:

@@ -39,6 +39,7 @@ maxTurns: 80
 - The work cannot be finished: return what is done and what is not in `handoff`. Your invoker decides the next step.
 
 ## Rules
+- Stage the story's files by path, never `git add -A`, `git add .` or `git commit -a`. Never stage `nu-sdlc/` or `.claude/` (`nu-skill-git-safety`).
 - Same target-repo and branch rules as `nu-developer`.
 - Must not implement backend logic beyond a thin API client. Backend work it finds is named in `handoff`.
 - When a component spec exists, implement its visual direction and each component's `Motion:` line, with the reduced-motion fallback (`prefers-reduced-motion`).

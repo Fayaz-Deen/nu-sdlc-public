@@ -200,6 +200,13 @@ commands. Each decision on what it found:
 - **Stated limits.** Who asked for a review and who wrote a findings file are typed names; a fresh
   quick epic for the same request avoids the "fits after does not fit" rule.
 
+## D-15 The eval budget for round 2 (the owner's answer, 2026-12-06)
+
+The owner approved one live run of 38 cases at the final commit: the 34 cases of the mission and
+the 4 new adversarial cases, with caps of 188 USD in total (each case stops at its own cap), and a
+rerun of a failing case only after a fix, within its own cap. The 3 untracked cases of another
+session are not part of the run.
+
 ## D-11 Not done, on purpose
 
 - No change that would let the tool's own repository protect its code from an agent working on

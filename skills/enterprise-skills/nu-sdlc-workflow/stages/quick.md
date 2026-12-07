@@ -116,8 +116,9 @@ rationale, `ui_surface`, `surface`, `personal_data`), as at Stage 08, and tighte
 `nu-skill-architecture` when the reach asks for it:
 `nu-sdlc tier <US-id> hard-gate --stage quick --by nu-architect`. It writes the story's
 `Blast-Radius`, the same file paths or globs as `blast_radius`:
-`nu-sdlc field <US-id> Blast-Radius "<path>, <glob>"`. It invokes
-`nu-security-architect` for every quick story, as at Stage 09: each one is async-review or above
+`nu-sdlc field <US-id> Blast-Radius "<path>, <glob>"`. `Blast-Radius` changes only through
+`nu-sdlc field`; it lists source files and folders, and test files and release paths need no entry.
+It invokes `nu-security-architect` for every quick story, as at Stage 09: each one is async-review or above
 and no threat model covers it (AGENTS.md rule 3).
 
 When the architect returns, record each security review it reports. `nu-security-architect` has no

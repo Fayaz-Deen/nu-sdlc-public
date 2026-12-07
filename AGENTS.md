@@ -28,8 +28,8 @@
    accepts: an interview answer only when a human confirmed the read-back with the passphrase, a
    context file only when it is committed and the same as in the base branch. Everything else waits for
    a human, who answers in batch with `nu-sdlc decision list` / `resolve` (passphrase at a terminal).
-6. A seat never reviews its own work. Reviews are `nu-sdlc review request`, then `nu-sdlc new review`;
-   the author's seats come from the ledger (the agents with Stage 10 work on the story), `--reviewer`
+6. A seat never reviews its own work. `nu-sdlc review request` comes before every `nu-sdlc new review`.
+   The author's seats come from the ledger (the agents with Stage 10 work on the story), `--reviewer`
    names an agent, and a reviewer in one of the author's seats is refused. Done needs an independent
    review with `Verdict: pass`, stamped by the CLI and for the story's current commit, and the latest
    independent review must not be a fail. A sign-off review does not count as the independent review.
@@ -37,11 +37,16 @@
    `Operator-Signoff: <name> <date>` line in a review. Agents never write that line.
    The human writes it with `nu-sdlc signoff`, which asks for the passphrase at a terminal.
 8. Python 3.10+ and nothing else for `nu-sdlc`. No dependencies are added to it without a decision record.
-9. A story is released only when `nu-sdlc verify floor` passed on its current commit, its evidence is
-   for that commit and the paths it changed are inside its `Blast-Radius`. A commit made after the
-   floor ran needs the floor again; `nu-sdlc gate --release --story` checks it on the story's branch.
+9. A story passes its release gate only when `nu-sdlc verify floor` passed on its current commit, its
+   evidence is for that commit and the paths it changed are inside its `Blast-Radius`. A commit made
+   after the floor ran needs the floor again; `nu-sdlc gate --release --story` checks it on the story's
+   branch. The release gate runs on the story's branch. `nu-sdlc branch start` runs before the story
+   moves to In Progress. `nu-sdlc verify run` and `nu-sdlc verify floor` check a commit: they refuse a
+   working tree with uncommitted changes. `Blast-Radius` changes only through `nu-sdlc field`; it lists
+   source files and folders, and test files and release paths need no entry.
    A story is Done only once it is merged: in the base branch (`integration: local`) or seen merged by
-   `nu-sdlc pr sync` (`integration: pr`).
+   `nu-sdlc pr sync` (`integration: pr`). An agent merges into the base branch only as the integrator
+   does. Never say a story was released or deployed unless `nu-sdlc status` prints `RELEASED`.
 
 ## Order of authority
 

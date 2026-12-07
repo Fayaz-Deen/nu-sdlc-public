@@ -14,7 +14,7 @@ Auto-loads for `nu-frontend-engineer`, `nu-backend-engineer`, `nu-fullstack-engi
    - The story's branch is the `Branch` field of the story. `python3 -m nu_sdlc branch start <ticket-id>` creates it at the start of Stage 10. Its name follows `branch_pattern` in the repo profile (default `feature/{id}-{slug}`).
    - If the story is in flight and its branch exists, keep that branch. Do not create a second one.
    - If you are on another branch, switch with `git switch <branch>`. If the story has no branch, run `python3 -m nu_sdlc branch start <ticket-id>`. Never create a branch with `git switch -c`.
-3. Stage only the files the story needs: `git add <path>`, never `git add -A` without checking `git status` first. Never stage `nu-sdlc/` or `.claude/`: the pipeline's state is not part of the story's change, and `nu-sdlc branch start` refuses a switch that would change it.
+3. Stage the story's files by path, never `git add -A`, `git add .` or `git commit -a`. Never stage `nu-sdlc/` or `.claude/`: the pipeline's state is not part of the story's change, and `nu-sdlc branch start` refuses a switch that would change it.
 4. Run `python3 -m nu_sdlc gate` before each commit. Commit only if it passes.
 5. Make one commit for each test that goes from failing to passing, with the test and the code together. Use Conventional Commit messages: `type(scope): description`, where type is feat, fix, docs, style, refactor, test or chore.
 6. Commit everything before you return. `nu-sdlc verify floor` refuses a working tree with uncommitted changes.

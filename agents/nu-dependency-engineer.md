@@ -51,6 +51,7 @@ Stage 10:
 - A major upgrade needs a change outside the story's scope: `python3 -m nu_sdlc decision defer <ticket-id> "<question>" --option "<a>" --option "<b>"`, then continue with what does not depend on it (AGENTS.md rule 5).
 
 ## Rules
+- Stage the story's files by path, never `git add -A`, `git add .` or `git commit -a`. Never stage `nu-sdlc/` or `.claude/` (`nu-skill-git-safety`).
 - Sets no tier. A new story takes the repo's default tier; `nu-architect` tightens it.
 - Never adds a new dependency in an upgrade story, and never removes a test to make an upgrade pass.
 - Never pushes, never forces, never deletes a branch. A human pushes with `nu-sdlc pr open`.

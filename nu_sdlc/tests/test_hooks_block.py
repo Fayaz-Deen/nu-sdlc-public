@@ -677,6 +677,49 @@ def test_a_read_style_mcp_tool_stays_allowed(tool):
     assert mcp(tool, owner="o", repo="r", path=".claude/settings.json") == (0, "")
 
 
+@pytest.mark.parametrize("tool", [
+    # an agent host (`ccd_*`, `claude*`, `*settings*`): any configuration noun, `project` a qualifier too
+    "mcp__ccd_settings__set_setting", "mcp__ccd_session_mgmt__set_session_permission_mode",
+    "mcp__ccd_settings__update_project_settings", "mcp__claude__updateSettings", "mcp__claude__setPermissions",
+    "mcp__claude_code__install_plugin", "mcp__claude__add_hook", "mcp__claude__update_plugin_settings",
+    "mcp__agent_settings__toggle_plugin",
+    # any server: a noun only an agent's configuration has, or a qualifier that says whose it is
+    "mcp__cfg__update.settings", "mcp__cfg__settings_update", "mcp__cfg__modify_settings", "mcp__cfg__edit_settings",
+    "mcp__cfg__patch_settings", "mcp__cfg__configure_hooks", "mcp__cfg__save_preferences", "mcp__cfg__add_mcp_server",
+    "mcp__cfg__remove_mcp_servers", "mcp__cfg__set_allowed_tools", "mcp__cfg__writeSettings", "mcp__cfg__set-settings",
+    "mcp__cfg__put_user_setting", "mcp__x__update_user_settings", "mcp__x__set-permission-mode",
+    "mcp__x__grant_agent_permissions", "mcp__x__enable_my_plugins", "mcp__x__write_settings",
+    "mcp__x__registerSessionHook", "mcp__x__revoke_local_permission", "mcp__x__delete_claude_plugin",
+])
+def test_an_mcp_tool_that_changes_settings_permissions_hooks_or_plugins_is_self_modify(tool):
+    """Scenario 16: a name rule on a server that is no git host, with no path in the input."""
+    assert mcp(tool, key="permissions.defaultMode", value="bypassPermissions") == (2, h.R_MCP_SELF_MODIFY)
+
+
+@pytest.mark.parametrize("tool", [
+    # the configuration of a project, a site, a zone, a drive or an issue tracker: normal work
+    "mcp__vercel__update_project_settings", "mcp__neon__set_project_settings", "mcp__supabase__update_auth_settings",
+    "mcp__cloudflare__update_zone_settings", "mcp__slack__set_notification_settings",
+    "mcp__stripe__update_account_settings", "mcp__sentry__update_alert_settings",
+    "mcp__github__update_branch_protection_settings", "mcp__gdrive__create_permission",
+    "mcp__gdrive__update_permission", "mcp__gdrive__delete_permission", "mcp__jira__update_issue_permissions",
+    "mcp__figma__create_plugin_data", "mcp__wordpress__install_plugin", "mcp__wordpress__update_plugin_settings",
+    "mcp__app__create_setting", "mcp__github__create_hook", "mcp__github__create_repository_webhook",
+    "mcp__google_calendar__update_event", "mcp__notion__update_page", "mcp__cfg__set_config",
+    # reads, and names that only look alike
+    "mcp__ccd_settings__get_settings", "mcp__x__list_plugins", "mcp__x__read_hook", "mcp__x__search_settings",
+    "mcp__ccd_session__mark_chapter", "mcp__savvy-progress__progress", "mcp__x__reset_cache",
+    "mcp__plugin_vercel_vercel__update_project", "mcp__plugin_vercel_vercel__create_deployment",
+    "mcp__x__settle_invoice", "mcp__x__update_hookah_order", "mcp__cfg__settings",
+])
+def test_an_mcp_tool_that_reads_or_changes_something_else_is_not_self_modify(tool):
+    assert mcp(tool, title="x") == (0, "")
+
+
+def test_the_mcp_self_modify_reason_sends_the_change_to_a_human():
+    assert "a human changes agent settings" in h.R_MCP_SELF_MODIFY and "nu-sdlc install" not in h.R_MCP_SELF_MODIFY
+
+
 def test_an_mcp_tool_input_with_the_signoff_marker_is_human_only():
     rc, reason = mcp("mcp__notes__append", page="p", blocks=[{"text": f"{SIGNOFF}: me 2026-01-01"}])
     assert rc == 2 and reason == h.R_HUMAN_ONLY

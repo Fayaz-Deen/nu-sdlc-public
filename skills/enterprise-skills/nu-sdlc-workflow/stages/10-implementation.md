@@ -5,12 +5,14 @@ A quick story (its epic has `Origin: quick`) whose ticket `ui_surface` is true a
 
 `nu-sdlc log 10-implementation nu-developer <US-id> started`, then
 **`nu-sdlc branch start <US-id>`**, then **`nu-sdlc transition <US-id> "In Progress"`**.
+`nu-sdlc branch start` runs before the story moves to In Progress.
 
 `nu-sdlc branch start` creates the story's branch from the base branch of the repo profile, or
 switches to it when it exists, and writes the story's `Branch` and `Base-SHA` fields. It refuses a
 working tree with uncommitted changes. Route with the files it names; never discard them. It also
 refuses a switch that would change a tracked `nu-sdlc/` folder: route with its message. Never stage
-`nu-sdlc/` or `.claude/` on the story's branch.
+`nu-sdlc/` or `.claude/` on the story's branch. Stage the story's files by path, never `git add -A`,
+`git add .` or `git commit -a`.
 
 `nu-developer` reads the story's `surface` list and invokes the specialists it names, from
 the list `nu-sdlc routing 10-implementation` prints: one primary code
@@ -40,12 +42,13 @@ The Stage 11 code review's author seats come from the Stage 10 events on record 
 `started` and `ok` lines), and a reviewer in one of those seats is refused. On a return from a failing
 Stage 11 code review: QA writes findings as rows of the review's findings table; `nu-developer`
 fixes only the open rows and names the commit of each fix; QA checks each row again in the next
-review.
+review. A rebased or reworded copy of the reviewed work is not a fix.
 
 `nu-developer` writes `outputs/nu-developer-output.json` from the specialists' replies
 (files touched, tests added, whether the change is breaking, open questions) and runs every
 `Verify:` command. `nu-sdlc gate` before every commit. Everything the story changed is committed
-before Stage 11: `nu-sdlc verify floor` refuses a working tree with uncommitted changes.
+before Stage 11. `nu-sdlc verify run` and `nu-sdlc verify floor` check a commit: they refuse a working
+tree with uncommitted changes.
 
 If a specialist cannot complete (its tests fail after its own fix attempt, or the story turns out
 larger than sized): `nu-sdlc route 10-implementation <US-id> --note "..."`. On `retry`, invoke

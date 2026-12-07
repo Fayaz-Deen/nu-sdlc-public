@@ -43,7 +43,9 @@ rationale, `ui_surface`, `surface`, `personal_data`), as at Stage 08. A hotfix i
 `autonomous`: the story starts at `async-review`, and the architect tightens it when the blast
 radius asks for it: `nu-sdlc tier <US-id> hard-gate --stage hotfix --by nu-architect`. It writes the
 story's `Blast-Radius`, the same file paths or globs as `blast_radius`:
-`nu-sdlc field <US-id> Blast-Radius "<path>, <glob>"`. A hotfix story is never below async-review,
+`nu-sdlc field <US-id> Blast-Radius "<path>, <glob>"`. `Blast-Radius` changes only through
+`nu-sdlc field`; it lists source files and folders, and test files and release paths need no entry.
+A hotfix story is never below async-review,
 so AGENTS.md rule 3 always applies: the architect invokes `nu-security-architect` for the story,
 as a short pass on the fix only. For a fix that touches personal data it also invokes
 `nu-compliance-reviewer` with the story and applies a `tier_tighten_to` it returns. When both run,

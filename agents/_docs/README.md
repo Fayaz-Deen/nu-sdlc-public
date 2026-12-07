@@ -66,7 +66,7 @@
 | `nu-release-agent` | 12 | Enacts the tier; coordinates the release manager and the technical writer |
 | `nu-release-manager` | 12 (specialist) | Version bump and changelog |
 | `nu-finops-engineer` | 12 (conditional specialist), 13 | Running cost of new infrastructure; real spend against the estimate |
-| `nu-integrator` | 12 (`integration: local`) | Merges a released story's branch into the base branch in the local repo, one at a time; never pushes |
+| `nu-integrator` | 12 (`integration: local`) | Merges a story's branch, once its release gate passed, into the base branch in the local repo, one at a time; never pushes |
 
 ## Phase 6 — Operations & Monitoring (On demand, Stage 13)
 

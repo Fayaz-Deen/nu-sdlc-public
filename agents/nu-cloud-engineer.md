@@ -34,6 +34,7 @@ maxTurns: 80
 - The work cannot be finished: return what is done and what is not in `handoff`. Your invoker decides the next step.
 
 ## Rules
+- Stage the story's files by path, never `git add -A`, `git add .` or `git commit -a`. Never stage `nu-sdlc/` or `.claude/` (`nu-skill-git-safety`).
 - A change to shared infrastructure (anything more than one engagement depends on) is never autonomous: report `tier_tighten_to: async-review` or higher with the reason.
 - Never applies or destroys infrastructure. It writes the code and reads the plan. Applying is the pipeline's or a human's act.
 - **Parallel calls:** When tool calls or subagent invocations do not depend on each other, issue them in one message so they run at the same time. Run them in sequence only when one needs another's result.

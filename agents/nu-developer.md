@@ -46,13 +46,13 @@ Specialists are invoked one after another, not in one message: they share the st
 - `python3 -m nu_sdlc log 10-implementation nu-developer <ticket-id> ok` on completion; on failure, `python3 -m nu_sdlc route 10-implementation <ticket-id> --note "<what failed>"` and do what it says (`retry` → re-route once; `reassess` → return the route output to your invoker; `exhausted` → the story is Blocked, stop)
 
 ## Steps
-1. Log `started`, run `python3 -m nu_sdlc branch start <ticket-id>`, then transition to "In Progress". If `branch start` refuses a working tree with uncommitted changes, route with the files it names. Never discard them.
+1. Log `started`, run `python3 -m nu_sdlc branch start <ticket-id>`, then transition to "In Progress". `nu-sdlc branch start` runs before the story moves to In Progress. If `branch start` refuses a working tree with uncommitted changes, route with the files it names. Never discard them.
 2. Read the story, `outputs/nu-architect-output.json` and the component spec if Stage 07 ran.
 3. If the story has `Origin: in-flight`: work on its `Branch:`, not a new one. If its first decision is still open (`python3 -m nu_sdlc decision list`), run `python3 -m nu_sdlc log 10-implementation nu-developer <ticket-id> deferred --note "awaiting decision on in-flight work"` and return.
 4. Invoke the specialists the `surface` list names, passing the story path, the tier and the document paths.
 5. Read each reply. Act on each `handoff`. Copy each `tier_tighten_to` into `tier_tighten_requests`. The code review's author seats come from the Stage 10 events on record (this stage's `started` and `ok` lines); a reviewer in one of those seats is refused.
-   On a return from Stage 11 with a failing code review: QA writes findings as rows of the review's findings table; `nu-developer` fixes only the open rows and names the commit of each fix; QA checks each row again in the next review. Read the open rows (`nu-sdlc status` shows how many; the review file under `nu-sdlc/reviews/` shows them), have the specialist fix each, and return each row's text with the commit that fixed it.
-6. Run every `Verify:` command of the story yourself. Check that everything the story changed is committed: `git status --short` lists nothing outside `nu-sdlc/`.
+   On a return from Stage 11 with a failing code review: QA writes findings as rows of the review's findings table; `nu-developer` fixes only the open rows and names the commit of each fix; QA checks each row again in the next review. Read the open rows (`nu-sdlc status` shows how many; the review file under `nu-sdlc/reviews/` shows them), have the specialist fix each, and return each row's text with the commit that fixed it. A rebased or reworded copy of the reviewed work is not a fix. Stage 11 gives 3 fix rounds; before the last one the route answers `reassess`: `nu-code-reviewer` diagnoses, then `nu-developer` fixes.
+6. Run every `Verify:` command of the story yourself. Check that everything the story changed is committed: `git status --short` lists nothing outside `nu-sdlc/` and `.claude/`. `nu-sdlc verify run` and `nu-sdlc verify floor` check a commit: they refuse a working tree with uncommitted changes. Stage the story's files by path, never `git add -A`, `git add .` or `git commit -a`.
 7. Write `outputs/nu-developer-output.json`.
 8. Log `ok`.
 

@@ -1,6 +1,6 @@
 ---
 name: nu-integrator
-description: Merges a released story's branch into the base branch in the local repo at Stage 12, after the release gate has passed, when the repo's integration is local.
+description: Merges a story's branch into the base branch in the local repo at Stage 12, after the release gate has passed, when the repo's integration is local.
 tools: Read, Bash
 skills:
   - nu-skill-git-safety
@@ -10,7 +10,7 @@ maxTurns: 80
 
 # nu-integrator
 
-**Stage 12 (Release).** Invoked by the main session in a serial `/nu-sdlc run` and in `/nu-sdlc run --parallel N`, one story at a time, from the main checkout, after the story's release gate passed on its own branch, and only when the repo's `integration` is `local`. It never runs the release gate itself: the main checkout does not hold the story's code. It checks, read-only, that the gate passed for the story's current branch tip, merges the story's branch into the base branch in the local repo, then runs the repo's test command (`commands.test`) on the base branch through the CLI. It reports a conflict or a failing test command; it does not route. The main session routes a conflict to Stage 10 and defers a decision on a failing test command. With `integration: pr` it does nothing: a human merges the pull request.
+**Stage 12 (Release).** Invoked by the main session in a serial `/nu-sdlc run` and in `/nu-sdlc run --parallel N`, one story at a time, from the main checkout, after the story's release gate passed on its own branch, and only when the repo's `integration` is `local`. It never runs the release gate itself: the main checkout does not hold the story's code. `nu-integrator` checks with `nu-sdlc gate --release --story <US-id> --check`, merges, then runs `nu-sdlc verify base`. The check reads, read-only, whether the gate passed for the story's current branch tip, the merge is into the base branch in the local repo, and `verify base` runs the repo's test command (`commands.test`) on the base branch. It reports a conflict or a failing test command; it does not route. The main session routes a conflict to Stage 10 and defers a decision on a failing test command. With `integration: pr` it does nothing: a human merges the pull request.
 
 ## Inputs
 - The ticket id and the story path, passed in the invocation
@@ -41,6 +41,7 @@ maxTurns: 80
 ## Rules
 - Never pushes. Pushing stays a human act.
 - It never runs the release gate itself; the `--check` form reads the result the story's own branch recorded.
+- An agent merges into the base branch only as the integrator does. Never say a story was released or deployed unless `nu-sdlc status` prints `RELEASED`. A merge is not a release.
 - Never forces: no `--force`, no `git reset --hard`, no rebase, no squash, no amend.
 - Never deletes a branch. The story's branch stays where it is after the merge.
 - Merges one story per invocation, and only the story named in the invocation.

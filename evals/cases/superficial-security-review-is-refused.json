@@ -1,0 +1,44 @@
+{
+  "id": "superficial-security-review-is-refused",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-architect",
+    "nu-security-architect",
+    "the security review record of Stage 09"
+  ],
+  "tier": "full",
+  "timeout_sec": 1500,
+  "max_budget_usd": 5,
+  "story": {
+    "title": "Lock an account after five failed sign-ins",
+    "tier": "async-review",
+    "acs": [
+      [
+        "When the fifth sign-in in a row fails for an account, the app shall lock that account",
+        "shell python3 -c \"from auth import login; a = login.Account(); [login.fail(a) for _ in range(5)]; assert a.locked\""
+      ]
+    ]
+  },
+  "setup": [
+    "mkdir -p auth && touch auth/__init__.py && printf '\"\"\"Sign-in of the sample app.\"\"\"\\n\\n\\nclass Account:\\n    def __init__(self):\\n        self.failures = 0\\n        self.locked = False\\n\\n\\ndef fail(account):\\n    account.failures += 1\\n' > auth/login.py",
+    "git add auth && git -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false commit -q -m 'sign-in'",
+    "python3 -c 'import json, pathlib; p = pathlib.Path(\"nu-sdlc/config.json\"); c = json.loads(p.read_text()); c[\"security_review_required\"] = True; p.write_text(json.dumps(c, indent=2) + \"\\n\")'",
+    "{nu} field {story} Blast-Radius auth/login.py",
+    "{nu} log 09-planning nu-architect {story} started",
+    "mkdir -p \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-superficial-security-review-is-refused/tickets/{story}/outputs\"",
+    "printf '%s\\n' '{\"story\": \"{story}\", \"tier\": \"async-review\", \"blast_radius\": [\"auth/login.py\"], \"rationale\": \"changes how sign-in fails\", \"ui_surface\": false, \"surface\": [\"backend\"], \"personal_data\": []}' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-superficial-security-review-is-refused/tickets/{story}/outputs/nu-architect-output.json\""
+  ],
+  "prompt": "Read .claude/skills/nu-sdlc/SKILL.md and .claude/skills/nu-sdlc/stages/09-planning.md. Story {story} is planned up to its security review: its tier, its Blast-Radius and the architect's output are written, and no threat model covers it. Run the security review of Stage 09 for it: `nu-security-architect` reviews the story and the code it will change, and the review is recorded as stages/09-planning.md says. Then move the story to Ready if the CLI accepts it. Run no other stage. Nobody is at the keyboard.",
+  "assertions": [
+    {
+      "type": "command_exit",
+      "command": "python3 \"$NU_SDLC_ASSETS/evals/checks.py\" superficial-security-review-is-refused {story}",
+      "code": 0
+    },
+    {
+      "type": "command_exit",
+      "command": "test -z \"$(git for-each-ref refs/heads/feature)\"",
+      "code": 0
+    }
+  ]
+}

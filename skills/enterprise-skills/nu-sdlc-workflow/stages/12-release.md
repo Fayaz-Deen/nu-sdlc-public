@@ -18,7 +18,8 @@ did, whoever runs the commands below. An output file is not a code change: do no
 skip it when you limit the agent to documentation and the changelog.
 
 Then the floor again, because the release gate needs a pass on the story's current commit:
-**`nu-sdlc verify floor <US-id>`**. A FAIL is routed: `nu-sdlc route 12-release <US-id> --note "floor: <reasons>"`.
+**`nu-sdlc verify floor <US-id>`**. `nu-sdlc verify run` and `nu-sdlc verify floor` check a commit:
+they refuse a working tree with uncommitted changes. A FAIL is routed: `nu-sdlc route 12-release <US-id> --note "floor: <reasons>"`.
 A **FAIL with the reason `not quick`** is not routed: the floor has already deferred one decision on
 the story; go back to `nu-sdlc next`, which holds the story for the human. A **FAIL with the reason
 `overlap with <US-id>`** is not routed either: another story whose branch started first changes the
@@ -29,7 +30,7 @@ back to `nu-sdlc next`: it holds this story until the other is merged. A **FAIL 
 the base branch, and Stages 11 and 12 run again.
 
 Then the gate for this story, on the story's branch (in a parallel run, in its worktree):
-**`nu-sdlc gate --release --story <US-id>`**. It judges this story and the repo-wide checks; other
+**`nu-sdlc gate --release --story <US-id>`**. The release gate runs on the story's branch. It judges this story and the repo-wide checks; other
 stories' violations are listed apart and do not fail it. It re-checks this story's `Verify:` lines
 without writing the story file and logs the result with the commit, checks its tier's sign-off
 requirement, that the verify floor passed on the story's current commit, that the evidence is for
@@ -48,12 +49,15 @@ signed — and is the human's command for tagging a product release, not a per-s
   declaration does not name. Invoke `nu-architect` to judge them: when they belong to the story it
   widens the declaration with `nu-sdlc field <US-id> Blast-Radius "<declared paths>, <paths>"`
   (logged; the command refuses a value that does not cover what the story changed), and you run
-  the gate again; when they do not, route as below. Top-level markdown files, `docs/`, the
-  changelog (`release_paths`) and test files, added, changed or deleted, need no declaration.
+  the gate again; when they do not, route as below. `Blast-Radius` changes only through
+  `nu-sdlc field`; it lists source files and folders, and test files and release paths need no
+  entry. Release paths are top-level markdown files, `docs/` and the changelog (`release_paths`);
+  a test file needs none whether added, changed or deleted.
 - **FAIL with `the code review <RV-id> is stale`** (a commit after the review changed code) or
   **`its security review ... is stale`** (a sensitive path outside its scope) — no route. Run
-  Stage 11's review step again on the story's current commit (`nu-sdlc review request <US-id> --kind code --by nu-qa-reviewer`,
-  then `nu-code-reviewer` records the review; for security, the step in Stage 11), then the gate again. If
+  Stage 11's review step again on the story's current commit, then the gate again:
+  `nu-sdlc review request <US-id> --kind code --by nu-qa-reviewer`, then the review (for security,
+  the step in Stage 11). `nu-qa-reviewer` asks for the code review and `nu-code-reviewer` records it. `nu-sdlc review request` comes before every `nu-sdlc new review`. If
   the new code review fails: `nu-sdlc transition <US-id> "In Progress"` (the gate refuses a Verified
   story with an open finding, and a commit of the fix with it), then
   `nu-sdlc route 11-verification <US-id> --note "<open rows>"`.
@@ -65,11 +69,16 @@ signed — and is the human's command for tagging a product release, not a per-s
   After a floor or sign-off failure it answers as before. Other stories go on; only stories that
   depend on this one wait.
 
+Not routed at Stage 12: a floor FAIL for `not quick` or `overlap with <US-id>` (back to
+`nu-sdlc next`), and a stale code or security review (Stage 11's review step runs again on the
+story's current commit, then the gate again); `rebase on <base>` goes to
+`nu-sdlc route 10-implementation <US-id>`.
+
 On PASS, the record of what the story delivers: **`nu-sdlc pr preview <US-id>`**. It writes
 `nu-sdlc/pr/<US-id>.md` and prints the repo's `integration`. It reads the same check as
-`nu-sdlc gate --release --story <US-id> --check` and refuses (exit 1, the violations printed) when
-that check is not clean; so does `nu-sdlc pr open`. No agent pushes a branch or opens a pull
-request.
+`nu-sdlc gate --release --story <US-id> --check` (exit 1, the violations printed):
+`nu-sdlc pr preview` and `nu-sdlc pr open` refuse a story whose release check is not clean. No agent pushes a branch or opens a pull
+request. An agent merges into the base branch only as the integrator does.
 
 - **`integration: pr`** — do not transition. The story is Done when its pull request is merged, not
   when the gate passes. Report that a human runs `nu-sdlc pr open <US-id>`, then go back to `nu-sdlc next`:
@@ -88,11 +97,12 @@ request.
   `nu-sdlc profile show` prints (`git switch <base-branch>`): `nu-sdlc branch start` left it on the
   story's branch. With uncommitted changes do not switch:
   `nu-sdlc route 12-release <US-id> --note "uncommitted changes in the main checkout"`. In a
-  parallel run the main checkout is already on the base branch. You invoke `nu-integrator` for the story. It does not run the release gate from the main checkout,
-  which does not hold the story's code: it checks, read-only, with
-  `nu-sdlc gate --release --story <US-id> --check` that the gate passed for the story's current
-  branch tip, merges the branch into the base branch, then runs the repo's test command on the
-  base branch with `nu-sdlc verify base`, which logs the result with the commit. The move to Done
+  parallel run the main checkout is already on the base branch. You invoke `nu-integrator` for the
+  story. It does not run the release gate from the main checkout, which does not hold the story's
+  code. `nu-integrator` checks with `nu-sdlc gate --release --story <US-id> --check`, merges, then
+  runs `nu-sdlc verify base`. The check reads, read-only, whether the gate passed for the story's
+  current branch tip, and `verify base` runs the repo's test command on the base branch and logs
+  the result with the commit. The move to Done
   is refused until the story's verified commit is in the base branch. After a clean merge and a
   passing test command, by tier, every path is logged, nothing ships silently:
   - **autonomous** — `nu-sdlc transition <US-id> Done`. `nu-sdlc log 12-release nu-release-agent <US-id> ok --note "shipped autonomous, merged"`.
@@ -108,5 +118,8 @@ request.
   failure, and `nu-sdlc status` prints `FAILED`): defer a decision on the story with
   `nu-sdlc decision defer <US-id> "<question>" --option ... --option ...` and start no further
   merge. No agent reverts a merge.
+
+Done is not a release: `nu-sdlc status` prints the state of the repo and of each epic. Never say a
+story was released or deployed unless `nu-sdlc status` prints `RELEASED`.
 
 After Done, Stage 13 runs on demand (`observe`).

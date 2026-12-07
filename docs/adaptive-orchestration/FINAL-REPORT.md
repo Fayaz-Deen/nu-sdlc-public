@@ -1,5 +1,21 @@
 # Final report: adaptive nu-sdlc
 
+> **Note (added 2026-12-05).** Written before the completion mission. Its audits found several
+> claims of these reports wrong or overstated (`completion/FINDINGS.md`, "Earlier report claims that
+> were wrong or overstated"):
+>
+> - The fit record checked against the real diff: only `not_quick_paths` was checked.
+> - Sensitive paths raise the tier: only from autonomous to async-review.
+> - Review independence judged by seat: the seats were names the caller typed.
+> - A release logged `ok` only for a Done story: `signoff` logged it for a Verified story, and Done needed no merge.
+> - A move outside the transition map refused: `new story` with a Status field reached Done with the gate passing.
+> - A merge to a protected branch stays with a human: `git merge` was not checked at all.
+> - A failed release re-verify fails the plain gate: it also failed every other story's release gate.
+> - The human boundary: a script could set the override, and records and the guard itself could be forged or replaced.
+>
+> The current state is under `completion/` (`DECISIONS.md`, `FINDINGS.md`, `IMPLEMENTATION-TRACKER.md`,
+> `EVALUATION-RESULTS.md`). The text below is left as it was written.
+
 Date: 2026-12-04. Branch `main`. Baseline `5f890fb`. Status words used here, never mixed:
 
 - **Implemented**: the code or text is in the repository.

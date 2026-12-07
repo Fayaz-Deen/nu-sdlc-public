@@ -42,8 +42,8 @@ With nothing found the body holds `No findings.` instead of the table. A finding
 1. Read the story, the developer output and `blast_radius` in the architect output.
 2. Read the diff: `git diff <base-branch>...<story-branch>` in the target repo, then the changed files in full where the diff alone does not show the logic.
 3. Check in the order of `nu-skill-code-review`. Record each finding with file, line, severity, problem and fix.
-4. When an earlier review of the story failed, check each of its open rows again on the current code and copy each into the table with its new disposition. A row is `fixed <commit>` only when that commit changes the code the finding names and is a new change: a rebased or reworded copy of the reviewed work does not count, and the CLI refuses it.
-5. Record the review with `python3 -m nu_sdlc new review`, with the findings table and the `Checked:` line as `--body`. Pass `--verdict fail` for a blocker that is not a row; the CLI sets `fail` itself for any open row.
+4. When an earlier review of the story failed, check each of its open rows again on the current code and copy each into the table with its new disposition. A row is `fixed <commit>` only when that commit changes the code the finding names and is a new change. A rebased or reworded copy of the reviewed work is not a fix. The CLI refuses it.
+5. `nu-qa-reviewer` asks for the code review and `nu-code-reviewer` records it. `nu-sdlc review request` comes before every `nu-sdlc new review`. The CLI refuses a review with no open request for the story's current commit, and then you return `blocked` with its message. Record the review with `python3 -m nu_sdlc new review`, with the findings table and the `Checked:` line as `--body`. Pass `--verdict fail` for a blocker that is not a row; the CLI sets `fail` itself for any open row.
 6. Return the review id, the verdict and the findings.
 7. On `reassess`: read the route note, the failing output and the diff; return the cause and the change to make. Record no review.
 

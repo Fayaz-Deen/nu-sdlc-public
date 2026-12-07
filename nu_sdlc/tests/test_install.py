@@ -314,6 +314,33 @@ def test_delivery_commands_do_not_depend_on_the_progress_plugin(tmp_path, capsys
     assert _settings(enabled)["enabledPlugins"] == {PLUGIN: True}
 
 
+@pytest.mark.parametrize("how", ["install", "init", "install --no-hooks"])
+def test_a_plugin_switched_off_by_the_owner_stays_off(tmp_path, how):
+    """Scenario 14: `enabledPlugins["savvy-progress@claude-kit"]` false is the owner's choice; a plain
+    install or init leaves it, and no other plugin key, as it was."""
+    # Arrange
+    _write_settings(tmp_path, {"enabledPlugins": {PLUGIN: False}})
+    args = {"install": ["install"], "init": ["init", "--product", "t"], "install --no-hooks": ["install", "--no-hooks"]}[how]
+    # Act
+    assert cli.main(["--root", str(tmp_path), *args]) == 0
+    # Assert
+    s = _settings(tmp_path)
+    assert s["enabledPlugins"] == {PLUGIN: False} and "extraKnownMarketplaces" not in s
+
+
+def test_delivery_commands_work_with_the_progress_plugin_switched_off(tmp_path, capsys):
+    # Arrange
+    plain, off = tmp_path / "plain", tmp_path / "off"
+    plain.mkdir()
+    _write_settings(off, {"enabledPlugins": {PLUGIN: False}})
+    # Act
+    without, switched_off = _delivery_run(plain, capsys), _delivery_run(off, capsys)
+    # Assert
+    assert [rc for _, rc, _ in switched_off] == [0, 0, 0, 0, 0]
+    assert without[1:] == switched_off[1:]
+    assert _settings(off)["enabledPlugins"] == {PLUGIN: False}
+
+
 def test_an_install_that_needs_a_human_refuses_without_a_terminal(tmp_path, monkeypatch):
     """--mcp, --progress, --assets, --user, or a source that is not this package's own checkout
     (NU_SDLC_ASSETS counts): refused at once, and nothing is written."""
