@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from . import (adopt, artifacts, branch, claims, decisions, floor, gate, hooks, human, index, install, interview, loop,
-               memory, paths, pr, profile, release, reviews, scan, status, tier, verify)
+               memory, paths, pr, profile, release, reviews, scan, stages, status, tier, verify)
 
 
 def _p(obj) -> None:
@@ -33,6 +33,7 @@ def cmd_init(a) -> int:
             "security_review_required": True,
             "security_review_kind": "review",     # the record that counts is a security review file, not a ledger line
             "human_auth_required": True,     # no exemption for old records: every human-only effect cites a passphrase
+            "stage_contracts": True,         # stages.py: plan gate, evidence notes, ticket check
         }, indent=2) + "\n")
     index.write(root)
     found = [r["key"] for r in profile.detect(root) if r["source"].startswith("detected")]
@@ -246,7 +247,12 @@ def cmd_verify(a) -> int:
 
 
 def cmd_release(a) -> int:
-    _p(release.record(Path(a.root), a.tag, by=a.by))
+    if a.sub == "state":
+        _p(release.lifecycle(Path(a.root)))
+    elif a.sub == "rollback":
+        _p(release.rollback(Path(a.root), a.tag, by=a.by))
+    else:
+        _p(release.record(Path(a.root), a.tag, by=a.by))
     return 0
 
 
@@ -258,6 +264,9 @@ def cmd_interview(a) -> int:
         _p(interview.cover(root, a.epic, a.area, a.by))
     elif a.sub == "confirm":
         _p(interview.confirm(root, a.epic, by=a.by))
+    elif a.sub == "depth":
+        st = interview.set_depth(root, a.epic, a.depth)
+        _p({"epic": st["epic"], "depth": st["depth"], "areas": st["areas"]})
     elif a.sub == "close":
         st = interview.close(root, a.epic)
         _p({"epic": st["epic"], "closed": st["closed"], "areas": st["areas"]})
@@ -272,7 +281,7 @@ def cmd_interview(a) -> int:
             gone = "  (replaced)" if r["id"] in st["superseded"] else ""
             print(f"  {r['id']}  [{r['area']}]  {r['question']}{gone}")
             print(f"       => {r['answer']}")
-        print("areas:")
+        print(f"areas (depth {st['depth']}):")
         for area, how in st["areas"].items():
             print(f"  {area}: {how}")
         print("confirmed: " + (f"yes ({st['confirmed_by']})" if st["confirmed"] else "no"))
@@ -365,13 +374,23 @@ def cmd_depends(a) -> int:
 
 
 def cmd_field(a) -> int:
-    """Set a header field an agent owns. Only `Blast-Radius` (the paths or globs the story may change,
-    read by `plan`); every other field has its own command or is a human's."""
+    """Set a header field an agent owns: `Blast-Radius` (the paths or globs the story may change, read by
+    `plan`) or `Traces` (the requirement ids or document sections it delivers, read by the Stage 06 ticket
+    check); every other field has its own command or is a human's."""
     root = Path(a.root)
     s = artifacts.find(root, a.id)
     if s.kind != "story":
         raise SystemExit(f"{a.id} is a {s.kind}")
     value = ", ".join(x.strip() for x in a.value.replace(";", ",").split(",") if x.strip())
+    if a.key == "Traces":
+        if not re.fullmatch(r"[\w./#,\- ]+", value):
+            raise SystemExit("Traces needs one line of comma-separated requirement ids or document sections "
+                             "(letters, digits and . / # , - _ and spaces only)")
+        artifacts.set_field(s, a.key, value)
+        index.write(root)
+        memory.log_event(root, "loop", floor.AGENT, s.id, "info", note=f"{a.key} set to {value}")
+        print(f"{s.id} {a.key}: {value}")
+        return 0
     if not re.fullmatch(r"[\w./*,\- ]+", value):
         raise SystemExit(f"{a.key} needs one line of comma-separated paths or globs, made of letters, digits "
                          "and . / * , - _ and spaces only (no backslash, no `>`, no control character)")
@@ -405,9 +424,23 @@ def cmd_log(a) -> int:
         raise SystemExit(problem)
     if (problem := interview.log_problem(Path(a.root), a.stage, a.artifact_id, a.outcome)):
         raise SystemExit(problem)
+    if (problem := _stage_contract_problem(Path(a.root), a)):
+        raise SystemExit(problem)
     event = memory.log_event(Path(a.root), a.stage, a.agent, a.artifact_id, a.outcome, note=a.note or "")
+    if (d := stages.after_observe(Path(a.root), a.stage, a.artifact_id, a.note or "")):
+        event = {**event, "decision": d["id"]}
     _p(event)
     return 0
+
+
+def _stage_contract_problem(root: Path, a) -> str | None:
+    """The registry's stage contracts as `log` checks them (stages.py)."""
+    if a.outcome == "skipped":
+        return stages.skip_problem(root, a.stage, a.artifact_id, a.note or "")
+    return (stages.observe_problem(a.stage, a.outcome, a.note or "")
+            or stages.evidence_problem(root, a.stage, a.outcome, a.note or "")
+            or stages.plan_gate_problem(root, a.stage, a.artifact_id, a.outcome)
+            or stages.tickets_problem(root, a.stage, a.artifact_id, a.outcome))
 
 
 def cmd_history(a) -> int:
@@ -475,6 +508,12 @@ def cmd_graph(a) -> int:
     from . import graph
     root = Path(a.root)
     plan = graph.load(Path(a.file))
+    if a.record:
+        if not a.epic:
+            raise SystemExit("--record needs --epic <EP-id>: the plan is recorded on its epic")
+        out = stages.record_plan(root, a.epic, plan, artifacts.load_config(root)["sensitive_paths"], loop.load_seats(root))
+        _p(out)
+        return 0 if out["ok"] else 1
     out = graph.validate(plan, sensitive_paths=artifacts.load_config(root)["sensitive_paths"],
                          seats=loop.load_seats(root))
     if a.previous:
@@ -521,7 +560,7 @@ def cmd_routing(a) -> int:
 
 
 def cmd_route(a) -> int:
-    _p(loop.route_failure(Path(a.root), a.stage, a.story, note=a.note or "", category=a.category))
+    _p(loop.route_failure(Path(a.root), a.stage, a.story, note=a.note or "", category=a.category, key=a.key))
     index.write(Path(a.root))
     return 0
 
@@ -608,6 +647,10 @@ def build() -> argparse.ArgumentParser:
     q = p.add_subparsers(dest="sub", required=True)
     x = q.add_parser("record", help="[human] record the tag of a release of the base tip; needs RELEASE_READY")
     x.add_argument("--tag", required=True); x.add_argument("--by", help=_BY)
+    x = q.add_parser("rollback", help="[human] record that a recorded release was rolled back")
+    x.add_argument("--tag", required=True); x.add_argument("--by", help=_BY)
+    q.add_parser("state", help="the release lifecycle of the base tip (a read): RELEASE_NOT_READY, RELEASE_READY, "
+                               "RELEASE_IN_PROGRESS, RELEASED, RELEASE_FAILED or ROLLED_BACK")
     p.set_defaults(f=cmd_release)
 
     p = sp.add_parser("profile", help="the repo profile: detect / show; set is [human]")
@@ -641,7 +684,11 @@ def build() -> argparse.ArgumentParser:
     x = d.add_parser("status", help="prints closed, open or exempt (a read); exit 1 when open"); x.add_argument("epic")
     x = d.add_parser("confirm", help="the human read the answers back and said yes")
     x.add_argument("epic"); x.add_argument("--by", required=True)
-    x = d.add_parser("close", help="fails unless every area is answered or covered and the read-back is confirmed")
+    x = d.add_parser("depth", help="how deep the interview goes: minimal (a fit record holds), targeted, detailed "
+                                   "(the default: all eight areas) or integration (data, security and constraints "
+                                   "answered by the human)")
+    x.add_argument("epic"); x.add_argument("depth", choices=list(interview.DEPTHS))
+    x = d.add_parser("close", help="fails unless every area the depth needs is answered or covered and the read-back is confirmed")
     x.add_argument("epic")
     p.set_defaults(f=cmd_interview)
 
@@ -683,8 +730,9 @@ def build() -> argparse.ArgumentParser:
     p = sp.add_parser("depends", help="set a story's Depends-On list (Stage 08)")
     p.add_argument("id"); p.add_argument("--on", required=True, help="comma-separated story ids; empty string clears")
     p.set_defaults(f=cmd_depends)
-    p = sp.add_parser("field", help="set a story's Blast-Radius: the paths or globs it may change (read by `plan`)")
-    p.add_argument("id"); p.add_argument("key", choices=["Blast-Radius"]); p.add_argument("value")
+    p = sp.add_parser("field", help="set a story's Blast-Radius (the paths or globs it may change, read by `plan`) "
+                                     "or Traces (the requirements it delivers, read by the Stage 06 ticket check)")
+    p.add_argument("id"); p.add_argument("key", choices=["Blast-Radius", "Traces"]); p.add_argument("value")
     p.set_defaults(f=cmd_field)
 
     p = sp.add_parser("log", help="append a deterministic event to the ledger (stage/agent audit trail)")
@@ -730,7 +778,11 @@ def build() -> argparse.ArgumentParser:
     p.add_argument("--epic", help="only the stories of this epic"); p.set_defaults(f=cmd_plan)
     p = sp.add_parser("graph", help="validate a proposed execution graph (JSON file) against policy; exit 1 when refused")
     p.add_argument("file"); p.add_argument("--previous", help="the plan it replaces: which tasks keep their evidence")
-    p.add_argument("--epic", help="log the validated plan's hash on this epic"); p.set_defaults(f=cmd_graph)
+    p.add_argument("--epic", help="log the validated plan's hash on this epic")
+    p.add_argument("--record", action="store_true",
+                   help="also check the plan's `stages` against the registry's stage contracts and record it as the "
+                        "epic's accepted plan (Stage 09's gate)")
+    p.set_defaults(f=cmd_graph)
     p = sp.add_parser("agents", help="each agent's frontmatter joined with the stage registry and the seats (a read, JSON)")
     p.add_argument("--agent", help="one agent's row"); p.set_defaults(f=cmd_agents)
     p = sp.add_parser("release-claim", help="free a story claimed by `next --parallel`"); p.add_argument("story")
@@ -745,6 +797,7 @@ def build() -> argparse.ArgumentParser:
     p = sp.add_parser("route", help="a stage failed for a story: retry (with which agent) or Blocked + deferred decision")
     p.add_argument("stage"); p.add_argument("story"); p.add_argument("--note", default="")
     p.add_argument("--category", help="the kind of failure; the recovery strategy follows it (loop.FAILURE_STRATEGY)")
+    p.add_argument("--key", help="an idempotency key: the same key routed twice for a stage and story counts once")
     p.set_defaults(f=cmd_route)
     p = sp.add_parser("pause", help="[human] stop `nu-sdlc next` until resume"); p.add_argument("--by", help=_BY); p.add_argument("--note", default=""); p.set_defaults(f=cmd_pause)
     p = sp.add_parser("resume", help="[human] lift a pause"); p.add_argument("--by", help=_BY); p.set_defaults(f=cmd_resume)

@@ -214,7 +214,7 @@ def resume(root: Path, by: str | None = None) -> dict[str, Any]:
 
 _PER_TICKET_ORDER = ["08-dependencies", "09-planning", "07-design", "10-implementation", "11-verification", "12-release"]
 _HANDED_OUT = "handed out"      # the `info` note `next` logs under stage `loop` for each story it hands out
-_LANES = ("quick", "hotfix")    # an epic Origin that names a lane; every other epic takes the full pipeline
+_LANES = artifacts.SHORT_PATH_ORIGINS    # an epic Origin that names a lane; every other epic takes the full pipeline
 
 
 def _resume_at(s: Artifact, last: Event | None) -> str:
@@ -232,7 +232,7 @@ def _resume_at(s: Artifact, last: Event | None) -> str:
         st = last["stage"]
         if last["outcome"] in ("started", "fail"):
             return st                                   # interrupted or retrying inside this stage
-        if last["outcome"] == "ok":                      # completed this stage: the next one
+        if last["outcome"] in ("ok", "skipped"):         # completed (or skipped) this stage: the next one
             i = _PER_TICKET_ORDER.index(st)
             if st == "09-planning" and s.status == "Ready":
                 return "10-implementation"               # 07 only if the 08/09 output flags a UI surface
@@ -780,9 +780,25 @@ def _category_of(note: str) -> str | None:
     return m.group(1) if m else None
 
 
-def route_failure(root: Path, stage: str, story_id: str, note: str = "", category: str | None = None) -> dict[str, Any]:
+_KEY = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+def route_failure(root: Path, stage: str, story_id: str, note: str = "", category: str | None = None,
+                  key: str | None = None) -> dict[str, Any]:
+    """`key` makes the call idempotent: a second route with the same key for the same stage and story
+    (a re-run after a crash, a duplicate invocation) records nothing and counts no attempt."""
     if category is not None and category not in FAILURE_STRATEGY:
         raise SystemExit(f"category {category!r} is not one of {', '.join(sorted(FAILURE_STRATEGY))}")
+    if key is not None:
+        if not _KEY.fullmatch(key):
+            raise SystemExit("--key is 1 to 64 letters, digits, dots, dashes or underscores")
+        mark = re.compile(rf"(?:^|\s)key={re.escape(key)}(?:\s|$)")
+        if any(e["outcome"] == "fail" and mark.search(e["note"])
+               for e in memory.read_events(root, stage=stage, artifact_id=story_id)):
+            return {"action": "duplicate", "stage": stage, "story": story_id, "key": key,
+                    "status": artifacts.find(root, story_id).status,
+                    "note": "this failure was already routed; nothing was recorded and no attempt was counted"}
+        note = f"key={key}" + (f" {note}" if note else "")
     if category:
         note = f"category={category}" + (f" {note}" if note else "")
     return _route_failure(root, stage, story_id, note, category)

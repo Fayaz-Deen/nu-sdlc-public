@@ -79,6 +79,11 @@ the questions of `quick` and `hotfix`), because a subagent cannot ask a user.
   `layers` give; on a refusal, fix the plan, never the policy. When requirements, design or the
   measured paths change, write the new plan and run `nu-sdlc graph <new.json> --previous <old.json>`:
   rerun only the tasks under `redo`, keep the evidence of those under `keep`.
+- **Stages adapt; the CLI decides which are required.** Each stage's `contract` in the registry says
+  whether it is always, full-pipeline, conditional, once or on demand. A full-pipeline epic records
+  its plan, with every stage run or skipped with a reason, by `nu-sdlc graph <plan.json> --epic <EP-id>
+  --record` at Stage 09 (`stages/09-planning.md`); Stage 10 waits for it. A stage that does not run is
+  logged `skipped --note "<reason>"`; a required stage cannot be skipped, whatever a plan says.
 - **One writer per file and per working tree.** Two agents that change code start together only
   when `nu-sdlc plan` puts their stories in one `parallel_groups` entry (the CLI checks that no
   `Depends-On` links them and that their `Blast-Radius` lists do not overlap; a story without
@@ -249,8 +254,8 @@ moves on:
 | Parallel run | `nu-sdlc plan` (`parallel_groups`), `nu-sdlc next --parallel N --claimant <name>` (exit 6: all claimed), `nu-sdlc release-claim US-... --claimant <name>`; `nu-integrator` takes `nu-sdlc merge-lock acquire --by <name>` and frees it with `release` |
 | open decision | `nu-decision-maker` runs `nu-sdlc decision decide <DC-id> "<answer>" --basis <ref> --reason "..." --by nu-decision-maker` |
 | any failure | `nu-sdlc route <stage> US-... --note "..." [--category <kind>]` |
-| a task plan | `nu-sdlc graph <plan.json> [--previous <old.json>] [--epic <EP-id>]` (exit 1: refused, read `errors`) |
-| any | `nu-sdlc log`, `nu-sdlc gate` before every commit (on a story's branch it judges that story and the repo-wide checks), `nu-sdlc routing <stage>`, `nu-sdlc status` (the completion state), `nu-sdlc plan` (`runs_alone` says why a story runs alone), `nu-sdlc agents`, `nu-sdlc profile show`, `nu-sdlc decision list`, `nu-sdlc history --summary`; a human only: `nu-sdlc release record --tag <v>` |
+| a task plan | `nu-sdlc graph <plan.json> [--previous <old.json>] [--epic <EP-id> [--record]]` (exit 1: refused, read `errors`); a stage that does not run: `nu-sdlc log <stage> <agent> <id> skipped --note "<reason>"`; a repeated route: `--key <id>` counts once; the release lifecycle: `nu-sdlc release state` |
+| any | `nu-sdlc log`, `nu-sdlc gate` before every commit (on a story's branch it judges that story and the repo-wide checks), `nu-sdlc routing <stage>`, `nu-sdlc status` (the completion state), `nu-sdlc plan` (`runs_alone` says why a story runs alone), `nu-sdlc agents`, `nu-sdlc profile show`, `nu-sdlc decision list`, `nu-sdlc history --summary`; a human only: `nu-sdlc release record --tag <v>`, `nu-sdlc release rollback --tag <v>` |
 
 Never write an id, a `Verified:` line, a `Status:` value or an `Operator-Signoff:` line by hand.
 The hook blocks it at write time; the gate catches it after.

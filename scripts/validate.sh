@@ -18,7 +18,7 @@ for p in files:
         if m.group(2) not in verbs: problems.append(f"{p.name}: unknown verb {m.group(2)}")
         c = m.group(1); c = c if c.startswith("python3") else "python3 -m " + c
         rc, _ = h.decide({"tool_name": "Bash", "tool_input": {"command": c}})
-        if (rc == 2) != bool(re.search(r"nu[-_]sdlc (decision resolve|verify mark|signoff|pause|resume|profile set|pr open|human (enroll|audit)|release record|review restamp)\b|nu[-_]sdlc install\b.*--(assets|mcp|user|progress)\b", c)): problems.append(f"{p.name}: hook mismatch on {c[:50]}")
+        if (rc == 2) != bool(re.search(r"nu[-_]sdlc (decision resolve|verify mark|signoff|pause|resume|profile set|pr open|human (enroll|audit)|release (record|rollback)|review restamp)\b|nu[-_]sdlc install\b.*--(assets|mcp|user|progress)\b", c)): problems.append(f"{p.name}: hook mismatch on {c[:50]}")
 print("  " + ("; ".join(problems) if problems else "consistent")); sys.exit(1 if problems else 0)
 PYEOF
 echo "== stale text (excluding the Status section's history) =="

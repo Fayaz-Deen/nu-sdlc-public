@@ -77,6 +77,9 @@ CATEGORY_TIER = {
 }
 SENSITIVE = {"auth", "authorization", "payments", "pii", "secrets"}
 REQUIRED_TASK_KEYS = ("id", "objective", "capability", "agent")
+# a risk category -> the capability a plan with an editing task must include for it
+CONDITIONAL_CAPABILITY = {"ui": "accessibility", "public-api": "api-contract", "pii": "compliance",
+                          "migration": "rollback-analysis", "auth": "threat-model", "authorization": "threat-model"}
 
 
 def _rank(tier: str) -> int:
@@ -208,6 +211,16 @@ def validate(plan: dict[str, Any], *, sensitive_paths: list[str], seats: dict[st
     if {"database", "migration"} & {str(c).lower() for c in cats} and not any(
             t["agent"] == "nu-database-engineer" for t in tasks.values()):
         errors.append("the request touches the database and no task is nu-database-engineer's")
+    # conditional specialists: the risk decides who must take part, not the plan's own claims
+    lower = {str(c).lower() for c in cats}
+    capabilities = {t["capability"] for t in tasks.values()}
+    if any(t["capability"] in EDITING for t in tasks.values()):
+        for cat, cap in CONDITIONAL_CAPABILITY.items():
+            if cat in lower and cap not in capabilities:
+                errors.append(f"the risk includes {cat}: the plan needs a {cap} task "
+                              f"({', '.join(CAPABILITIES[cap])})")
+        if min_tier == "hard-gate" and "signoff" not in capabilities:
+            errors.append("the request is hard-gate: the plan needs a signoff task by a human before release")
 
     # independence: a reviewer did not implement what it reviews, by agent or by seat
     for tid, t in tasks.items():

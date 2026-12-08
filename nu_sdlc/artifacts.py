@@ -43,7 +43,7 @@ _SIGNOFF = re.compile(r"^Operator-Signoff:\s*(?P<who>\S.*?)\s+(?P<date>\d{4}-\d{
 
 # The header fields `nu-sdlc new` takes from `--field`, per kind. Every other field is the CLI's:
 # Status, Tier, Verified, Branch, PR, ids, the review fields and the sign-off.
-FIELD_EXTRAS = {"epic": ("Origin",), "story": ("Blast-Radius", "Depends-On", "Points"), "review": ()}
+FIELD_EXTRAS = {"epic": ("Origin",), "story": ("Blast-Radius", "Depends-On", "Points", "Traces"), "review": ()}
 # the fields `new` fills from its own options: --epic, --tier, --story, --author, --reviewer, --verdict
 FIELD_OPTIONS = {"epic": (), "story": ("Epic", "Tier"), "review": ("Story", "Author", "Reviewer", "Verdict")}
 _CLI_OWNED_NOTE = "Status, Tier, Verified, Branch, PR, ids, the review fields and the sign-off are set by the CLI"
@@ -143,6 +143,9 @@ def load_config(root: Path) -> dict:
         # human.problems: every human-only effect cites an authorization, with no exemption for records
         # from before the first enrollment; off unless the config sets it. `nu-sdlc init` writes true
         "human_auth_required": False,
+        # stages.py: the plan gate at Stage 09/10, evidence notes and the ticket check; off unless the
+        # config sets it. `nu-sdlc init` writes true
+        "stage_contracts": False,
     }
     p = state_root(root) / "config.json"
     if p.exists():

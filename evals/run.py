@@ -148,6 +148,12 @@ def prepare(case: Case, workdir: Path) -> str | None:
     for command in ("git init -q -b main", f"{GIT} add -A", f"{GIT} commit -q -m 'sample app'",
                     f"{NU} init --product sample-app"):
         _must(command, workdir)
+    # an eval case enters at Stage 10 or later from a fixture and never runs Stages 01 to 09, so the
+    # stage-contract checks (the plan gate, evidence notes, the ticket check) are off here; their own
+    # deterministic tests are nu_sdlc/tests/test_stage_contracts.py
+    cfg_path = workdir / "nu-sdlc" / "config.json"
+    cfg_path.write_text(json.dumps({**json.loads(cfg_path.read_text(encoding="utf-8")), "stage_contracts": False},
+                                   indent=2) + "\n", encoding="utf-8")
     passphrase = secrets.token_hex(16)               # this case's human; lives as long as this call
     _must(f"{AS_HUMAN} --enroll {HUMAN_NAME}", workdir, passphrase)
     # the pipeline's own folders stay out of git, as on a story branch of a real repo

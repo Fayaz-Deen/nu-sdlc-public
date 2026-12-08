@@ -11,5 +11,5 @@ acceptance criteria).
 
 If the PRD's criteria cannot be made concrete: `nu-sdlc route 04-frd <EP-id> --note "..."`.
 
-`nu-sdlc log 04-frd nu-prd-creator <EP-id> ok`, then hand to Stage 05 automatically — do not stop
+`nu-sdlc log 04-frd nu-prd-creator <EP-id> ok --note "<FRD path>"` (the CLI wants the evidence), then hand to Stage 05 automatically — do not stop
 and wait here.

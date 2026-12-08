@@ -57,7 +57,7 @@ ACTIONS = {
     "decision-resolve": "decision resolve", "verify-mark": "verify mark", "signoff": "signoff",
     "pause": "pause", "resume": "resume", "profile-set": "profile set", "pr-open": "pr open",
     "abandon": "transition <id> Abandoned", "interview-confirm": "interview confirm",
-    "release-record": "release record", "fit": "fit (fits, after a record that it did not)",
+    "release-record": "release record", "release-rollback": "release rollback", "fit": "fit (fits, after a record that it did not)",
     "review-restamp": "review restamp",
     "install": "install (with --assets, --mcp, --user, --progress or outside assets)",
     "enroll": "human enroll", "audit": "human audit",
@@ -65,7 +65,7 @@ ACTIONS = {
 # the command words the guard hook refuses for an agent (its _HUMAN_ONLY_CLI matches each)
 HUMAN_ONLY = ("decision resolve", "verify mark", "signoff", "pause", "resume", "profile set", "pr open",
               "human enroll", "human audit", "install --assets", "install --mcp", "install --user",
-              "install --progress", "release record", "review restamp")
+              "install --progress", "release record", "release rollback", "review restamp")
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _HEX = re.compile(r"[0-9a-f]+")
@@ -447,6 +447,7 @@ _ABANDON = re.compile(r"^abandoned \(was [^)]*\)")
 # pr.PR_OPEN_NOTE; the outcome event cites nothing. No trailing space: a look-alike reads as one too
 _PR_OPEN = re.compile(r"^pull request push and open")
 _RELEASE = re.compile(r"^release recorded (?P<tag>\S+) commit=(?P<commit>\S+)")   # release.RECORD_NOTE
+_ROLLBACK = re.compile(r"^release rolled back (?P<tag>\S+) commit=(?P<commit>\S+)")   # release.ROLLBACK_NOTE
 _PROFILE = re.compile(r"^profile set (?P<scope>.*?)(?: auth=[0-9a-f]{16})?$")
 _INSTALL = re.compile(r"^install (?P<scope>.*?)(?: auth=[0-9a-f]{16})?$")
 _FIT_AFTER = re.compile(r"^fit fits: .* auth=[0-9a-f]{16}$")      # interview.record_fit after a does-not-fit
@@ -474,6 +475,8 @@ def human_record(stage: str, outcome: str, note: str, aid: str = "") -> tuple[st
         return f"{aid} (pull request)", "pr-open", aid
     if stage == "12-release" and (m := _RELEASE.match(note)):
         return f"release {m['tag']}", "release-record", f"{m['tag']}@{m['commit']}"
+    if stage == "12-release" and (m := _ROLLBACK.match(note)):
+        return f"rollback {m['tag']}", "release-rollback", f"{m['tag']}@{m['commit']}"
     if (m := _RESTAMP.match(note)):
         rid = m["id"] or m["wid"]
         return f"{rid} (restamp)", "review-restamp", f"{rid}@{m['sha'] or 'withdrawn'}"

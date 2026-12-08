@@ -73,6 +73,20 @@ The quick path skips Stages 02 to 06, 08 and 09; Stage 07 runs for a quick story
 `nu-sdlc route` records the failure itself. No agent runs `nu-sdlc log <stage> ... fail` for a stage
 that has an `on_fail` trigger: the second event would use up a retry.
 
+### Stage contracts and the registry
+
+`stage-registry.json` is the one source of stage-to-agent routing, specialist routing, failure
+triggers, workflows, seats and stage contracts. An agent file names its stage and the commands it
+runs; it does not copy `specialist_routing` or `triggers`. Each stage's `contract` says whether the
+stage is `always`, `full-pipeline`, `conditional` (with `applies_when`), `once` or `on-demand`, what it
+outputs and what evidence closes it; a lane workflow lists the stages it `skips`. The CLI reads the
+contracts (`nu_sdlc/stages.py`): `nu-sdlc graph --record` refuses a stage plan that skips a required
+stage or gives a skip no reason, `nu-sdlc log <stage> <id> skipped` refuses a required stage, and Stage
+10 of a full-pipeline story waits for a recorded plan. `nu-sdlc scan` checks the registry itself:
+every agent it names has a file, every stage has a contract and a trigger, `max_retries` is 0 to 5, a
+`reassess` agent has at least two retries, every agent sits in exactly one seat, and every list names
+existing stages.
+
 ### Evals
 
 A change to what an agent, a skill or a stage prompt does comes with a new or changed eval case

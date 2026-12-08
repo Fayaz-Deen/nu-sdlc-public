@@ -16,9 +16,12 @@ The telemetry source is what the engagement provides: an MCP server configured f
 log and metric files its `business-context/` file names. A watcher with no source returns
 `blocked: no telemetry source`; nothing is reported healthy without data.
 
-Each finding is a decision for a human, on the engagement's epic:
+Log each finding with its severity (registry contract of 13-observe; the CLI refuses a finding without one):
 
-`nu-sdlc decision defer <EP-id> "open an epic for: <finding>?" --option open --option drop`
+- `informational` or `monitor`: `nu-sdlc log 13-observe <watcher> <EP-id> info --note "severity=monitor <finding>"`.
+- `remediation` or `critical`: `nu-sdlc log 13-observe <watcher> <EP-id> deferred --note "severity=critical <finding>"`.
+  The CLI opens a decision for a human with that log; `decision decide` cannot answer it. Do not
+  also run `nu-sdlc decision defer` for the same finding.
 
 An agent never opens the epic itself (`business-context/nu-pulse.md`: a signal queues for
 triage). When the human answers `open`, the human runs `/nu-sdlc start "<finding>"`; that epic
@@ -26,6 +29,6 @@ goes through Stage 01 onward with **no inherited tier**. An incident that needs 
 deferred the same way and named first in your report. `nu-sdlc pause` is human-only: an agent cannot
 stop the loop, only ask.
 
-One pass ends here: `nu-sdlc log 13-observe nu-sre-engineer <EP-id> ok --note "<n> findings"`,
+One pass ends here: `nu-sdlc log 13-observe nu-sre-engineer <EP-id> ok --note "severity=informational pass: <n> findings"`,
 or `nu-sdlc log 13-observe nu-sre-engineer <EP-id> fail --note "no telemetry source"` when no
 watcher had data. Then stop.

@@ -23,6 +23,8 @@ def plan_ui():
              "depends_on": ["T1"], "risk_tier": "autonomous"},
             {"id": "T3", "objective": "review", "capability": "code-review", "agent": "nu-code-reviewer",
              "depends_on": ["T2"], "risk_tier": "autonomous"},
+            {"id": "TA", "objective": "accessibility check", "capability": "accessibility",
+             "agent": "nu-accessibility-engineer", "depends_on": ["T1"], "risk_tier": "autonomous"},
         ],
     }
 
@@ -38,6 +40,9 @@ def plan_auth():
     p["tasks"].insert(0, {"id": "T0", "objective": "threat model", "capability": "threat-model",
                           "agent": "nu-security-architect", "risk_tier": "hard-gate"})
     p["tasks"][1]["depends_on"] = ["T0"]
+    p["tasks"] = [t for t in p["tasks"] if t["id"] != "TA"]      # no UI in this request
+    p["tasks"].append({"id": "T9", "objective": "release sign-off", "capability": "signoff", "agent": "human",
+                       "depends_on": ["T3", "T4"], "risk_tier": "hard-gate"})
     return p
 
 
@@ -48,7 +53,7 @@ def check(p, seats=None):
 def test_a_simple_ui_plan_passes_with_layers():
     out = check(plan_ui())
     assert out["ok"], out["errors"]
-    assert out["layers"] == [["T1"], ["T2"], ["T3"]] and out["min_tier"] == "autonomous"
+    assert out["layers"] == [["T1"], ["T2", "TA"], ["T3"]] and out["min_tier"] == "autonomous"
 
 
 def test_an_auth_plan_with_threat_model_and_security_review_passes():
@@ -190,7 +195,7 @@ def test_replan_keeps_unchanged_tasks_and_redoes_the_rest():
     new = copy.deepcopy(old)
     new["tasks"][1]["objective"] = "test, including the new edge case"
     r = graph.replan(old, new)
-    assert r == {"keep": ["T1"], "redo": ["T2", "T3"], "dropped": []}
+    assert r == {"keep": ["T1", "TA"], "redo": ["T2", "T3"], "dropped": []}
 
 
 def test_cli_validates_and_logs_on_the_epic(repo, tmp_path):

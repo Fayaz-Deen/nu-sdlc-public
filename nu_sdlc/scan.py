@@ -372,6 +372,75 @@ def check_seat_table(root: Path) -> list[str]:
             for name in sorted(set(table) | set(seats)) if table.get(name) != seats.get(name)]
 
 
+_AGENT_REF = re.compile(r"\bnu-[a-z0-9]+(?:-[a-z0-9]+)*")
+_MANDATORY = ("always", "full-pipeline", "conditional", "once", "on-demand")   # stages.MANDATORY
+_MAX_RETRIES_CAP = 5
+
+
+def check_registry(root: Path) -> list[str]:
+    """The stage registry is the one source of routing: every name in it is an agent file, every stage
+    has a contract and a trigger, retries are bounded, each agent sits in exactly one seat, and the
+    lists refer only to stages that exist. A check of the nu-sdlc checkout."""
+    reg_path = root / _REGISTRY
+    if not reg_path.is_file():
+        return []
+    try:
+        reg = json.loads(reg_path.read_text(encoding="utf-8"))
+        stages = [row["stage"] for row in reg["stages"]]
+    except (json.JSONDecodeError, KeyError, TypeError) as e:
+        return [f"{_REGISTRY}: not a registry ({e})"]
+    errs: list[str] = []
+    where = str(_REGISTRY)
+    if len(set(stages)) != len(stages):
+        errs.append(f"{where}: a stage id is used twice")
+    phased = [s for ph in reg.get("phases") or [] for s in ph.get("stages") or []]
+    if sorted(phased) != sorted(stages):
+        errs.append(f"{where}: the phases list {sorted(phased)}, the stages are {sorted(stages)}")
+    workflows = reg.get("workflows") or {}
+    triggers = reg.get("triggers") or {}
+    for row in reg["stages"]:
+        c = row.get("contract")
+        if not isinstance(c, dict) or c.get("mandatory") not in _MANDATORY:
+            errs.append(f"{where}: stage {row['stage']} has no contract with `mandatory` one of {', '.join(_MANDATORY)}")
+        elif c["mandatory"] == "conditional" and not c.get("applies_when"):
+            errs.append(f"{where}: stage {row['stage']} is conditional and names no `applies_when`")
+        t = triggers.get(row["stage"])
+        if not isinstance(t, dict) or not (t.get("on_fail") or t.get("on_new_work_item")):
+            errs.append(f"{where}: stage {row['stage']} has no trigger (on_fail, or on_new_work_item for on-demand)")
+    for key, t in triggers.items():
+        if key not in stages and key not in workflows:
+            errs.append(f"{where}: trigger {key!r} names no stage or workflow")
+            continue
+        n = t.get("max_retries", 1)
+        if "on_fail" in t and (not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= _MAX_RETRIES_CAP):
+            errs.append(f"{where}: trigger {key}: max_retries {n!r} is not a whole number from 0 to {_MAX_RETRIES_CAP}")
+        elif t.get("reassess") and (not isinstance(n, int) or n < 2):
+            errs.append(f"{where}: trigger {key}: a reassess agent needs max_retries 2 or more")
+    for key in reg.get("specialist_routing") or {}:
+        if key not in stages:
+            errs.append(f"{where}: specialist_routing {key!r} is not a stage")
+    for key, w in workflows.items():
+        if not w.get("agent"):
+            errs.append(f"{where}: workflow {key} names no agent")
+        for s in [*(w.get("skips") or []), *(w.get("optional") or [])]:
+            if s not in stages:
+                errs.append(f"{where}: workflow {key} skips {s!r}, which is not a stage")
+    names = set(_AGENT_REF.findall(json.dumps({k: reg.get(k) for k in
+                                                ("stages", "specialist_routing", "triggers", "workflows", "advisory", "seats")})))
+    names = {n for n in names if not n.startswith(("nu-sdlc", "nu-skill-"))}   # the CLI and skills, not agents
+    agents_dir = root / "agents"
+    files = {p.stem for p in agents_dir.glob("nu-*.md")} if agents_dir.is_dir() else set()
+    if files:
+        errs += [f"{where}: names {n}, which has no agents/{n}.md" for n in sorted(names - files)]
+        seat_count: dict[str, int] = {}
+        for members in (reg.get("seats") or {}).values():
+            for m in members:
+                seat_count[m] = seat_count.get(m, 0) + 1
+        errs += [f"{where}: {n} sits in {seat_count.get(n, 0)} seats; every agent sits in exactly one"
+                 for n in sorted(files) if seat_count.get(n, 0) != 1]
+    return errs
+
+
 _DECIDER = "nu-decision-maker"
 _DECIDE_CALL = re.compile(r"\bdecision\s+decide\b")
 
@@ -414,6 +483,6 @@ def run(root: Path) -> list[str]:
     root = Path(root)
     return (check_agent_tool_coverage(root) + check_agent_allowlists(root) + check_agent_models(root)
             + check_agent_conduct_block(root) + check_agent_sections(root) + check_agent_skills(root)
-            + check_agent_output_ownership(root) + check_decide_ownership(root) + check_seat_table(root)
+            + check_agent_output_ownership(root) + check_decide_ownership(root) + check_seat_table(root) + check_registry(root)
             + check_skill_shape(root)
             + check_hand_written_state_lines(root) + check_secrets(root) + check_eval_coverage(root))

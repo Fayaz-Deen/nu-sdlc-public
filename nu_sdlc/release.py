@@ -388,6 +388,74 @@ def record(root: Path, tag: str, by: str | None = None) -> dict:
     return {"tag": tag, "branch": base, "commit": tip, "by": by}
 
 
+ROLLBACK_NOTE = "release rolled back"
+_ROLLBACK = re.compile(r"^release rolled back (?P<tag>\S+) commit=(?P<commit>[0-9a-f]{40,64}) auth=(?P<nonce>[0-9a-f]{16})$")
+_DEPLOY = re.compile(r"^deploy (?P<word>started|failed) commit=(?P<commit>[0-9a-f]{7,64})\b")
+LIFECYCLE = ("RELEASE_NOT_READY", "RELEASE_READY", "RELEASE_IN_PROGRESS", "RELEASED", "RELEASE_FAILED", "ROLLED_BACK")
+
+
+def _recorded_tags(root: Path) -> dict[str, str]:
+    """tag -> commit of every release a human recorded (authorization checked)."""
+    from . import human
+    out = {}
+    for e in memory.read_events(root, stage=STAGE):
+        m = _RECORD.match(e["note"])
+        if m and human.cited_problem(root, m["nonce"], "release-record", f"{m['tag']}@{m['commit']}") is None:
+            out[m["tag"]] = m["commit"]
+    return out
+
+
+def rolled_back(root: Path, tip: str | None) -> bool:
+    from . import human
+    for e in memory.read_events(root, stage=STAGE):
+        m = _ROLLBACK.match(e["note"])
+        if m and m["commit"] == tip and human.cited_problem(root, m["nonce"], "release-rollback",
+                                                            f"{m['tag']}@{m['commit']}") is None:
+            return True
+    return False
+
+
+def rollback(root: Path, tag: str, by: str | None = None) -> dict:
+    """`nu-sdlc release rollback --tag <v>`: a human records that a recorded release was rolled back,
+    after the passphrase at a terminal. The release record stays; the lifecycle reads ROLLED_BACK."""
+    from . import human
+    commit = _recorded_tags(root).get(tag or "")
+    if commit is None:
+        raise SystemExit(f"no recorded release {tag!r}; only a recorded release can be rolled back")
+    by = human.default_name(root, by)
+    nonce = human.authorize(root, "release-rollback", f"{tag}@{commit}", by,
+                            detail=f"record that release {human.show(tag, 64)} at {commit[:7]} was rolled back")
+    memory.log_event(root, STAGE, by, "", "info", note=f"{ROLLBACK_NOTE} {tag} commit={commit} {human.cite(nonce)}")
+    return {"tag": tag, "commit": commit, "by": by, "lifecycle": "ROLLED_BACK"}
+
+
+def lifecycle(root: Path) -> dict:
+    """The release of the base tip, one of LIFECYCLE, from evidence on record:
+    RELEASE_NOT_READY  the repo is not RELEASE_READY (status.completion says why)
+    RELEASE_READY      every story Done and merged, hard-gate stories signed, release gate passed on the tip
+    RELEASE_IN_PROGRESS  ready, and the release agent logged `deploy started commit=<tip>` with nothing after
+    RELEASE_FAILED     the base check failed on the tip, or the last deploy event of the tip is `deploy failed`
+    RELEASED           a human's release record of the tip
+    ROLLED_BACK        a human's release rollback of the tip, after its release record
+    A deploy event is a fact the release agent reports; only the human-run commands record success or rollback."""
+    from . import status
+    base, tip = base_tip(root)
+    state = status.completion(root)
+    deploys = [m for e in memory.read_events(root, stage=STAGE, artifact_id="")
+               if (m := _DEPLOY.match(e["note"])) and tip and tip.startswith(m["commit"])]
+    if tip and rolled_back(root, tip):
+        word = "ROLLED_BACK"
+    elif state == status.RELEASED:
+        word = "RELEASED"
+    elif state == status.FAILED or (deploys and deploys[-1]["word"] == "failed"):
+        word = "RELEASE_FAILED"
+    elif state == status.RELEASE_READY:
+        word = "RELEASE_IN_PROGRESS" if deploys else "RELEASE_READY"
+    else:
+        word = "RELEASE_NOT_READY"
+    return {"lifecycle": word, "completion": state, "branch": base, "commit": tip}
+
+
 def evidence_problem(root: Path, story: Artifact) -> str | None:
     """Why the story's evidence is not for its current commit, or None. The latest release re-check
     decides when it is on the current commit; else every shell criterion's `Verified:` line must name

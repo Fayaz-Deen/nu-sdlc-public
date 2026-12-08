@@ -32,10 +32,11 @@ from . import artifacts, locks
 
 # `info` records a fact (a floor result, a branch, a pull request) without moving the stage:
 # the loop ignores it when it works out where a story resumes, and `route` does not count it.
-OUTCOMES = ("started", "ok", "fail", "deferred", "info")
+# `skipped` closes a stage that did not run; `nu-sdlc log` needs a reason and refuses a required stage.
+OUTCOMES = ("started", "ok", "fail", "deferred", "info", "skipped")
 _TS_FMT = "%Y-%m-%dT%H:%M:%SZ"
 _REQUIRED = ("ts", "stage", "agent", "outcome")
-_TERMINAL = ("ok", "fail")
+_TERMINAL = ("ok", "fail", "skipped")
 
 Event = dict[str, Any]
 

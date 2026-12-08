@@ -25,6 +25,12 @@ are Done. Every story must map to at least one requirement in the traceability f
 
 If `nu-sdlc new story` is refused: `nu-sdlc route 06-tickets <EP-id> --note "<error text>"`.
 
+Before the `ok`, every story carries its file scope and the requirements it delivers:
+`nu-sdlc field <US-id> Blast-Radius "<paths>"` and `nu-sdlc field <US-id> Traces "<FRD ids or doc#section>"`.
+The CLI's ticket check refuses the `ok` for an orphan story, a story without acceptance criteria,
+Blast-Radius or Traces, a `Depends-On` that names no story, a dependency cycle, or an open decision;
+fix what it names and log again.
+
 `nu-sdlc log 06-tickets nu-prd-creator <EP-id> ok --note "<n> stories"`. This closes Phase 1.
 Continue into plain `run` (`nu-sdlc next` picks the first story). Not `run --parallel`: the stories
 are not Ready and have no ticket `blast_radius` until Stages 08 and 09 have run (SKILL.md, "You are

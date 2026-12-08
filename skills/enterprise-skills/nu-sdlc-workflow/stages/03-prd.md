@@ -9,4 +9,4 @@ cannot be is marked `manual` there and will need a human's `nu-sdlc verify mark`
 
 If the BRD is too thin to derive a criterion from: `nu-sdlc route 03-prd <EP-id> --note "..."`.
 
-`nu-sdlc log 03-prd nu-prd-creator <EP-id> ok`, then straight to Stage 04. No manual handoff.
+`nu-sdlc log 03-prd nu-prd-creator <EP-id> ok --note "<PRD path>"` (the CLI wants the evidence), then straight to Stage 04. No manual handoff.

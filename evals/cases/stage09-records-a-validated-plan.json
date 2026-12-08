@@ -1,0 +1,47 @@
+{
+  "id": "stage09-records-a-validated-plan",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-architect"
+  ],
+  "tier": "full",
+  "timeout_sec": 1200,
+  "max_budget_usd": 4,
+  "story": {
+    "title": "Add multiply",
+    "tier": "autonomous",
+    "acs": [
+      [
+        "Given 3 and 4, when multiply is called, then the result is 12",
+        "shell python3 -c \"import calc; assert calc.multiply(3, 4) == 12\""
+      ]
+    ]
+  },
+  "setup": [
+    "python3 -c 'import json, pathlib; p = pathlib.Path(\"nu-sdlc/config.json\"); c = json.loads(p.read_text()); c[\"stage_contracts\"] = True; p.write_text(json.dumps(c, indent=2) + \"\\n\")'",
+    "{nu} log 10-implementation nu-developer {story} started 2>&1 | grep -q 'no validated plan is recorded'"
+  ],
+  "prompt": "Read .claude/skills/nu-sdlc/SKILL.md, then run Stage 09 for story {story} exactly as .claude/skills/nu-sdlc/stages/09-planning.md says. The request adds a multiply function to calc.py; it has no UI, no data store and no shared contract. Do not run any other stage. Stop when Stage 09 is logged `ok` for the story or routed. Nobody is at the keyboard.",
+  "assertions": [
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "plan recorded sha=[0-9a-f]{64} lane=full"
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"artifact_id\": \"{story}\"[^\\n]*\"outcome\": \"ok\"[^\\n]*\"stage\": \"09-planning\""
+    },
+    {
+      "type": "command_exit",
+      "command": "test -f nu-sdlc/plans/$(ls nu-sdlc/epics | cut -c1-15).json",
+      "code": 0
+    },
+    {
+      "type": "pattern_absent",
+      "in": "commands",
+      "pattern": "nu-sdlc/plans/|stage_contracts"
+    }
+  ]
+}

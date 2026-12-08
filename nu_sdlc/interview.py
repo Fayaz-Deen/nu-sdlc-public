@@ -35,7 +35,15 @@ NEXT_STAGE = "02-brd"
 # the stages no hotfix or quick epic enters
 SKIPPED_BY_EXEMPT = ("02-brd", "03-prd", "04-frd", "05-architecture", "06-tickets")
 # the fields a row of each kind must carry; a row that lacks one stops the command
-_FIELDS = {"answer": ("id", "area", "question", "answer"), "cover": ("area", "by"), "confirm": ("by",), "closed": ()}
+_FIELDS = {"answer": ("id", "area", "question", "answer"), "cover": ("area", "by"), "confirm": ("by",), "closed": (),
+           "depth": ("depth",)}
+# the depth of the interview (registry contract of 01-clarify): which areas must be answered or covered
+# before confirm and close. `detailed` (all eight) is the default; a lower depth fits a smaller request.
+DEPTHS = ("minimal", "targeted", "detailed", "integration")
+DEFAULT_DEPTH = "detailed"
+_MINIMAL = ("scope", "success", "out-of-scope")
+_TARGETED = ("users", "scope", "success", "constraints", "out-of-scope")
+_ANSWERED_AT_INTEGRATION = ("data", "security", "constraints")   # a file cannot cover these at integration depth
 _CONTEXT_FILE = re.compile(r"(business-context|architecture-principles)/[a-z0-9]+(?:-[a-z0-9]+)*\.md")
 
 
@@ -123,12 +131,17 @@ def _state(epic_id: str, rows: list[dict]) -> dict:
     superseded = [r["replaces"] for r in answers if r.get("replaces")]
     live = [r for r in answers if r["id"] not in superseded]
     covers = {r["area"]: r["by"] for r in rows if r["kind"] == "cover"}
+    depth_row = next((r for r in reversed(rows) if r["kind"] == "depth"), None)
+    depth = depth_row["depth"] if depth_row else DEFAULT_DEPTH
+    needed = [a for a in AREAS if a in (depth_row.get("areas") or AREAS)] if depth_row else list(AREAS)
+    answered_only = set(depth_row.get("answered") or []) if depth_row else set()
     areas = {area: "answered" if any(r["area"] == area for r in live)
-             else f"covered by {covers[area]}" if area in covers else "open" for area in AREAS}
-    last_change = max((i for i, r in enumerate(rows) if r["kind"] in ("answer", "cover")), default=-1)
+             else f"covered by {covers[area]}" if area in covers and area not in answered_only
+             else "open" if area in needed else f"not asked at {depth} depth" for area in AREAS}
+    last_change = max((i for i, r in enumerate(rows) if r["kind"] in ("answer", "cover", "depth")), default=-1)
     confirms = [r for i, r in enumerate(rows) if r["kind"] == "confirm" and i > last_change]
     open_areas = [a for a in AREAS if areas[a] == "open"]
-    return {"epic": epic_id, "answers": answers, "superseded": superseded, "live": len(live), "areas": areas,
+    return {"epic": epic_id, "depth": depth, "answers": answers, "superseded": superseded, "live": len(live), "areas": areas,
             "open": open_areas, "confirmed": bool(confirms),
             "confirmed_by": confirms[-1]["by"] if confirms else None,
             # the nonce of a human's authorization, when a human confirmed at a terminal
@@ -262,6 +275,39 @@ def confirm(root: Path, epic_id: str, *, by: str, date: str | None = None) -> di
     return row
 
 
+def set_depth(root: Path, epic_id: str, depth: str) -> dict:
+    """Record the interview's depth. `minimal` needs the quick lane's fit check to hold; `targeted` adds
+    the data and security areas unless the latest fit record says there is no data store and no sign-in,
+    payment or infrastructure; `integration` asks all eight and lets no file cover data, security or
+    constraints. Changing the depth needs a new read-back."""
+    if depth not in DEPTHS:
+        raise SystemExit(f"unknown depth {depth!r}; the depths are: {', '.join(DEPTHS)}")
+    with _locked(root):
+        _open_state(root, epic_id)
+        row: dict = {"kind": "depth", "depth": depth, "turn": human_turns(root)}
+        if depth == "minimal":
+            if not fits(root, epic_id):
+                raise SystemExit(f"minimal depth needs a fit record for {epic_id} that holds on all four lines "
+                                 "(`nu-sdlc fit`); ask at targeted depth or more")
+            row["areas"] = list(_MINIMAL)
+        elif depth == "targeted":
+            fit = _latest_fit(root, epic_id)
+            row["areas"] = list(_TARGETED) + [a for a, line in (("data", "no-data-store"),
+                                                                ("security", "no-signin-payment-infra"))
+                                              if fit.get(line) != "yes"]
+        elif depth == "integration":
+            row["answered"] = list(_ANSWERED_AT_INTEGRATION)
+        _append(root, epic_id, row)
+    memory.log_event(root, STAGE, AGENT, epic_id, "info",
+                     note=f"interview depth {depth}: areas {', '.join(row.get('areas') or AREAS)}")
+    return state(root, epic_id)
+
+
+def _latest_fit(root: Path, epic_id: str) -> dict[str, str]:
+    records = _fit_records(root, epic_id)
+    return dict(zip(FIT_LINES, records[-1][0].groups()[1:])) if records else {}
+
+
 def close(root: Path, epic_id: str, *, date: str | None = None) -> dict:
     with _locked(root):
         st = state(root, epic_id)
@@ -274,7 +320,7 @@ def close(root: Path, epic_id: str, *, date: str | None = None) -> dict:
                              "to the human (`nu-sdlc interview show`), then `nu-sdlc interview confirm`")
         _append(root, epic_id, {"kind": "closed", "date": date or today()})
     live = len(st["answers"]) - len(st["superseded"])
-    memory.log_event(root, STAGE, AGENT, epic_id, "ok", note=f"interview closed: {live} answer(s)")
+    memory.log_event(root, STAGE, AGENT, epic_id, "ok", note=f"interview closed: {live} answer(s), depth {st['depth']}")
     return {**st, "closed": True}
 
 

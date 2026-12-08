@@ -15,6 +15,14 @@ answer with `nu-sdlc interview record` under its area, then go on with the loop 
 
 `nu-sdlc log 01-clarify nu-interviewer <EP-id> started`.
 
+**Depth.** The interview asks all eight areas (`detailed`) unless you set a depth first with
+`nu-sdlc interview depth <EP-id> <depth>`: `minimal` (scope, success, out-of-scope; refused unless the
+epic's fit check holds), `targeted` (users, scope, success, constraints, out-of-scope, plus data and
+security unless the fit check rules them out) or `integration` (all eight; data, security and
+constraints answered by the human, never covered by a file). Pick the smallest depth the request's risk
+allows; a depth change needs a new read-back. A failed interview routes with
+`nu-sdlc route 01-clarify <EP-id> --note "<why>"` (trigger: `nu-interviewer`, one retry).
+
 The loop:
 
 1. Invoke `nu-interviewer` with the request, `<EP-id>`, the relevant `business-context/` files,

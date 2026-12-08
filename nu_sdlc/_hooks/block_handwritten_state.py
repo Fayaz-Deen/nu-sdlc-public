@@ -34,7 +34,8 @@ Blocked, in order of precedence:
                  `nu-sdlc profile set`, `nu-sdlc pr open`,
                  `nu-sdlc transition <id> Abandoned`, `nu-sdlc human enroll`,
                  `nu-sdlc human audit`, `nu-sdlc install` with `--assets`,
-                 `--mcp`, `--user` or `--progress`, `nu-sdlc release record`, and any
+                 `--mcp`, `--user` or `--progress`, `nu-sdlc release record`,
+                 `nu-sdlc release rollback`, and any
                  text writing an `Operator-Signoff:` line -- including via
                  `nu-sdlc new review --body`. The human runs these in a
                  terminal, not through an agent. (AGENTS.md rules 5, 7.)
@@ -151,7 +152,7 @@ _ARG = r"(?:'[^']*'|\"[^\"]*\"|\S+)"   # one shell word, quoted or not
 _HUMAN_ONLY_CLI = re.compile(   # any python, `nu_sdlc.cli`, and `--root <path>` before the verb
     r"(?:python[\d.]*\s+(?:-\w+\s+)*-m\s+nu_sdlc(?:\.cli)?|\bnu-sdlc)(?:\s+--root(?:=|\s+)" + _ARG + r")*"
     r"\s+(?:decision\s+resolve|verify\s+mark|signoff|pause|resume|profile\s+set|pr\s+open|human\s+(?:enroll|audit)"
-    r"|release\s+record|review\s+restamp"
+    r"|release\s+(?:record|rollback)|review\s+restamp"
     r"|install\b[^;&|\n]*?\s--(?:assets|mcp|user|progress)\b"
     r"|transition\s+" + _ARG + r"\s+[\"']?Abandoned\b)"
 )
@@ -341,7 +342,7 @@ def _touches_protected_unsafely(cmd: str, path_re: re.Pattern) -> bool:
 
 R_HUMAN_ONLY = ("Human-only action: decision resolve, verify mark, signoff, pause, resume, profile set, pr open, "
                 "transition <id> Abandoned, human enroll, human audit, install with --assets, --mcp, --user or "
-                "--progress, release record, review restamp, and any "
+                "--progress, release record, release rollback, review restamp, and any "
                 "`Operator-Signoff:` line are done by a human in a terminal, never by an agent "
                 "(AGENTS.md rules 5 and 7): the CLI asks for the human's passphrase at a terminal. Defer with "
                 "`nu-sdlc decision defer` and continue on other work.")
