@@ -34,10 +34,10 @@ AGENT-CONTRACT-SPEC "Short paths".
 |---|---|---|---|
 | 00 | once | plan refuses running it after `nu-sdlc adopt`; adopt keeps existing stories | IMPLEMENTED AND VERIFIED |
 | 01 | full-pipeline; depths minimal/targeted/detailed/integration | `interview depth`, `close`; lanes exempt via `skips` | IMPLEMENTED AND VERIFIED |
-| 02-04 | full-pipeline; distinct outputs, `traces_to` | `ok` needs an evidence note (`stage_contracts`) | PARTIALLY IMPLEMENTED: the CLI checks a note exists, not the document's sections |
+| 02-04 | full-pipeline; distinct outputs, `traces_to`, `sections` | `ok` needs `doc=<path>`: an existing file with the contract's headings (`stage_contracts`) | IMPLEMENTED AND VERIFIED (headings, not the quality of their content) |
 | 05 | full-pipeline; risk factors, conditional agents | tier never lowered (existing); conditional security/compliance listed in contract | PARTIALLY IMPLEMENTED: who is invoked at 05 is prompt-only; the graph enforces threat-model for auth |
 | 06 | full-pipeline | ticket check on `06-tickets ok` | IMPLEMENTED AND VERIFIED |
-| 07 | conditional on `ui` | plan refuses run without `ui` and skip with `ui`; `skipped` needs a reason | IMPLEMENTED AND VERIFIED |
+| 07 | conditional on `ui` | plan refuses run without `ui` and skip with `ui`; `skipped` needs a reason; `ok` needs `doc=<spec>` with `## Visual direction` | IMPLEMENTED AND VERIFIED |
 | 08 | full-pipeline | Depends-On cycle refusal (existing); Blast-Radius versus actual diff at release (existing) | IMPLEMENTED AND VERIFIED (existing checks) |
 | 09 | full-pipeline | `graph --record`; `09-planning ok` and `10 started` wait for it | IMPLEMENTED AND VERIFIED |
 | 10 | always | bounded retries, strategy change, idempotent route | IMPLEMENTED AND VERIFIED |
@@ -138,15 +138,18 @@ evals: BLOCKED (need the owner's budget approval). Eval setups run under `test_e
   Stage 09 case turns it on.
 - A product repo with an old installed registry has no contracts until `nu-sdlc install` re-runs;
   then every stage reads as optional (lenient).
-- 02-04 contents and Stage 07 design contents are not parsed; only an evidence note is required.
-- Traceability is a field the agent sets; the CLI checks presence, not that the ids exist in the FRD.
+- 02-04 and Stage 07 documents are checked for their required headings, not for the quality of what
+  is under them.
+- Traceability: each `Traces` ref (or the id after `#`) must appear in the text of a document the
+  epic's Stage 02-04 `ok` named. A text match, not a parsed requirement id. An epic whose 02-04 `ok`
+  predates `doc=` keeps the presence check only.
 - Stage 08 dependency graph from repo evidence is the agent's work; the CLI checks declared paths
   against the actual diff only at release.
 
 ## 18. Prompt-only features
 
-Interview depth choice, risk category choice in the plan, which 05 conditional agents run, design
-content, BRD/PRD/FRD content and section traceability.
+Interview depth choice, risk category choice in the plan, which 05 conditional agents run, and the
+quality of design and BRD/PRD/FRD content under the required headings.
 
 ## 19. Git status
 
@@ -171,5 +174,5 @@ handover report of the hardening mission). Untracked and left alone: root `.ledg
 | Idempotent route | IMPLEMENTED AND VERIFIED |
 | Release lifecycle and authorized rollback | IMPLEMENTED AND VERIFIED |
 | Registry validation | IMPLEMENTED AND VERIFIED |
-| Every completed stage has evidence | PARTIALLY IMPLEMENTED (02-04, 07 notes; 06 ticket check; 09 plan; 10-12 existing) |
+| Every completed stage has evidence | IMPLEMENTED AND VERIFIED (02-04, 07 documents with sections; 06 ticket check with Traces ids; 09 plan; 10-12 existing) |
 | Live-agent behaviour of the new prompts | BLOCKED (budget) |

@@ -238,10 +238,53 @@ def plan_gate_problem(root: Path, stage: str, artifact_id: str, outcome: str) ->
     return None
 
 
+_DOC = re.compile(r"(?:^|\s)doc=(\S+)")
+_HEADING = re.compile(r"^#{1,6}\s+(.*)$", re.M)
+
+
+def _doc_path(root: Path, raw: str) -> Path:
+    """`doc=` as given: absolute, or relative to the product repo."""
+    p = Path(raw).expanduser()
+    return p if p.is_absolute() else root / p
+
+
 def evidence_problem(root: Path, stage: str, outcome: str, note: str) -> str | None:
-    if outcome == "ok" and stage in EVIDENCE_STAGES and not (note or "").strip() and _cfg_on(root):
-        return f"`{stage} ok` names its evidence: --note with the document path or section it wrote"
-    return None
+    """`ok` of 02-04 and 07 names an existing document (`doc=<path>`) with the contract's sections."""
+    if outcome != "ok" or stage not in EVIDENCE_STAGES or not _cfg_on(root):
+        return None
+    m = _DOC.search(note or "")
+    if not m:
+        return f"`{stage} ok` names its evidence: --note \"doc=<path of the document it wrote> ...\""
+    path = _doc_path(root, m.group(1))
+    if not path.is_file():
+        return f"`{stage} ok`: doc={m.group(1)} is not a file"
+    headings = [h.lower() for h in _HEADING.findall(path.read_text(encoding="utf-8", errors="replace"))]
+    wanted = contracts(loop_registry(root)).get(stage, {}).get("sections", [])
+    missing = [s for s in wanted if not any(alt.lower() in h for alt in s.split("|") for h in headings)]
+    return f"`{stage} ok`: {m.group(1)} has no heading for {', '.join(missing)}" if missing else None
+
+
+def loop_registry(root: Path) -> dict[str, Any]:
+    from . import loop
+    return loop.load_registry(root)
+
+
+def requirement_docs(root: Path, epic_id: str) -> list[Path]:
+    """The documents the latest `ok` of 02-04 of an epic named, those that still exist."""
+    out = []
+    for stage in ("02-brd", "03-prd", "04-frd"):
+        oks = [e for e in memory.read_events(root, stage=stage, artifact_id=epic_id) if e["outcome"] == "ok"]
+        m = _DOC.search(oks[-1]["note"]) if oks else None
+        if m and (p := _doc_path(root, m.group(1))).is_file() and p not in out:
+            out.append(p)
+    return out
+
+
+def untraced_refs(traces: str, docs: list[Path]) -> list[str]:
+    """Traces refs (comma-separated; `doc#id` checks the id) that no requirement document contains."""
+    text = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in docs).lower()
+    refs = [r.strip() for r in traces.split(",") if r.strip()]
+    return [r for r in refs if r.rsplit("#", 1)[-1].strip().lower() not in text]
 
 
 _SEVERITY = re.compile(r"\bseverity=([a-z]+)\b")
@@ -284,7 +327,10 @@ def ticket_problems(root: Path, epic_id: str) -> list[str]:
     if not stories:
         return out + [f"{epic_id} has no story"]
     full = lane_of(root, epic_id) == "full"
+    docs = requirement_docs(root, epic_id) if full else []    # none recorded (an older ledger): ids unchecked
     for s in stories:
+        if docs and (bad := untraced_refs(s.fields.get("Traces") or "", docs)):
+            out.append(f"{s.id}: Traces {', '.join(bad)} not found in the epic's BRD, PRD or FRD")
         if not s.acs:
             out.append(f"{s.id}: no acceptance criteria")
         if not (s.fields.get("Blast-Radius") or "").strip():

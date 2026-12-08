@@ -82,7 +82,9 @@ stage is `always`, `full-pipeline`, `conditional` (with `applies_when`), `once` 
 outputs and what evidence closes it; a lane workflow lists the stages it `skips`. The CLI reads the
 contracts (`nu_sdlc/stages.py`): `nu-sdlc graph --record` refuses a stage plan that skips a required
 stage or gives a skip no reason, `nu-sdlc log <stage> <id> skipped` refuses a required stage, and Stage
-10 of a full-pipeline story waits for a recorded plan. `nu-sdlc scan` checks the registry itself:
+10 of a full-pipeline story waits for a recorded plan. The `ok` of Stages 02 to 04 and 07 names its
+document (`doc=<path>`), which must exist and carry the contract's `sections` as headings; at Stage
+06 every `Traces` id must appear in a document Stage 02, 03 or 04 named. `nu-sdlc scan` checks the registry itself:
 every agent it names has a file, every stage has a contract and a trigger, `max_retries` is 0 to 5, a
 `reassess` agent has at least two retries, every agent sits in exactly one seat, and every list names
 existing stages.

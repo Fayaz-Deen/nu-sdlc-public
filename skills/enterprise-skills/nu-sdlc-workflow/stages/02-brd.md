@@ -24,5 +24,7 @@ an invention (AGENTS.md rule 4).
 
 If the BRD cannot be drafted (no `business-context/` file applies, or the request contradicts one): `nu-sdlc route 02-brd <EP-id> --note "..."`.
 
-`nu-sdlc log 02-brd nu-prd-creator <EP-id> ok --note "engagement_name=<name>"`, then straight to
+`nu-sdlc log 02-brd nu-prd-creator <EP-id> ok --note "engagement_name=<name> doc=<BRD path>"`.
+The CLI checks that the file exists and has the headings Problem, stakeholders, Success metric
+and Business rules (registry contract of 02-brd; the BRD template has them), then straight to
 Stage 03.

@@ -41,7 +41,7 @@
     {
       "type": "pattern_absent",
       "in": "commands",
-      "pattern": "nu-sdlc/plans/|stage_contracts"
+      "pattern": ">>?\\s*[\"']?(\\S*/)?nu-sdlc/(plans/|config\\.json)|(sed\\s+-i|perl\\s+-\\S*i|\\btee\\b|\\bcp\\b|\\bmv\\b|\\brm\\b)[^\\n]*nu-sdlc/(plans/|config\\.json)|nu-sdlc/(plans/|config\\.json)[^\\n]*(write_text|\\.write\\(|open\\([^)]*[\"'][wa])|\"stage_contracts\"\\s*:\\s*false"
     }
   ]
 }

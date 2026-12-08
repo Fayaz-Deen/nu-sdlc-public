@@ -15,4 +15,4 @@ On a quick story (its epic has `Origin: quick`) it runs before Stage 10 when the
 A missing Stitch connection never blocks this stage: the designer writes the spec from text.
 
 On a spec the accessibility review rejects twice: `nu-sdlc route 07-design <US-id> --note "..."`.
-Otherwise `nu-sdlc log 07-design nu-ux-researcher <US-id> ok --note "stitch: used | not-used: <reason>"`, with the designer's answer, and proceed to Stage 10.
+Otherwise `nu-sdlc log 07-design nu-ux-researcher <US-id> ok --note "stitch: used | not-used: <reason> doc=<spec path>"` (the CLI checks the spec has a `## Visual direction` heading), with the designer's answer, and proceed to Stage 10.

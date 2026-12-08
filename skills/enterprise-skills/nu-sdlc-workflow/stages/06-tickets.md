@@ -26,7 +26,7 @@ are Done. Every story must map to at least one requirement in the traceability f
 If `nu-sdlc new story` is refused: `nu-sdlc route 06-tickets <EP-id> --note "<error text>"`.
 
 Before the `ok`, every story carries its file scope and the requirements it delivers:
-`nu-sdlc field <US-id> Blast-Radius "<paths>"` and `nu-sdlc field <US-id> Traces "<FRD ids or doc#section>"`.
+`nu-sdlc field <US-id> Blast-Radius "<paths>"` and `nu-sdlc field <US-id> Traces "<FRD ids or doc#id>"` (each id must appear in a document the `ok` of Stage 02, 03 or 04 named).
 The CLI's ticket check refuses the `ok` for an orphan story, a story without acceptance criteria,
 Blast-Radius or Traces, a `Depends-On` that names no story, a dependency cycle, or an open decision;
 fix what it names and log again.

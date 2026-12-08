@@ -303,10 +303,45 @@ def test_an_agent_cannot_forge_a_plan_record(repo):
 
 # ---------- Stage 02-04 and 07 evidence; Stage 06 ticket check ----------
 
+BRD = "# BRD: x\n\n## Problem\np\n\n## Target users / stakeholders\nu\n\n## Success metric\nm\n\n## Business rules drawn from `business-context/`\nR1: refunds within 30 days\n"
+
+
 def test_a_document_stage_ok_names_its_evidence(repo):
     ep = epic(repo)
     with pytest.raises(SystemExit, match="names its evidence"):
         log(repo, "02-brd", "nu-prd-creator", ep, "ok")
+    with pytest.raises(SystemExit, match="names its evidence"):
+        log(repo, "02-brd", "nu-prd-creator", ep, "ok", "--note", "engagement_name=shop")
+
+
+def test_the_evidence_document_must_exist_and_have_the_contract_sections(repo):
+    ep = epic(repo)
+    with pytest.raises(SystemExit, match="is not a file"):
+        log(repo, "02-brd", "nu-prd-creator", ep, "ok", "--note", "doc=docs/brd.md")
+    (repo / "docs").mkdir()
+    (repo / "docs" / "brd.md").write_text("# BRD: x\n\n## Problem\np\n")
+    with pytest.raises(SystemExit, match="no heading for stakeholders, Success metric, Business rules"):
+        log(repo, "02-brd", "nu-prd-creator", ep, "ok", "--note", "engagement_name=shop doc=docs/brd.md")
+    (repo / "docs" / "brd.md").write_text(BRD)
+    assert log(repo, "02-brd", "nu-prd-creator", ep, "ok", "--note", "engagement_name=shop doc=docs/brd.md") == 0
+    (repo / "docs" / "frd.md").write_text("# FRD\n\n## Behaviour\nFR-1: a refund\n\n## Edge cases\ne\n")
+    assert log(repo, "04-frd", "nu-prd-creator", ep, "ok", "--note", f"doc={repo / 'docs' / 'frd.md'}") == 0
+    (repo / "docs" / "spec.md").write_text("# Spec\n\n## Components\nc\n")
+    with pytest.raises(SystemExit, match="no heading for Visual direction"):
+        log(repo, "07-design", "nu-ux-researcher", story(repo, ep), "ok", "--note", "stitch: used doc=docs/spec.md")
+
+
+def test_traces_must_name_ids_the_requirement_documents_contain(repo):
+    ep = epic(repo)
+    (repo / "docs").mkdir()
+    (repo / "docs" / "brd.md").write_text(BRD)
+    (repo / "docs" / "frd.md").write_text("# FRD\n\n## Behavior\nFR-1: a refund\n\n## Edge cases\ne\n")
+    assert log(repo, "02-brd", "nu-prd-creator", ep, "ok", "--note", "doc=docs/brd.md") == 0
+    assert log(repo, "04-frd", "nu-prd-creator", ep, "ok", "--note", "doc=docs/frd.md") == 0
+    sid = story(repo, ep, **{"Blast-Radius": "src/", "Traces": "FR-1, docs/frd.md#FR-9"})
+    assert stages.ticket_problems(repo, ep) == [f"{sid}: Traces docs/frd.md#FR-9 not found in the epic's BRD, PRD or FRD"]
+    artifacts.set_field(artifacts.find(repo, sid), "Traces", "docs/frd.md#FR-1, BRD#R1")
+    assert stages.ticket_problems(repo, ep) == []
 
 
 def test_ticket_check_refuses_missing_fields_cycles_and_open_decisions(repo):
