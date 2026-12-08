@@ -58,7 +58,7 @@ writes its findings file with the Write tool, and the main session records the r
 (the full path of the ticket's `artifacts/hotfix/threat-model.md`). The findings file holds a
 table `| Finding | Severity | Disposition |` (Severity critical, high, medium or low; Disposition
 `open`, `fixed <commit>`, `mitigated <test>` or `accepted <DC-id>`), or the line `No findings.`, and
-one `Checked:` line. The CLI sets the verdict: an open critical or high finding, or one accepted
+one `Checked:` line, and no `#` heading (the CLI refuses a heading). The CLI sets the verdict: an open critical or high finding, or one accepted
 without a decision a human resolved, fails it and blocks Ready and Done. Then
 `nu-sdlc transition <US-id> Ready`. Ready is refused without that record. Also log its pass, as every agent's work is logged:
 `nu-sdlc log hotfix nu-security-architect <US-id> ok`; in a repository whose `config.json` has no

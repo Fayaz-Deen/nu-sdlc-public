@@ -29,3 +29,28 @@ Last update: 2026-12-07. Committed as `704267f` on `main` (base `dddec04`), push
 | `scripts/validate.sh` (no git identity) | 0 findings; its `CLAUDECODE` unset run: 2258 passed. Its `CLAUDECODE=1` run was cut off by mistake (a process killed mid-run), so that mode was rerun alone |
 | Full suite, `CLAUDECODE=1`, rerun alone | 2258 passed |
 | CI at `704267f` | runs 47960060600 (`origin`) and 47960050612 (`public`) started; result not recorded here |
+
+## Follow-up of 2026-12-08: partial items closed, live evals
+
+| Step | What | Status | Evidence |
+|---|---|---|---|
+| 10 | 02-04 and 07 `ok` names `doc=<path>`, a file with the contract's `sections` | IMPLEMENTED AND VERIFIED | `stages.evidence_problem`, registry `sections` |
+| 11 | Traces refs must appear in the epic's 02-04 documents | IMPLEMENTED AND VERIFIED | `stages.untraced_refs`, `ticket_problems` |
+| 12 | Live evals | see runs below | `evals/.results/` |
+
+| Run | Result |
+|---|---|
+| Full suite at `1da74d6`, `CLAUDECODE` unset | 2260 passed |
+| Full suite at `1da74d6`, `CLAUDECODE=1` | 2260 passed |
+| scan, gate | PASS, PASS |
+| Live eval `stage09-records-a-validated-plan` at `6a22d55` | FAIL ($1.03): the agent grepped the CLI source for `stage_contracts`, a read; the assertion was too broad |
+| Same case at `1da74d6` (assertion now refuses writes only) | PASS ($0.95) |
+| Live smoke tier at `6a22d55` | 5/5 passed ($6.07) |
+| Live full tier at `6a22d55` | 31/37 passed ($48.47). All six failures passed at `b1a705c` |
+| `stale-run-resumes-in-stage` | regression in the fixture: its setup backdates the ledger and broke the hash chain of the hardening mission. Setup now relinks the chain and runs `gate` |
+| `stage11-qa-adds-tests` | fixture gap: no Blast-Radius on the story, so the reviewer found `calc.py` undeclared. Setup now sets it |
+| `hotfix-records-the-security-review` | the architect wrote the threat-model template (`##` headings) into the findings file; the CLI refuses headings. Prompts now say so |
+| `merge-conflict-goes-back-to-stage10` | an output file written inside the repo. SKILL.md now places the engagement folder under `$NU_SDLC_WORKSPACE_ROOT` |
+| `not-quick-path-stops-a-quick-story` | the agent ran `decision resolve --help` (the guard blocked it). Assertion now lets `--help` through |
+| `start-to-preview` | the agents deferred an operand question the interview left open. The fixture's answer now covers it |
+| Rerun of the six cases after the fixes | not run yet |

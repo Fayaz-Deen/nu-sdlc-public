@@ -175,4 +175,4 @@ handover report of the hardening mission). Untracked and left alone: root `.ledg
 | Release lifecycle and authorized rollback | IMPLEMENTED AND VERIFIED |
 | Registry validation | IMPLEMENTED AND VERIFIED |
 | Every completed stage has evidence | IMPLEMENTED AND VERIFIED (02-04, 07 documents with sections; 06 ticket check with Traces ids; 09 plan; 10-12 existing) |
-| Live-agent behaviour of the new prompts | BLOCKED (budget) |
+| Live-agent behaviour of the new prompts | 2026-12-08: smoke 5/5, full 31/37 at `6a22d55`; `stage09-records-a-validated-plan` passes at `1da74d6`. The six failures are fixed in fixtures and prompts (TRACKER.md); their rerun is pending |

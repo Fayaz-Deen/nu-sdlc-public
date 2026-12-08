@@ -28,7 +28,7 @@ The threat model is the findings file, in this form (no other table in it):
 Checked: <the documents and files read, comma-separated>
 ```
 
-With no finding it holds the line `No findings.` instead of the table, and the `Checked:` line. A finding is one line, with no `|` in it. A new finding is `open`; only the developer's commit that changes code, a test file that exists at the story's tip (`mitigated tests/<file>`), or a human's acceptance closes it. A row carried from an earlier review keeps its severity. To accept a finding, a human decides: `nu-sdlc decision defer <US-id> "<the finding's text>" --option "accept the risk" --option "fix it"`; only the answer `accept the risk` lets a row say `accepted <DC-id>`.
+With no finding it holds the line `No findings.` instead of the table, and the `Checked:` line. The file has no `#` heading: the CLI refuses one, so the STRIDE template of `nu-skill-threat-modeling` stays out of this file (put its analysis in your reply). A finding is one line, with no `|` in it. A new finding is `open`; only the developer's commit that changes code, a test file that exists at the story's tip (`mitigated tests/<file>`), or a human's acceptance closes it. A row carried from an earlier review keeps its severity. To accept a finding, a human decides: `nu-sdlc decision defer <US-id> "<the finding's text>" --option "accept the risk" --option "fix it"`; only the answer `accept the risk` lets a row say `accepted <DC-id>`.
 
 ## Inputs
 - `artifacts/04-frd/frd.md` — Stage 05
