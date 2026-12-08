@@ -4,7 +4,8 @@
 set -u; cd "$(dirname "$0")/.."; F=0
 bad(){ echo "  FINDING: $1"; F=$((F+1)); }
 echo "== tests, both environments =="
-for e in "env -u CLAUDECODE" "env CLAUDECODE=1"; do r=$($e python3 -m pytest nu_sdlc/tests -q -p no:cacheprovider 2>&1 | tail -1); echo "  $e: $r"; echo "$r" | grep -qE "failed|error" && bad "tests ($e)"; done
+# -rfE: a failure prints its test id, so a run on CI names the test that failed
+for e in "env -u CLAUDECODE" "env CLAUDECODE=1"; do o=$($e python3 -m pytest nu_sdlc/tests -q -rfE -p no:cacheprovider 2>&1); r=$(echo "$o" | tail -1); echo "  $e: $r"; echo "$o" | grep -E "^(FAILED|ERROR) " | sed 's/^/    /'; echo "$r" | grep -qE "failed|error" && bad "tests ($e)"; done
 echo "== scan + gate =="; python3 -m nu_sdlc scan | tail -1 | sed 's/^/  /'; python3 -m nu_sdlc gate | tail -1 | sed 's/^/  /'
 python3 -m nu_sdlc scan >/dev/null && python3 -m nu_sdlc gate >/dev/null || bad "scan/gate"
 echo "== prompts and agents only name CLI verbs that exist; human-only verbs block, others allow =="
