@@ -1,8 +1,9 @@
 # Tracker of the stage architecture mission
 
-Read this first when the work is resumed. Status words as in `FINAL-REPORT.md`. Nothing is committed.
+Read this first when the work is resumed. Status words as in `FINAL-REPORT.md`.
 
-Last update: 2026-12-07. Branch `feature/adaptive-stages`, base `dddec04`.
+Last update: 2026-12-07. Committed as `704267f` on `main` (base `dddec04`), pushed to `origin` and
+`public` by the owner.
 
 | Step | What | Status | Evidence |
 |---|---|---|---|
@@ -25,4 +26,6 @@ Last update: 2026-12-07. Branch `feature/adaptive-stages`, base `dddec04`.
 | `test_stage_contracts.py` | 45 passed |
 | Full suite, second pass | 1 failed (`test_stage_prompts_name_their_cli_calls[13-observe]`: the prompt lost the words `nu-sdlc decision defer`), 2257 passed; fixed, that test passes |
 | scan, gate | PASS, PASS |
-| `scripts/validate.sh` (both `CLAUDECODE` modes, no git identity) | see FINAL-REPORT.md section 15 |
+| `scripts/validate.sh` (no git identity) | 0 findings; its `CLAUDECODE` unset run: 2258 passed. Its `CLAUDECODE=1` run was cut off by mistake (a process killed mid-run), so that mode was rerun alone |
+| Full suite, `CLAUDECODE=1`, rerun alone | 2258 passed |
+| CI at `704267f` | runs 47960060600 (`origin`) and 47960050612 (`public`) started; result not recorded here |

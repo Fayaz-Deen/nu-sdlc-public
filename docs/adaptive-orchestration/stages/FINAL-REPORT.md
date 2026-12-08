@@ -1,7 +1,6 @@
 # Final report: stage architecture mission
 
-Branch `feature/adaptive-stages`. Nothing in this mission is committed or pushed; the owner has not
-authorized a commit. Status words: IMPLEMENTED AND VERIFIED (code plus a deterministic test that
+Committed as `704267f` on `main` (the owner asked for a direct push, no pull request). Status words: IMPLEMENTED AND VERIFIED (code plus a deterministic test that
 passes), IMPLEMENTED BUT UNVERIFIED, PARTIALLY IMPLEMENTED, PROMPT-ONLY, NOT IMPLEMENTED, BLOCKED.
 "Verified" never means a live-agent eval passed: no live eval ran.
 
@@ -21,7 +20,7 @@ checks the registry itself. No new stage, agent, orchestrator, state store, engi
 | | SHA |
 |---|---|
 | Baseline | `dddec04` (`origin/main` `1e1c8e8` plus the CI test fix, branch `fix/test-git-identity`) |
-| Final | `dddec04` plus uncommitted changes (section 19) |
+| Final | `704267f`, pushed to `main` of `origin` and `public` by the owner on 2026-12-07 |
 
 ## 3. Phase and stage changes
 
@@ -112,12 +111,26 @@ accessibility task and the auth sign-off; two expectations follow), workflow ski
 
 ## 15. Tests
 
-See TRACKER.md for the run of record. New: 45 tests in `test_stage_contracts.py`.
+Run of record at `704267f` (Python 3.13 venv; `NU_SDLC_ASSETS` and `PYTHONPATH` unset; no git
+identity, `user.useConfigOnly=true`):
+
+| Check | Result |
+|---|---|
+| Full suite, `CLAUDECODE` unset | 2258 passed |
+| Full suite, `CLAUDECODE=1` | 2258 passed |
+| `nu-sdlc scan` | PASS (0 violations) |
+| `nu-sdlc gate` | PASS (0 violations) |
+| `scripts/validate.sh` | 0 findings: prompt, CLI and hook consistency; no stale text; registry consistent; fresh install and end-to-end with a hard-gate story ok |
+
+Baseline was 2212 tests; 2258 now. New: 45 tests in `test_stage_contracts.py` and one graph test
+case. No test was removed; `test_graph.py` fixtures gained tasks the new policy requires. Earlier
+runs and their failures are in TRACKER.md.
 
 ## 16. E2E and gate
 
-`scan` PASS. Live-agent evals: BLOCKED (need the owner's budget approval). Eval setups run under
-`test_evals.py` (deterministic).
+`scan` PASS, `gate` PASS, `scripts/validate.sh` end-to-end with a hard-gate story ok. Live-agent
+evals: BLOCKED (need the owner's budget approval). Eval setups run under `test_evals.py`
+(deterministic); the new case's setup passes `evals/run.py --dry-run`.
 
 ## 17. Limitations
 
@@ -137,8 +150,9 @@ content, BRD/PRD/FRD content and section traceability.
 
 ## 19. Git status
 
-Uncommitted: 22 modified files, 5 new paths (section 14). Untracked and left alone: root `.ledger/`,
-root `stage-registry.json` (stray output of an earlier run), the review handover report.
+Committed: `dddec04` (CI fix of the ledger-chain test) and `704267f` (this mission, with the review
+handover report of the hardening mission). Untracked and left alone: root `.ledger/` and root
+`stage-registry.json` (stray output of an earlier run).
 
 ## 20. Acceptance checklist
 
