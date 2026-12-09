@@ -3,7 +3,8 @@
 Checks: file structure (a file under epics/, stories/ or reviews/ that cannot be parsed), index drift, tier monotonicity, status invariants for every story at its
 current status, review independence, human authorizations (every human-only effect cites a matching,
 recent authorization used once: human.problems), and the deterministic scan (agent tool-grant coverage,
-hand-written state lines, secret patterns).
+hand-written state lines, secret patterns). With `transition_records` each story's status is the one
+`transition` last recorded (status.record_problem), and a Done story is judged again by today's rules.
 
 `--release` additionally re-checks the Verify: lines of stories that are Verified/Done, and requires
 an operator sign-off on EVERY story whose tier needs one, regardless of status (an Abandoned story
@@ -67,7 +68,13 @@ def check(root: Path, *, release: bool = False, story: str | None = None,
     rcache: dict = {}                            # the review checks read the ledger and git once for all stories
     quick = {e.id for e in epic_rows if e.fields.get("Origin") == "quick"}
     fitting = {e for e in quick if interview.fits(root, e)}
+    moves = status.recorded_moves(root)          # what `transition` recorded: a status is held to it
+    if moves and not cfg.get("transition_records"):
+        repo.append("config.json no longer sets `transition_records` and the ledger holds recorded moves: the key was "
+                    "removed outside the CLI; a human puts `\"transition_records\": true` back")
     for s in stories:
+        if cfg.get("transition_records") and (p := status.record_problem(s, moves.get(s.id, []))):
+            add(s.id, p)
         if s.fields.get("Epic") in quick - fitting:
             add(s.id, f"{s.id}: its epic {s.fields['Epic']} is quick, and no fit check that holds is on record - "
                       f"`nu-sdlc fit {s.fields['Epic']} ...`, or the request goes through the full pipeline")

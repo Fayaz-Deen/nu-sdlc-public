@@ -220,8 +220,9 @@ def test_gate_catches_hand_edited_verified(root, epic):
                       .replace("**Status:** Draft", "**Status:** Verified"))
     review(root, s)
     index.write(root)
-    assert gate.run(root) == []                      # the lie survives the cheap gate...
-    errs = gate.run(root, release=True)              # ...and dies at release, which re-executes
+    errs = gate.run(root)                            # the cheap gate: neither the status nor the line has a record
+    assert any("last recorded" in e for e in errs) and any("no `nu-sdlc verify run` on record" in e for e in errs)
+    errs = gate.run(root, release=True)              # and the release gate runs the command again
     assert any("release re-verify failed" in e for e in errs)
 
 

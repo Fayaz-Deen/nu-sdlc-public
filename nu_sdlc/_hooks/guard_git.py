@@ -1,6 +1,7 @@
 """The guard's merge and state-folder rules, read by block_handwritten_state.py (the PreToolUse
 guard), which holds the rules' full description and their reasons. A seatbelt like the rest of
-the guard: deterministic, tested, fails open.
+the guard: deterministic, tested. An error inside a check refuses the action when the project has a
+state folder (fail closed), as the commit check does.
 
   merge       `git merge`, or `git pull` of a local ref, onto the base branch, unless every branch
               it names is a story's recorded branch whose read-only release check is clean.
@@ -100,8 +101,8 @@ def _merge_problem(cmd: str, cwd: str) -> str | None:
     A command that also moves the checkout or runs git elsewhere (a switch, a checkout, `cd`, a
     subshell, `-C`, `--git-dir`, `--work-tree`) is judged as if on the base branch. The base branch
     itself (or `origin/<base>`) passes in every form: that moves a story's branch. `--abort`,
-    `--continue` and `--quit` pass. Fails open like the commit check: no state folder, or an error
-    inside the check."""
+    `--continue` and `--quit` pass. No state folder: nothing to protect, it passes. An error inside the
+    check refuses the merge, like the commit check (`_merge_refused`)."""
     calls = _merge_calls(cmd)
     as_base = bool(calls) and bool(_MOVE_CONTEXT.search(cmd))
     for verb, args, cdir in calls:
@@ -119,10 +120,9 @@ def _merge_problem(cmd: str, cwd: str) -> str | None:
 
 
 def _merge_refused(cwd: str, cdir: str | None, refs: list[str], as_base: bool) -> str | None:
+    import os
+    from pathlib import Path
     try:
-        import os
-        from pathlib import Path
-
         from nu_sdlc import artifacts, branch, gate, gitio, profile
         root = Path(os.environ.get("CLAUDE_PROJECT_DIR") or cwd or ".")
         if not (artifacts.state_root(root) / "config.json").is_file():
@@ -147,8 +147,15 @@ def _merge_refused(cwd: str, cdir: str | None, refs: list[str], as_base: bool) -
             if errs:
                 return f"{_g.R_MERGE} `nu-sdlc gate --release --story {sid} --check` is not clean: {errs[0]}"
         return None
-    except (Exception, SystemExit):
-        return None
+    except (Exception, SystemExit) as e:
+        # fail closed: a check that cannot run must not turn a merge onto the base branch into an allowed one
+        try:
+            has_state = bool(os.environ.get("NU_SDLC_STATE")) or (
+                Path(os.environ.get("CLAUDE_PROJECT_DIR") or cwd or ".") / _g.STATE_DIR / "config.json").is_file()
+        except Exception:
+            has_state = True
+        return (f"{_g.R_MERGE} The merge check could not run ({type(e).__name__}: {str(e)[:200]}); a human merges "
+                "in a terminal, or the check is repaired first.") if has_state else None
 
 
 def _in_state_dir(path: str) -> bool:

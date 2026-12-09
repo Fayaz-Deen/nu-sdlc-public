@@ -146,6 +146,11 @@ def load_config(root: Path) -> dict:
         # stages.py: the plan gate at Stage 09/10, evidence notes and the ticket check; off unless the
         # config sets it. `nu-sdlc init` writes true
         "stage_contracts": False,
+        # status.py: every move is recorded by `transition`, the gate holds a story's status to the
+        # record, a Done story is judged by today's rules and shows its branch, floor pass and merge;
+        # verify.py: a shell criterion's Verified line needs a recorded `verify run`. Off unless the
+        # config sets it. `nu-sdlc init` writes true
+        "transition_records": False,
     }
     p = state_root(root) / "config.json"
     if p.exists():

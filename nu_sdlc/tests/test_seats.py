@@ -9,6 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import artifacts, gate, index, loop, scan, status  # noqa: E402
+from conftest import older_repository  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -40,6 +41,7 @@ def test_new_review_refuses_a_name_that_is_no_seat(repo, author, reviewer):
 
 
 def test_two_agents_of_one_seat_are_not_independent(repo):
+    older_repository(repo)
     s = epic_and_story(repo)
     new_review(repo, s, "nu-backend-engineer", "nu-frontend-engineer")
     new_review(repo, s, "QA", "nu-code-reviewer")

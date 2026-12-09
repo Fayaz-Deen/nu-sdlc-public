@@ -34,6 +34,40 @@ def manual_marks(root: Path, story_id: str) -> set[int]:
             if e["outcome"] == "info" and (m := _MARK_NOTE.match(e["note"]))}
 
 
+_RUN_NOTE = re.compile(r"^verify run commit=(?P<commit>\S+) pass=(?P<ok>[\d,]*) fail=(?P<bad>[\d,]*)$")
+_STAMP_COMMIT = re.compile(r"@([0-9a-f]{7,64})\)")
+
+
+def recorded_runs(root: Path, cache: dict | None = None) -> dict[str, tuple[str, set[int]]]:
+    """Story id -> (commit, the shell criteria that passed) of its latest `verify run`, from the
+    ledger events `run_story` writes under the reserved name. One read per call's `cache`."""
+    cache = {} if cache is None else cache
+    if "verify_runs" not in cache:
+        out: dict[str, tuple[str, set[int]]] = {}
+        for e in memory.read_events(root, stage=STAGE, agent=AGENT):
+            if e["outcome"] == "info" and (m := _RUN_NOTE.match(e["note"])):
+                out[e["artifact_id"]] = (m["commit"], {int(x) for x in m["ok"].split(",") if x})
+        cache["verify_runs"] = out
+    return cache["verify_runs"]
+
+
+def unrecorded_passes(root: Path, story: Artifact, cache: dict | None = None) -> list[str]:
+    """Shell criteria whose `Verified:` line reads as passed while the latest recorded `verify run`
+    did not pass them, or ran on another commit than the line names (config `transition_records`):
+    a line written by another route than `verify run` proves nothing."""
+    run = recorded_runs(root, cache).get(story.id)
+    out = []
+    for ac in story.acs:
+        if not ac.passed or not (ac.verify or "").startswith("shell "):
+            continue
+        named = _STAMP_COMMIT.search(ac.verified)
+        if (run is None or ac.n not in run[1]
+                or (run[0] != "none" and not (named and run[0].startswith(named.group(1))))):
+            out.append(f"{story.id}: AC{ac.n} reads as verified, and no `nu-sdlc verify run` on record passed it on that "
+                       f"commit - run `nu-sdlc verify run {story.id}`")
+    return out
+
+
 def stamp(word: str, date: str, commit: str | None) -> str:
     """`yes (<date> @<sha7>)`: the evidence names the commit it ran on; outside git, `yes (<date>)`."""
     return f"{word} ({date}{f' @{commit[:7]}' if commit else ''})"
@@ -82,6 +116,12 @@ def run_story(root: Path, story: Artifact, *, date: str | None = None, write: bo
         existing = json.loads(rp.read_text()) if rp.exists() else {}
         existing[story.id] = report
         rp.write_text(json.dumps(existing, indent=2, sort_keys=True) + "\n")
+    if write and cfg.get("transition_records"):
+        # the record a `Verified:` line is held to (unrecorded_passes): which shell criteria passed, on which commit
+        shell = [r for r in results if r["kind"] == "shell"]
+        memory.log_event(root, STAGE, AGENT, story.id, "info",
+                         note=f"verify run commit={commit or 'none'} pass={','.join(str(r['ac']) for r in shell if r['pass'])} "
+                              f"fail={','.join(str(r['ac']) for r in shell if not r['pass'])}")
     return report
 
 

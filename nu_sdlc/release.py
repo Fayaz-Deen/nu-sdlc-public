@@ -232,13 +232,31 @@ def log_release_gate(root: Path, *, ok: bool) -> None:
 _MERGED = re.compile(r"^merged https://")        # pr.sync logs `merged <url>` once it moved the story to Done
 
 
-def verified_commit(root: Path, story: Artifact) -> str | None:
+def _shared(cache: dict | None, key: str, make):
+    """One value per call's cache: the gate asks the same of every Done story. Without a cache, made each time."""
+    if cache is None:
+        return make()
+    if key not in cache:
+        cache[key] = make()
+    return cache[key]
+
+
+def _floor_results(root: Path) -> dict[str, tuple[str, str]]:
+    """Story id -> (ok | fail, commit) of its last verify floor run (floor.last_result, for every story at once)."""
+    out: dict[str, tuple[str, str]] = {}
+    for e in memory.read_events(root, stage="11-verification", agent=AGENT):
+        m = re.match(r"^floor (ok|fail) commit=([0-9a-f]+)", e["note"])
+        if m and e["outcome"] == "info":
+            out[e["artifact_id"]] = (m.group(1), m.group(2))
+    return out
+
+
+def verified_commit(root: Path, story: Artifact, cache: dict | None = None) -> str | None:
     """The commit the story's evidence is for: its last floor pass when it has a recorded branch (an
     older story with no floor: its branch tip), else the commit its shell evidence names."""
-    from . import floor
-    start = branch.recorded_start(root, story.id)
+    start = _shared(cache, "starts", lambda: branch.recorded_starts(root)).get(story.id)
     if start:
-        last = floor.last_result(root, story.id)
+        last = _shared(cache, "floors", lambda: _floor_results(root)).get(story.id)
         return last[1] if last and last[0] == "ok" else gitio.branch_tip(root, start[0])
     for ac in story.acs:
         m = _STAMP_COMMIT.search(ac.verified) if (ac.verify or "").startswith("shell ") else None
@@ -247,7 +265,7 @@ def verified_commit(root: Path, story: Artifact) -> str | None:
     return None
 
 
-def through_pr(root: Path, story: Artifact, integration: str) -> bool:
+def through_pr(root: Path, story: Artifact, integration: str, events: list | None = None) -> bool:
     """The story is merged through a pull request: the repo's `integration` is `pr`; or a pull request
     is on record for it (its `PR` field, or the event `pr open` logs with the human's authorization);
     or its first `branch start` recorded `pr` and no human has set `integration` in the profile since. Whatever the git remote says now:
@@ -255,7 +273,7 @@ def through_pr(root: Path, story: Artifact, integration: str) -> bool:
     if integration == "pr" or story.fields.get("PR"):
         return True
     started_pr, seen_start = False, False
-    for e in memory.read_events(root):
+    for e in (memory.read_events(root) if events is None else events):
         if e["artifact_id"] == story.id and _pull_request_opened(root, e):
             return True
         if (e["artifact_id"] == story.id and e["agent"] == AGENT and not seen_start
@@ -287,22 +305,23 @@ def _human_set_integration(root: Path, note: str) -> bool:
     return bool(m) and human.cited_problem(root, m["nonce"], "profile-set", m["scope"]) is None
 
 
-def merge_problem(root: Path, story: Artifact) -> str | None:
+def merge_problem(root: Path, story: Artifact, cache: dict | None = None) -> str | None:
     """Why the story has no merge evidence, or None. Through a pull request (`through_pr`): `pr sync`
     saw it merged. `local`: the verified commit is in the base branch. A story with no recorded branch
     and no commit named in its evidence (no git, or manual criteria only) has nothing on record to merge."""
     from . import profile
-    prof = profile.effective(root)
-    if through_pr(root, story, prof["integration"]):
-        if any(e["outcome"] == "ok" and _MERGED.match(e["note"])
-               for e in memory.read_events(root, stage=STAGE, agent=AGENT, artifact_id=story.id)):
+    prof = _shared(cache, "profile", lambda: profile.effective(root))
+    events = _shared(cache, "events", lambda: memory.read_events(root))
+    if through_pr(root, story, prof["integration"], events):
+        if any(e["stage"] == STAGE and e["agent"] == AGENT and e["artifact_id"] == story.id and e["outcome"] == "ok"
+               and _MERGED.match(e["note"]) for e in events):
             return None
         return f"{story.id}: no merge on record - with pull requests it is Done when `nu-sdlc pr sync {story.id}` sees the merge"
-    if gitio.head(root) is None:
+    if not _shared(cache, "git", lambda: gitio.head(root) is not None):
         return None
-    commit = verified_commit(root, story)
+    commit = verified_commit(root, story, cache)
     if commit is None:
-        if branch.recorded_start(root, story.id) is None:
+        if story.id not in _shared(cache, "starts", lambda: branch.recorded_starts(root)):
             return None
         return f"{story.id}: its branch is gone and no verify floor passed: no commit to look for in the base branch"
     base = prof["base_branch"]
@@ -312,6 +331,30 @@ def merge_problem(root: Path, story: Artifact) -> str | None:
         return None
     return (f"{story.id}: its verified commit {commit[:7]} is not in {base} - `nu-integrator` merges the story's "
             "branch first, then the story moves to Done")
+
+
+_FLOOR_OK = re.compile(r"^floor ok commit=[0-9a-f]+")
+
+
+def completed_problems(root: Path, story: Artifact, cache: dict | None = None) -> list[str]:
+    """What a Done story still shows on every gate run (config `transition_records`): in a git
+    repository a recorded `branch start` and a verify floor pass (its work was done and checked on a
+    branch), and the merge. `cache` shares one read of the ledger across the stories of one call.
+    Outside git there is no commit to look for."""
+    cache = {} if cache is None else cache
+    if "git" not in cache:
+        cache["git"] = gitio.head(root) is not None
+    if not cache["git"]:
+        return []
+    _shared(cache, "starts", lambda: branch.recorded_starts(root))
+    _shared(cache, "floor_ok", lambda: {e["artifact_id"] for e in memory.read_events(root, stage="11-verification", agent=AGENT)
+                                        if e["outcome"] == "info" and _FLOOR_OK.match(e["note"])})
+    if story.id not in cache["starts"]:
+        return [f"{story.id}: Done with no `nu-sdlc branch start` on record: nothing shows its work was done on a branch"]
+    if story.id not in cache["floor_ok"]:
+        return [f"{story.id}: Done with no verify floor pass on record: nothing shows its work was checked"]
+    p = merge_problem(root, story, cache)
+    return [p] if p else []
 
 
 def done_problems(root: Path, story: Artifact) -> list[str]:
@@ -382,10 +425,15 @@ def record(root: Path, tag: str, by: str | None = None) -> dict:
         raise SystemExit(f"the repo is {state}, not RELEASE_READY: every story Done and merged, every hard-gate "
                          f"story signed, and `nu-sdlc gate --release` passed on {base} at its tip; nothing was recorded")
     by = human.default_name(root, by)
+    # `authorize` checks every authorization `by` made with the key (a forged one refuses the record);
+    # those of other enrolled humans it cannot check: the human is told how many before typing
+    others = human.unchecked_by_others(root, by) if by else 0
     nonce = human.authorize(root, "release-record", f"{tag}@{tip}", by,
-                            detail=f"record release {human.show(tag, 64)} of {human.show(base or '', 64)} at {tip[:7]}")
+                            detail=f"record release {human.show(tag, 64)} of {human.show(base or '', 64)} at {tip[:7]}"
+                                   + (f"; {others} authorization(s) by other humans are not checked by this "
+                                      "passphrase, their own audit checks them" if others else ""))
     memory.log_event(root, STAGE, by, "", "info", note=f"{RECORD_NOTE} {tag} commit={tip} {human.cite(nonce)}")
-    return {"tag": tag, "branch": base, "commit": tip, "by": by}
+    return {"tag": tag, "branch": base, "commit": tip, "by": by, "unchecked_authorizations_by_others": others}
 
 
 ROLLBACK_NOTE = "release rolled back"

@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import (artifacts, branch, cli, decisions, floor, gate, human, index, memory, pr, release,  # noqa: E402
                      status, verify)
 from nu_sdlc._hooks import block_handwritten_state as guard  # noqa: E402
-from conftest import code_review, run_git  # noqa: E402
+from conftest import code_review, older_repository, run_git  # noqa: E402
 
 
 def set_config(repo, **changes):
@@ -151,6 +151,7 @@ def test_pr_sync_compares_the_merged_head_with_the_floor_commit(rp, gh):
 
 
 def test_a_done_story_without_merge_evidence_is_listed_once_and_passes_the_gate(rp, capsys):
+    older_repository(rp)                                # with the records, the next test: it fails the gate
     s = new_story(rp, epic(rp), "S", "s.txt")
     released_ready(rp, s, "s.txt")
     run_git(rp, "switch", "-q", "main")
@@ -162,6 +163,18 @@ def test_a_done_story_without_merge_evidence_is_listed_once_and_passes_the_gate(
     out = capsys.readouterr().out
     assert out.count("merge not on record") == 1 and s.id in out.split("merge not on record")[1]
     assert status.completion(rp) == "WAITING_FOR_HUMAN"
+
+
+def test_with_the_records_a_done_story_must_show_its_merge(rp):
+    """A status the CLI recorded and a branch that never reached the base branch (the merge undone
+    after the move, or the record forged): Done is judged again on every gate run."""
+    s = new_story(rp, epic(rp), "S", "s.txt")
+    released_ready(rp, s, "s.txt")
+    run_git(rp, "switch", "-q", "main")
+    memory.log_event(rp, "loop", "nu-sdlc", s.id, "info", note="status Verified -> Done")
+    artifacts.set_field(artifacts.find(rp, s.id), "Status", "Done")
+    index.write(rp)
+    assert any("is not in main" in e for e in gate.run(rp))
 
 
 # ---------- 3. verify base; 4. the repo-wide gate's record ----------
@@ -247,6 +260,20 @@ def test_released_never_without_the_human_record(rp, as_human, capsys):
     assert status.completion(rp) == "RELEASE_READY"              # a record with no authorization counts for nothing
     assert any("release record" in e for e in gate.run(rp))
     capsys.readouterr()
+
+
+def test_a_forged_authorization_refuses_the_release_record(rp, as_human):
+    """The gate has no secret, so a forged authorization passes it; the release record has the human's
+    key in hand and checks every authorization by that human before it writes anything."""
+    as_human.enroll(rp)
+    s = new_story(rp, epic(rp), "S", "s.txt")
+    done(rp, s, "s.txt")
+    assert gate.run(rp, release=True) == []
+    memory.log_event(rp, "human", "nu-sdlc", "", "info",
+                     note=f"auth pause scope=repo by=nu nonce={'f' * 16} prefix={'0' * 64} mac={'1' * 64}")
+    with pytest.raises(SystemExit, match="check value is wrong"):
+        release.record(rp, "v1.0.0")
+    assert status.completion(rp) == "RELEASE_READY" and not release.released(rp, run_git(rp, "rev-parse", "HEAD"))
 
 
 def test_the_human_release_record_makes_it_released(rp, as_human):
@@ -372,6 +399,7 @@ def test_pr_sync_refuses_a_merge_whose_head_is_not_known(rp, gh):
 @pytest.mark.parametrize("target", ["In Progress", "Verified", "Done"])
 def test_in_git_a_story_needs_a_recorded_branch_start_to_move_on(rp, target):
     """Item 9 (probe 3)."""
+    older_repository(rp)
     s = new_story(rp, epic(rp), "S", "s.txt")
     move(rp, s.id, "Ready")
     if target != "In Progress":   # an older story, moved before the rule

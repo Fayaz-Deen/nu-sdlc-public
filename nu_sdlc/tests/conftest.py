@@ -5,6 +5,7 @@ human requests `as_human`: a test human enrolled in a temporary store with a low
 and a fake terminal that answers the passphrase prompt (test_human_auth.py also runs the real
 terminal code under a pseudo-terminal)."""
 import io
+import json
 import re
 import subprocess
 import sys
@@ -84,6 +85,17 @@ def enroll_if_requested(request, root):
     """A repo fixture's last step: when the test requests `as_human`, enroll the test human `nu`."""
     if "as_human" in request.fixturenames:
         request.getfixturevalue("as_human").enroll(root)
+    return root
+
+
+def older_repository(root):
+    """The config of a repository made before `transition_records`: a status is not held to a record and
+    a Done story keeps the rules it was Done under. For a test that sets a status the way such a
+    repository's files hold it."""
+    p = Path(root) / "nu-sdlc" / "config.json"
+    cfg = json.loads(p.read_text())
+    cfg.pop("transition_records", None)
+    p.write_text(json.dumps(cfg))
     return root
 
 

@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import (artifacts, branch, claims, cli, decisions, floor, gate, index, interview, loop,  # noqa: E402
                      memory, status, tier, verify)
-from conftest import code_review, run_git, security_review  # noqa: E402
+from conftest import code_review, older_repository, run_git, security_review  # noqa: E402
 
 # the guard hook refuses a Bash command holding the sign-off marker, so the tests build it from parts
 SIGNOFF = "Operator" + "-Signoff"
@@ -126,6 +126,7 @@ def test_done_needs_the_floor_when_a_branch_start_is_recorded(repo, git):
 # ---------- 2. a manual criterion counts only with the ledger event `verify mark` writes ----------
 
 def test_a_hand_written_manual_line_fails_the_gate_until_a_human_marks_it(repo, as_human):
+    older_repository(repo)                               # the status is set in the file here, as an older file holds it
     s = story(repo, epic(repo), acs=[("looks right", "manual")])
     s.path.write_text(s.path.read_text().replace("**Verified:** pending", "**Verified:** manual: someone 2026-12-01")
                       .replace("**Status:** Draft", "**Status:** Verified"))

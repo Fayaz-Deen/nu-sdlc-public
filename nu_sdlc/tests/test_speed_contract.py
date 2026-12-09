@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import artifacts, cli, decisions, gate, loop, memory, scan  # noqa: E402
-from conftest import code_review, security_review  # noqa: E402
+from conftest import code_review, older_repository, security_review  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 N = 20
@@ -22,6 +22,7 @@ def root(tmp_path: Path) -> Path:
 
 
 def _stories(root: Path, n: int, status: str) -> list[artifacts.Artifact]:
+    older_repository(root)                       # the files are written directly, as an older repository holds them
     epic = artifacts.new_artifact(root, "epic", "E")
     out = []
     for i in range(n):
@@ -53,6 +54,28 @@ def test_gate_parses_each_file_a_bounded_number_of_times(root, monkeypatch):
     parses = _count(monkeypatch, artifacts, "parse")
     gate.run(root)
     assert parses[0] <= 4 * files, f"{parses[0]} parses for {files} files: gate is re-reading reviews per story"
+
+
+def test_the_done_checks_read_the_ledger_a_bounded_number_of_times(root, monkeypatch):
+    """With `transition_records` every Done story is judged again on each gate run: one shared cache,
+    not one read of the ledger per story (the guard runs the gate before every commit)."""
+    from nu_sdlc import release
+    from conftest import run_git
+    run_git(root, "init", "-q", "-b", "main")
+    (root / "a.txt").write_text("a\n")
+    run_git(root, "add", "a.txt")
+    run_git(root, "commit", "-q", "-m", "init")
+    head = run_git(root, "rev-parse", "HEAD")
+    epic = artifacts.new_artifact(root, "epic", "E")
+    stories = [artifacts.new_artifact(root, "story", f"s{i}", fields={"Epic": epic.id, "Tier": "autonomous"},
+                                      acs=[("a", "shell true")]) for i in range(N)]
+    for s in stories:                            # the records a Done story shows, as the CLI writes them
+        memory.log_event(root, "10-implementation", "nu-sdlc", s.id, "info", note=f"branch main from main@{head}")
+        memory.log_event(root, "11-verification", "nu-sdlc", s.id, "info", note=f"floor ok commit={head}")
+    reads = _count(monkeypatch, memory, "read_events")
+    cache: dict = {}
+    assert all(release.completed_problems(root, s, cache) == [] for s in stories)
+    assert reads[0] <= 6, f"{reads[0]} reads of the ledger for {N} Done stories"
 
 
 def test_gate_still_reports_a_done_story_without_an_independent_review(root):

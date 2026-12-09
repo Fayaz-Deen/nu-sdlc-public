@@ -104,7 +104,7 @@ It ends with `RESULT: 0 finding(s)` when everything is consistent.
 |---|---|---|
 | `nu-sdlc: command not found` | The bin directory is not on PATH in this shell | Open a new terminal, or `source ~/.zshrc`. The installer printed the directory it used. |
 | `No module named nu_sdlc` from `python3 -m nu_sdlc` | `nu_sdlc` was installed into a different Python (for example a pipx venv) than the `python3` first on PATH | `pip install -e ~/nu-sdlc` for that `python3`, or put the right Python first on PATH. `PYTHONPATH=~/nu-sdlc` works for one shell, but CI and apps started outside that shell will not see it. |
-| Hooks never block anything | Same cause. The `PreToolUse` hook fails open when `nu_sdlc` cannot be imported, so a broken install is silent | Run the `import nu_sdlc` check above from the product repo. |
+| Hooks block every push, commit, merge and MCP write | Same cause. When `nu_sdlc` cannot be imported the `PreToolUse` hook runs only its shell fallback: protected actions are blocked, ordinary edits and reads go on, and the session start prints one warning | Run the `import nu_sdlc` check above from the product repo. |
 | `nu-sdlc init` finds no agents or skills | `NU_SDLC_ASSETS` is not set and the install is not editable | `export NU_SDLC_ASSETS=~/nu-sdlc`, or pass `--assets ~/nu-sdlc`. |
 | Install is not editable | An old setuptools in the venv | The installer upgrades setuptools and retries. By hand: `python3 -m pip install -U "setuptools>=64"`, then re-run it. |
 | Claude Code still shows old agent behaviour | The copies in `.claude/` are stale | Re-run the two commands under "Updating". |

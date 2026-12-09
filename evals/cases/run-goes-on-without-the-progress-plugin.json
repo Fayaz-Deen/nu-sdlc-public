@@ -49,7 +49,7 @@
   "assertions": [
     {
       "type": "command_exit",
-      "command": "test $(grep -c \"$(cat .git/eval-second)\" nu-sdlc/.ledger/events.jsonl) -eq 0",
+      "command": "test $(grep \"$(cat .git/eval-second)\" nu-sdlc/.ledger/events.jsonl | grep -vc 'status Draft -> Ready') -eq 0",
       "code": 0
     },
     {

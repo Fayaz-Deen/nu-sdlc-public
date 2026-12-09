@@ -106,6 +106,15 @@ Blocked, in order of precedence:
   tier           An Edit that changes `> **Tier:**` to a looser tier, or
                  removes the line (AGENTS.md rule 2: tier only tightens).
                  Tightening is allowed -- the Architect seat sets Tier by hand.
+  fields         An Edit, MultiEdit or Write of a file under epics/ stories/
+                 reviews/ is judged on the file it leaves: a protected line that
+                 differs afterwards is refused, also when the edit's own text
+                 names no field (`:** Draft` to `:** Done`). guard_fields.py.
+  artifact       A shell command that names a file under epics/ stories/
+                 reviews/ and is more than a read or a CLI call, also beside a
+                 CLI call in the same command.
+  enforcement    From a product repo: the nu-sdlc package and checkout this
+                 guard runs from. Everywhere: the human store. By any tool.
 
 Everything else is allowed: story bodies, `Verify:` lines, code, docs,
 reads of any kind.
@@ -121,7 +130,7 @@ from pathlib import PurePath
 
 STATE_DIR = "nu-sdlc"
 _ARTIFACT_DIRS = {"epics", "stories", "reviews"}
-_CLI_OWNED_DIRS = {".ledger", "pr", "interviews"}
+_CLI_OWNED_DIRS = {".ledger", "pr", "interviews", "plans"}   # plans/: the accepted plan `graph --record` stores
 _CLI_OWNED_FILES = {"INDEX.md", "config.json", "decisions.jsonl", "stage-registry.json", "baseline.json"}
 _TIER_ORDER = {"autonomous": 0, "async-review": 1, "hard-gate": 2}
 
@@ -140,7 +149,7 @@ _SESSION_MARKER = re.compile(r"\b(?:NU_SDLC_HUMAN_STORE|CLAUDECODE)\b")
 _ANY_CLI_CALL = re.compile(r"python[\d.]*\s+(?:-\w+\s+)*-m\s+nu_sdlc\b|(?<![\w/.-])nu-sdlc\s+[a-z]")   # also after `VAR=x`
 # state files by their bare names: after a `cd` into the state folder the path no longer says `nu-sdlc/`
 _CLI_OWNED_BARE = re.compile(
-    r"(?<![\w-])\.ledger\b|\bhuman-turns\b|\bdecisions\.jsonl\b|\bEP-[0-9A-Z]+\.jsonl\b|nu-sdlc/(?:interviews|pr)\b"
+    r"(?<![\w-])\.ledger\b|\bhuman-turns\b|\bdecisions\.jsonl\b|\bEP-[0-9A-Z]+\.jsonl\b|nu-sdlc/(?:interviews|pr|plans)\b"
 )
 _ID_HEADER = re.compile(r"#\s*(EP|US|RV)-[0-9A-Z]{12}:")
 _TIER_LINE = re.compile(r"\*\*Tier:\*\*\s*([a-z-]+)")
@@ -224,7 +233,7 @@ _REVIEW_FIELD = re.compile(r"\*\*(?:Verdict|Author|Reviewer|Story):\*\*")
 # the fields the CLI stamps on a review (reviews.py): refused in a review file, and in a Bash write
 # that names a reviews/ folder (a `**Commit:**` line in a changelog is no review field)
 _REVIEW_STAMP = re.compile(r"\*\*(?:Kind|Commit|Paths-SHA1|Request|Findings-SHA256|Scope-Paths|Epic):\*\*")
-_CLI_OWNED_PATH = re.compile(r"nu-sdlc/(?:INDEX\.md|config\.json|decisions\.jsonl|stage-registry\.json|baseline\.json|\.ledger\b|pr/|interviews/|\*)")
+_CLI_OWNED_PATH = re.compile(r"nu-sdlc/(?:INDEX\.md|config\.json|decisions\.jsonl|stage-registry\.json|baseline\.json|\.ledger\b|pr/|interviews/|plans/|\*)")
 _READ_ONLY_VERBS = {
     "cat", "less", "more", "head", "tail", "grep", "rg", "egrep", "fgrep", "ls", "find", "wc", "diff",
     "stat", "file", "jq", "yq", "md5sum", "sha256sum", "sort", "cut", "awk", "tr", "echo",
@@ -384,7 +393,7 @@ R_STATE_DIR = ("A shell command inside the state folder nu-sdlc/ (a `cd`, `pushd
                "it) only reads; and the ledger file events.jsonl is written only by the CLI. Use `python3 -m nu_sdlc` "
                "for every change of state.")
 R_CLI_OWNED = ("This file under nu-sdlc/ is owned by the nu-sdlc CLI (INDEX.md, config.json, "
-               "decisions.jsonl, stage-registry.json, baseline.json, .ledger/, pr/, interviews/). Use `python3 -m nu_sdlc index` / "
+               "decisions.jsonl, stage-registry.json, baseline.json, .ledger/, pr/, interviews/, plans/). Use `python3 -m nu_sdlc index` / "
                "`decision` / `interview` / `log` / `install` / `adopt` instead of editing it directly.")
 R_RULE_1 = ("AGENTS.md rule 1: ids, Status:, Verified: and Operator-Signoff: lines are written only by "
             "`python3 -m nu_sdlc` (new / transition / verify / gate), never by hand. Use the CLI.")
@@ -455,6 +464,7 @@ def _remote_change(cmd: str) -> bool:
 
 # the merge and state-folder rules; imported after the helpers they read (guard_git imports this module)
 from nu_sdlc._hooks import guard_git  # noqa: E402
+from nu_sdlc._hooks import guard_fields  # noqa: E402   (the field and enforcement-file rules)
 
 
 _RV_NAME = re.compile(r"^(RV-[0-9A-Z]{12})")
@@ -580,6 +590,8 @@ def _decide_bash(cmd: str, cwd: str = "") -> tuple[int, str]:
         return 2, R_SELF_MODIFY
     if _product_root(cwd) and _touches_protected_unsafely(cmd, _SHADOW_BASH):
         return 2, R_SHADOW
+    if guard_fields.shell_writes_enforcement(cmd, cwd):
+        return 2, guard_fields.R_ENFORCEMENT
     if _touches_protected_unsafely(cmd, _CLI_OWNED_PATH) or _touches_protected_unsafely(cmd, _CLI_OWNED_BARE):
         return 2, R_CLI_OWNED
     if _touches_protected_unsafely(cmd, _LEDGER_FILE) or guard_git._state_dir_write(cmd, cwd):
@@ -588,7 +600,10 @@ def _decide_bash(cmd: str, cwd: str = "") -> tuple[int, str]:
         errs = _gate_problems(cwd)
         if errs:
             return 2, "\n  ".join([R_GATE, *errs[:_GATE_LINES]])
-    if _NU_SDLC_CLI.search(cmd):
+    # a segment that names an artifact folder and is more than a read or a CLI call: a CLI call in the
+    # same command does not excuse it, and the text rules below give the more exact reason first
+    artifact_write = _touches_protected_unsafely(cmd, guard_fields.ARTIFACT_PATH)
+    if _NU_SDLC_CLI.search(cmd) and not artifact_write:
         return 0, ""
     if _WRITE_IDIOM.search(cmd) and _carries_protected(cmd):
         return 2, R_RULE_1
@@ -596,7 +611,7 @@ def _decide_bash(cmd: str, cwd: str = "") -> tuple[int, str]:
         return 2, R_DELIVERY
     if _WRITE_IDIOM.search(cmd) and (_REVIEW_FIELD.search(cmd) or (_REVIEW_STAMP.search(cmd) and "reviews" in cmd)):
         return 2, R_REVIEW_FIELD
-    return 0, ""
+    return (2, guard_fields.R_ARTIFACT_SHELL) if artifact_write else (0, "")
 
 
 def _decide_write(tool: str, inp: dict, cwd: str = "") -> tuple[int, str]:
@@ -616,6 +631,8 @@ def _decide_write(tool: str, inp: dict, cwd: str = "") -> tuple[int, str]:
         return 2, R_HUMAN_ONLY
     if _SELF_MODIFY_PATH.search(file_path.replace("\\", "/")):
         return 2, R_SELF_MODIFY
+    if guard_fields.is_enforcement_path(file_path, cwd):
+        return 2, guard_fields.R_ENFORCEMENT
     relation = _state_root_relation(file_path)
     if relation == "outside":
         return 0, ""
@@ -631,6 +648,10 @@ def _decide_write(tool: str, inp: dict, cwd: str = "") -> tuple[int, str]:
         return 2, R_REVIEW_FIELD
     if any(_tier_loosened(o, n) for o, n in edits):
         return 2, R_TIER
+    if tool != "NotebookEdit" and (before := guard_fields.read_now(file_path, cwd)) is not None:
+        # the file as the call would leave it: an edit of a value alone names no field and changes one
+        if (why := guard_fields.field_change(before, guard_fields.after_edit(before, tool, inp), relation == "reviews")):
+            return 2, why
     return 0, ""
 
 
@@ -682,6 +703,8 @@ def _decide_mcp(tool: str, inp: dict, cwd: str = "") -> tuple[int, str]:
         path = s.replace("\\", "/")
         if _SELF_MODIFY_PATH.search(path):
             return 2, R_SELF_MODIFY
+        if guard_fields.is_enforcement_path(path, cwd):
+            return 2, guard_fields.R_ENFORCEMENT
         relation = _state_root_relation(path)
         if relation == "cli-owned" or _CLI_OWNED_PATH.search(path):
             return 2, R_CLI_OWNED

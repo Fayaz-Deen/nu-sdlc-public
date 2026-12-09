@@ -34,6 +34,7 @@ def cmd_init(a) -> int:
             "security_review_kind": "review",     # the record that counts is a security review file, not a ledger line
             "human_auth_required": True,     # no exemption for old records: every human-only effect cites a passphrase
             "stage_contracts": True,         # stages.py: plan gate, evidence notes, ticket check
+            "transition_records": True,      # status.py: a status is what `transition` recorded, Done is re-judged
         }, indent=2) + "\n")
     index.write(root)
     found = [r["key"] for r in profile.detect(root) if r["source"].startswith("detected")]
@@ -167,6 +168,9 @@ def cmd_status(a) -> int:
     if (unmerged := status.unmerged_done(root, stories)):
         print(f"info: merge not on record for {len(unmerged)} Done story(ies) (Done before merge evidence was "
               f"checked, or merged outside the pipeline; not a gate failure): {', '.join(unmerged)}")
+    if stories and not artifacts.load_config(root).get("transition_records"):
+        print("info: `transition_records` is off (a repository from before it): a status or a Verified line edited "
+              "in a file is not detected, and a Done story keeps the rules it was Done under")
     if not human.enrolled(root):
         strict = artifacts.load_config(root).get("human_auth_required")
         print("info: no human is enrolled; a human runs `nu-sdlc human enroll --name <name>` in a terminal. Until "

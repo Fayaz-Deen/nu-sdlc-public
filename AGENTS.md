@@ -5,7 +5,10 @@
    A manual criterion counts only when a human marked it with `nu-sdlc verify mark`; a hand-written
    manual line fails the gate. Every human-only command asks for the enrolled human's passphrase at a
    terminal, and the gate fails a human-only record that cites no such authorization. An agent never
-   has the passphrase: it defers and goes on.
+   has the passphrase: it defers and goes on. A story's status is the one `nu-sdlc transition`
+   recorded, and a shell criterion counts as verified only when a recorded `nu-sdlc verify run`
+   passed it on that commit: a status or a verified line put in the file by any other route fails
+   the gate, and so does a Done story that cannot show its branch, its floor pass and its merge.
 2. Every story carries `> **Tier:** autonomous | async-review | hard-gate`, set by the Architect seat
    (`seats/architect.md`). Tier only tightens.
 3. Async-review or above, or anything touching auth / payments / PII / a shared contract: the Security

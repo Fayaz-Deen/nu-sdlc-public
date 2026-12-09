@@ -9,6 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import artifacts, branch, cli, decisions, floor, gate, index, memory, reviews, status, verify  # noqa: E402
+from conftest import older_repository  # noqa: E402
 
 CLEAN = "No findings.\n\nChecked: artifacts/09-planning/threat-model.md\n"
 
@@ -263,6 +264,7 @@ def test_a_sensitive_path_outside_the_scope_of_the_story_review_makes_it_stale(r
 
 
 def test_a_done_story_with_the_old_ledger_line_keeps_passing_after_the_key(rp, git):
+    older_repository(rp)                                      # a repository from before the review file and the records
     cfg = json.loads((rp / "nu-sdlc" / "config.json").read_text())
     cfg.pop("security_review_kind")
     (rp / "nu-sdlc" / "config.json").write_text(json.dumps(cfg))

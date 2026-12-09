@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from nu_sdlc import (artifacts, branch, cli, decisions, floor, gate, gitio, index, loop, memory,  # noqa: E402
                      reviews, status, verify)
+from conftest import older_repository  # noqa: E402
 from nu_sdlc._hooks import block_handwritten_state as guard  # noqa: E402
 
 CLEAN = "No findings.\n\nChecked: app.py\n"
@@ -280,6 +281,7 @@ def test_the_move_to_done_needs_a_validated_review_and_an_old_review_needs_one_n
 
 
 def test_an_old_review_still_holds_for_a_story_that_is_already_done(rp, git):
+    older_repository(rp)                                             # with `transition_records`, Done is judged again
     s = started(rp, git)
     to_verified(rp, git, s)
     merge(rp, git, s)

@@ -32,11 +32,21 @@ Invariants (each is also a gate check, so a hand-edited status is caught later):
 A Blocked story with an open decision of its own leaves Blocked only for Abandoned (a human) until a
 human resolves the decision.
 
+With `transition_records` (config.json; `nu-sdlc init` writes true) every move is logged under the
+reserved name before the file is written, and the gate holds each story to that record
+(`record_problem`): the moves start at Draft, follow each other, and end at the status in the file.
+A move then starts from the recorded status only. A story already Done is judged by today's rules
+on every gate run and shows its branch start, a floor pass and its merge
+(release.completed_problems), and a shell criterion's `Verified:` line needs a recorded
+`verify run` (verify.unrecorded_passes). This detects a status or a line written by another route.
+It does not stop a process that writes the ledger itself: the records carry no secret.
+
 `completion` is a computed, read-only state for the repo or an epic; nothing stores it.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from . import branch, decisions, floor, gitio, human, memory, release, verify
@@ -67,6 +77,35 @@ ALLOWED: dict[str, tuple[str, ...]] = {
                "RELEASE_READY", "RELEASED", "CANCELLED")
 
 _STARTED = ("In Progress", "Verified", "Done")   # the moves that need a recorded `branch start` in git
+
+RECORD_AGENT = "nu-sdlc"                     # reserved: `nu-sdlc log` refuses it, so only `transition` writes a move
+_MOVE = re.compile(r"^status (?P<old>[A-Za-z ]+) -> (?P<new>[A-Za-z ]+)$")
+
+
+def recorded_moves(root: Path) -> dict[str, list[tuple[str, str]]]:
+    """Story id -> the (from, to) of every move `transition` recorded, in order."""
+    out: dict[str, list[tuple[str, str]]] = {}
+    for e in memory.read_events(root, stage="loop", agent=RECORD_AGENT):
+        if e["outcome"] == "info" and (m := _MOVE.match(e["note"])):
+            out.setdefault(e["artifact_id"], []).append((m["old"], m["new"]))
+    return out
+
+
+def record_problem(story: Artifact, moves: list[tuple[str, str]]) -> str | None:
+    """Why the story's status is not the one the CLI recorded, or None (config `transition_records`):
+    the moves start at Draft, each starts where the one before ended and is an allowed move, and the
+    last one ends at the status the file holds. A status written by another route has no such record."""
+    at = "Draft"
+    for old, new in moves:
+        if old != at or new not in ALLOWED.get(old, ()):
+            return (f"{story.id}: its recorded moves do not follow each other ({old} -> {new} after {at}): the "
+                    "ledger was changed outside the CLI; a human looks at it")
+        at = new
+    if story.status != at:
+        return (f"{story.id}: Status {story.status} is not what `nu-sdlc transition` last recorded ({at}): the file was "
+                f"changed outside the CLI. Put {at} back, or make the move with `nu-sdlc transition {story.id} <status>`")
+    return None
+
 
 SECURITY_AGENT = "nu-security-architect"
 SECURITY_STAGES = ("05-architecture", "09-planning", "quick", "hotfix")
@@ -138,9 +177,13 @@ def problems(root: Path, story: Artifact, target: str | None = None, *,
         for ac in story.acs:
             if not ac.verify:
                 out.append(f"{story.id}: AC{ac.n} has no Verify line")
-    # a story already Done keeps the rules it was Done under: the review checks are for every other
-    # status and for the move to Done, so an older Done story never starts to fail the gate
-    settled = story.status == "Done" and target == "Done"
+    # In a repository without `transition_records`, a story already Done keeps the rules it was Done
+    # under: the review checks are for every other status and for the move to Done, so an older Done
+    # story never starts to fail the gate. With the records, Done is judged by today's rules every
+    # time: the older rule let a status, a Verified line and a review written by hand pass as Done.
+    recorded = bool(cfg.get("transition_records"))
+    done_already = story.status == "Done" and target == "Done"
+    settled = done_already and not recorded
     by_subject = reviews if reviews is not None else {story.id: reviews_for(root, story.id),
                                                       story.fields.get("Epic", ""): reviews_for(root, story.fields.get("Epic", ""))}
     revs = by_subject.get(story.id, [])
@@ -160,6 +203,8 @@ def problems(root: Path, story: Artifact, target: str | None = None, *,
             if n not in marked:
                 out.append(f"{story.id}: AC{n} has a manual Verified line the ledger holds no mark for - "
                            f"a human runs `nu-sdlc verify mark {story.id} --ac {n} --by <name>` again")
+        if recorded:
+            out += verify.unrecorded_passes(root, story, cache)
     if rank >= _ORDER.index("Done"):
         has_open = bool(decisions.open_for(root, story.id)) if open_decisions is None else story.id in open_decisions
         if has_open:
@@ -172,6 +217,8 @@ def problems(root: Path, story: Artifact, target: str | None = None, *,
         if story.tier in cfg["operator_signoff_for"]:
             if not any(r.signoffs() for r in revs):
                 out.append(f"{story.id}: tier {story.tier} needs a review with 'Operator-Signoff: <name> <date>'")
+    if done_already and recorded:
+        out += release.completed_problems(root, story, cache)   # its branch, its floor pass, its merge
     return out
 
 
@@ -192,6 +239,13 @@ def transition(root: Path, story_id: str, target: str, *, floor_checked: bool = 
         # a route that ran out of attempts deferred the call to a human: only the answer, or abandoning, moves it
         return [f"{story_id}: Blocked with an open decision of its own ({', '.join(d['id'] for d in waiting)}); it "
                 "leaves Blocked once a human resolves it (`nu-sdlc decision list`), or a human abandons it"]
+    # with `transition_records` the move starts from the status the CLI last recorded. `at == target`
+    # with another status in the file is a move cut short after its record: the same move again ends it
+    recorded = bool(load_config(root).get("transition_records"))
+    moves = recorded_moves(root).get(story_id, []) if recorded else []
+    at = moves[-1][1] if moves else "Draft"
+    if recorded and current != at and at != target:
+        return [record_problem(story, moves) or f"{story_id}: its status is not the recorded one"]
     cache: dict = {}                                 # one read of the review records for the checks below
     errs = problems(root, story, target, cache=cache)
     if (target in _STARTED and target != current and gitio.head(root) is not None
@@ -220,6 +274,9 @@ def transition(root: Path, story_id: str, target: str, *, floor_checked: bool = 
         for ac in story.acs:
             if ac.verify and ac.verify.startswith("shell "):
                 set_verified(story, ac.n, f"no ({today()}) - {SENT_BACK}")
+    if recorded and target != current and at != target:
+        # the record first: a stop before the file is written leaves a mismatch the gate names
+        memory.log_event(root, "loop", RECORD_AGENT, story_id, "info", note=f"status {current} -> {target}")
     set_field(story, "Status", target)
     if nonce:   # who closed it, citing the authorization, as the other human-only acts do
         memory.log_event(root, "loop", "nu-sdlc", story_id, "info",

@@ -176,11 +176,11 @@ def test_an_effect_without_an_authorization_fails_the_gate(repo, as_human):
 def test_a_nonce_cited_twice_or_for_another_scope_fails_the_gate(repo, as_human):
     s = _story(repo)
     nonce = human.authorize(repo, "verify-mark", f"{s.id}#AC1", "nu")
+    other = human.authorize(repo, "pause", "repo", "nu")     # before the lines by hand: a later action audits the ledger
     for _ in range(2):
         _append_event(repo, ts=_ts(), stage="11-verification", agent="nu-sdlc", artifact_id=s.id,
                       note=f"manual AC1 marked by nu auth={nonce}")
     assert any("already used" in e for e in human.problems(repo))
-    other = human.authorize(repo, "pause", "repo", "nu")
     _append_event(repo, ts=_ts(), stage="12-release", agent="nu", artifact_id=s.id,
                   note=f"pull request push and open feature/x auth={other}")
     assert any("which is for pause repo" in e for e in human.problems(repo))

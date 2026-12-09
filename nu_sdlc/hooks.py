@@ -56,17 +56,25 @@ from ._hooks.fallback import PROTECTED as _FALLBACK_PATTERN
 # The guard decides (exit 0 or 2). Any other exit means Python could not run it (nu_sdlc not
 # importable, a crash before main): then the same coarse pattern the guard's own fallback uses blocks
 # a protected action from the saved payload, and anything else goes on. Fail closed, not wedged.
-_PRE_TOOL_USE_CMD = (
-    'p=$(cat); printf \'%s\' "$p" | python3 -m nu_sdlc._hooks.block_handwritten_state; rc=$?; '
+# The guard runs from the project root, never from the folder the session's shell is in: Python puts
+# the working folder first on its path, so in a folder that holds a `nu_sdlc/` of its own the guard
+# that ran would be that one. At the project root the guard refuses such a file (its shadow rule).
+_FALLBACK_TAIL = (
     '[ "$rc" -eq 0 ] && exit 0; [ "$rc" -eq 2 ] && exit 2; '
     f"printf '%s' \"$p\" | grep -Eq '{_FALLBACK_PATTERN}|\"tool_name\": *\"mcp__' && "
     '{ echo "nu-sdlc guard did not run (exit $rc): a protected action is blocked until python3 -m nu_sdlc '
     'works; ordinary edits and reads still run" >&2; exit 2; }; exit 0'
 )
-# the command of earlier versions (any exit but 2 allowed): `merge` replaces it with the one above
+_PRE_TOOL_USE_CMD = (
+    'p=$(cat); printf \'%s\' "$p" | (cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null; '
+    'python3 -m nu_sdlc._hooks.block_handwritten_state); rc=$?; ' + _FALLBACK_TAIL
+)
+# the commands of earlier versions: `merge` replaces each with the one above
 _OLD_PRE_TOOL_USE_CMDS = (
     "python3 -m nu_sdlc._hooks.block_handwritten_state; rc=$?; "
     '[ "$rc" -eq 2 ] && exit 2; exit 0',
+    # the guard run from the shell's own folder (before the project-root rule above)
+    'p=$(cat); printf \'%s\' "$p" | python3 -m nu_sdlc._hooks.block_handwritten_state; rc=$?; ' + _FALLBACK_TAIL,
 )
 
 # When `nu_sdlc` cannot be imported the guard runs only its shell fallback (protected actions blocked).

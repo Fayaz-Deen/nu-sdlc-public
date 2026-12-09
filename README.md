@@ -523,15 +523,40 @@ With it, every human-only record needs an authorization, also before anyone enro
 a resolved decision or a manual mark written past the CLI fails the gate, and says a human must
 enroll.
 
+**A new repo holds state to its records.** `nu-sdlc init` also writes `"transition_records": true`.
+With it:
+
+- `nu-sdlc transition` logs every move. The gate fails a story whose status is not the last recorded
+  one, or whose recorded moves do not follow each other. A status edited in the file is no move.
+- A shell criterion's `Verified:` line counts only when a recorded `nu-sdlc verify run` passed it on
+  the commit the line names.
+- A Done story is judged by today's rules on every gate run, not by the rules it was Done under,
+  and must show its `branch start`, a verify floor pass and its merge.
+- Every human-only command first checks the ledger with the key the passphrase gives: an
+  authorization that passphrase did not make, a ledger changed before one, or a ledger cut back
+  since the last such command refuses it, before anything is written. `release record` is one of
+  them. Five wrong passphrases in a row pause a name for ten minutes.
+- If the key is taken out of `config.json` while the ledger holds recorded moves, the gate says so.
+
+These checks detect; they do not prevent. The agent runs as your operating-system user, so a script
+can still append records that read like the CLI's own (below).
+
 **What this does not do.**
 - Until a human enrolls, the first enrollment is open to anyone with a terminal, a pseudo-terminal
   included: enroll right after `init`. "First" means neither `config.json` nor the ledger names a
   human; after that, an enrollment needs an enrolled human's passphrase.
 - A process running as your user can still edit the nu-sdlc code you will run next, replace the
   check value in your store, or append a forged authorization to the ledger. The gate cannot check
-  a forged authorization by an enrolled name (it has no secret); `human audit` can, and it also finds
-  a ledger changed before an authorization.
-- The newest authorization in the ledger can be deleted without a trace: nothing after it anchors it.
+  a forged authorization by an enrolled name (it has no secret); `human audit` can, and so does every
+  human-only command for the human who types the passphrase; both also find a ledger changed before
+  an authorization. A forged authorization by another enrolled human is checked only by that
+  human's own audit.
+- Records the CLI writes for itself (a move, a floor pass, a verify run, a review request) carry no
+  secret: a script that appends them with a valid chain link is not told apart from the CLI. The
+  gate then still asks for all of them together, and for the commits and the merge in git. Stopping
+  it needs state and code the agent's operating-system user cannot write.
+- The newest authorization in the ledger can be deleted; the next human-only command sees the
+  cut-back from the checkpoint in your store, unless that file was changed too.
 - A resume or a profile change made by editing the files directly (`paused.json`, `config.json`)
   leaves no event for the gate to check; only the hook stands there.
 - In a repo without `human_auth_required`, a record backdated to before the first enrollment passes

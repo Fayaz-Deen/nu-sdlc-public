@@ -11,7 +11,9 @@ it. The same process then writes the effect, which cites the nonce. `problems` (
 checks that every human-only effect cites a matching, recent authorization used once, by an
 enrolled name; in a repository `init` made (`human_auth_required`) nothing is exempt, also before
 anyone enrolled. `audit`, run by the human with the passphrase, recomputes the check values and
-reports every authorization it could not check.
+reports every authorization it could not check. `authorize` does the same for the human who typed
+the passphrase, before it logs anything (`_own_audit`): a forged authorization by that name, a
+ledger changed before one, or a ledger cut back since the last action refuses the new action.
 
 What this gives: an agent that sets or clears environment variables, uses a pseudo-terminal, types
 into a terminal, or writes state files cannot produce an authorization, because it does not know
@@ -49,6 +51,8 @@ ITERATIONS = 600_000         # PBKDF2-HMAC-SHA256 rounds for a new enrollment; s
 MIN_LENGTH = 12
 TIMEOUT_SEC = 120
 MAX_AGE_SEC = 600            # an effect follows its authorization within this many seconds
+MAX_FAILS = 5                # wrong passphrases in a row for one name ...
+LOCK_SEC = 600               # ... pause that name this long (it slows typing at the prompt, not a guess from the store)
 STORE_ENV = "NU_SDLC_HUMAN_STORE"
 AGENT = "nu-sdlc"            # reserved: `nu-sdlc log` refuses it
 STAGE = "human"
@@ -275,8 +279,39 @@ def _artifact(scope: str) -> str:
     return m.group(0) if m else ""
 
 
+def _locked_out(root: Path, name: str) -> int:
+    """Seconds left of the pause after MAX_FAILS wrong passphrases in a row for `name`, else 0."""
+    fails: list[float] = []
+    for e in memory.read_events(root, stage=STAGE, agent=AGENT):
+        if e["note"].startswith("auth-fail ") and e["note"].endswith(f" by={name}"):
+            fails.append(_epoch(e["ts"]) or 0.0)
+        elif (m := _AUTH_NOTE.match(e["note"])) and m["by"] == name:
+            fails = []
+    return max(0, int(fails[-1] + LOCK_SEC - time.time())) if len(fails) >= MAX_FAILS else 0
+
+
+def _own_audit(root: Path, name: str, key: bytes) -> list[str]:
+    """What the human's own key finds wrong before a new authorization: an earlier authorization by
+    `name` the passphrase did not make, a ledger changed before one, a broken chain, a ledger cut back
+    since the last action's checkpoint. The gate has no secret and cannot check these; this can."""
+    p = memory._events_path(root)
+    data = p.read_bytes() if p.exists() else b""
+    failures, _ = _audit_ledger(data, {name: key}, set(enrolled(root)), {name})
+    return (failures + _checkpoint_problems(root, data, {name: key})
+            + [f"ledger hash chain: {x}" for x in memory.chain_problems(root)])
+
+
+def unchecked_by_others(root: Path, name: str) -> int:
+    """Authorizations by other enrolled humans: `name`'s key cannot check them (each one's own audit can)."""
+    return sum(1 for e in memory.read_events(root, stage=STAGE, agent=AGENT)
+               if (m := _AUTH_NOTE.match(e["note"])) and m["by"] != name)
+
+
 def _ask(root: Path, tty, words: str, scope: str, detail: str, name: str, rec: dict, action: str) -> bytes:
     """Shows what is authorized, reads the passphrase, returns the key; a wrong one is logged and refused."""
+    if (left := _locked_out(root, name)):
+        raise SystemExit(f"{MAX_FAILS} wrong passphrases in a row for {name}: wait {left // 60 + 1} minute(s) and try "
+                         "again; nothing was changed")
     _say(tty, f"\nnu-sdlc asks {show(name)} to authorize: {words}\n  {show(detail or scope, 400)}\n")
     secret = _read_secret(tty, f"passphrase for {name}: ")
     verifier, key = _derive(secret, rec)
@@ -306,12 +341,19 @@ def authorize(root: Path, action: str, scope: str, by: str | None = None, *, det
         key = _ask(root, tty, words, scope, detail, name, rec, action)
     finally:
         tty.close()
+    if humans is None and (wrong := _own_audit(root, name, key)):
+        # the key is in hand: every earlier authorization by this human is checked before a new one counts
+        raise SystemExit(f"`nu-sdlc {words}` is refused and nothing was changed: the ledger does not hold up to "
+                         f"{name}'s passphrase. " + "; ".join(wrong[:5]) + (" ..." if len(wrong) > 5 else "")
+                         + ". A human looks at nu-sdlc/.ledger/events.jsonl; the audit command lists every failure")
     nonce = secrets.token_hex(8)
 
     def seal(ts: str, prefix: str) -> str:
         return (f"auth {action} scope={scope} by={name} nonce={nonce} prefix={prefix} "
                 f"mac={_mac(key, action, scope, name, nonce, ts, prefix)}")
     memory.log_event(root, STAGE, AGENT, _artifact(scope), "info", seal=seal)
+    if humans is None:              # what this action saw, kept outside the repository: a later cut-back is seen
+        _save_checkpoint(root, memory._events_path(root).read_bytes(), {name: key})
     return nonce
 
 
