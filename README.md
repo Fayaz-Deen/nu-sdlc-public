@@ -412,7 +412,10 @@ and checks.
 
 Every stage logs itself. The ledger is append-only JSONL at `nu-sdlc/.ledger/events.jsonl`; a
 partially written line from a crashed process can never corrupt the history before it, and the
-reader skips any line that isn't a well-formed event rather than failing.
+reader skips any line that isn't a well-formed event rather than failing. Each event carries `prev`,
+the sha256 of the line before it: the gate reports an edited, deleted, inserted or reordered line,
+and the human's audit keeps a keyed checkpoint outside the repository against a rollback. This
+detects tampering; it does not prevent a process running as the user from writing the file.
 
 ```jsonc
 {"ts": "2026-09-19T21:40:55Z", "stage": "10-implementation", "agent": "nu-developer",
@@ -456,8 +459,10 @@ What the `PreToolUse` hook blocks — and only this:
 
 | MCP tools (`mcp__.*`) | A tool that pushes, merges or changes a pull request; a git-host tool that writes a file, a branch or a repository; any input that names a state file or carries a sign-off line; a command sent to the Terminal pane that the Bash rules block. | Read tools, and tools whose input names no protected path. |
 
-Anything unexpected — unknown tool, unreadable payload, `nu-sdlc` not importable — **fails open**
-(exit 0), so a hook can never wedge a session.
+When the guard itself cannot run (`nu-sdlc` not importable, a crash, a timeout) it **fails closed**
+for protected actions: a shell fallback blocks a push, a merge, a commit, a human-only command, a
+write to state or agent configuration and any MCP tool that is not a read, and lets everything
+else go on, so a session is never wedged. A gate that cannot run refuses the commit.
 
 ### Humans drive
 
@@ -485,8 +490,8 @@ NotebookEdit and MCP tools (matcher `Bash|Edit|Write|MultiEdit|NotebookEdit|mcp_
 | Editing `INDEX.md`, `config.json` (which holds `operator_signoff_for`), `decisions.jsonl`, `stage-registry.json`, `baseline.json`, `.ledger/`, `pr/` | CLI-owned. |
 
 The hook is a seatbelt: it reads command text, which can never be checked completely (a script file,
-a quoted verb, a variable), and it fails open on anything it does not understand so it can never
-wedge a session. The CLI is the authority (`nu_sdlc/human.py`). Every human-only command opens the
+a quoted verb, a variable); a command it does not recognise as protected goes on. When the guard
+cannot run at all, protected actions are blocked (above). The CLI is the authority (`nu_sdlc/human.py`). Every human-only command opens the
 terminal itself, shows what it is about to do (the story and its title, the decision and its
 question, the setting and its value) and reads the enrolled human's passphrase without echo. No
 environment variable, no `CLAUDECODE` cleared, no script and no pseudo-terminal stands in for it:

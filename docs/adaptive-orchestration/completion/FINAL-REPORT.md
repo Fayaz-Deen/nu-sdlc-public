@@ -1,5 +1,12 @@
 # Final report: complete and verify nu-sdlc adaptive orchestration
 
+> **State after this report (2026-12-09, `0549013`).** Two later missions changed what this
+> document says about limits: the guard now fails closed and the ledger is hash-chained (`62fb900`),
+> `NU_SDLC_STATE` is checked, evidence manifests and `verify floor --clean` exist, stage contracts and a
+> recorded execution graph are enforced (`704267f`, `1da74d6`). CI is green on both remotes at
+> `0549013`. The latest full live run is 31 of 37 at `6a22d55`; its six failures were fixed in
+> `0549013` and not rerun. Current state and what is pending: `../STATUS-2026-12-09.md`.
+
 Date: 2026-12-07. Branch `main`. Mission baseline `784662d`. Final code commit `bb4e811`; this
 report and `FINAL-VERIFICATION.md` are committed after it. Nothing is pushed: the owner pushes.
 
