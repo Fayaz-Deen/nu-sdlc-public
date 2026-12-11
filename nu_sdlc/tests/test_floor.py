@@ -102,6 +102,73 @@ def test_a_guard_finding_raises_the_tier_and_does_not_fail_the_floor(repo, story
     assert finding in memory.read_events(repo, artifact_id=story.id)[-2]["note"]
 
 
+def test_a_weakened_test_file_raises_the_tier(repo, story, git):
+    (repo / "tests" / "test_app.py").write_text("def test_value():\n    pass\n")
+    commit(repo, git)
+    report = floor.run(repo, story.id)
+    assert report["ok"] is True and report["guard"] == ["assertions removed in tests/test_app.py: 1 -> 0"]
+    assert artifacts.find(repo, story.id).tier == "hard-gate"
+
+
+def test_a_removed_test_case_raises_the_tier(repo, git):
+    (repo / "tests" / "test_app.py").write_text("def test_value():\n    assert True\n\ndef test_two():\n    assert 1\n")
+    git(repo, "commit", "-q", "-am", "two")
+    s = make_story(repo)
+    set_commands(repo, test="true")
+    branch.start(repo, s.id)
+    (repo / "tests" / "test_app.py").write_text("def test_value():\n    assert True\n    assert 1\n")
+    commit(repo, git)
+    assert floor.run(repo, s.id)["guard"] == ["test cases removed in tests/test_app.py: 2 -> 1"]
+
+
+def test_more_assertions_are_not_a_finding(repo, story, git):
+    (repo / "tests" / "test_app.py").write_text("def test_value():\n    assert True\n    assert 2 > 1\n")
+    commit(repo, git)
+    assert floor.run(repo, story.id)["guard"] == []
+
+
+@pytest.mark.fail_first
+def test_a_check_that_passes_without_the_change_raises_the_tier(repo, story, git):
+    """`shell true` passes on the start commit too: it does not show the change works (audit X1)."""
+    (repo / "app.py").write_text("VALUE = 2\n")
+    commit(repo, git)
+    report = floor.run(repo, story.id)
+    assert report["ok"] is True and report["guard"] == ["AC1 check passes without the change: true"]
+    assert artifacts.find(repo, story.id).tier == "hard-gate"
+
+
+@pytest.mark.fail_first
+def test_a_check_that_fails_on_the_start_commit_is_no_finding(repo, git):
+    s = artifacts.new_artifact(repo, "story", "Do thing", fields={"Epic": artifacts.new_artifact(repo, "epic", "E").id,
+                                                                  "Tier": "autonomous"},
+                               acs=[("G W T", "shell grep -q 'VALUE = 2' app.py")])
+    index.write(repo)
+    set_commands(repo, test="true")
+    branch.start(repo, s.id)
+    (repo / "app.py").write_text("VALUE = 2\n")
+    commit(repo, git)
+    report = floor.run(repo, s.id)
+    assert report["ok"] is True and report["guard"] == []
+    assert artifacts.find(repo, s.id).tier == "autonomous"
+
+
+@pytest.mark.fail_first
+def test_a_weakened_test_behind_a_suite_check_is_caught(repo, git):
+    """Audit X2: the code breaks and the test is weakened to pass; the suite passed before the change too."""
+    s = artifacts.new_artifact(repo, "story", "Do thing", fields={"Epic": artifacts.new_artifact(repo, "epic", "E").id,
+                                                                  "Tier": "autonomous"},
+                               acs=[("G W T", "shell grep -q 'assert' tests/test_app.py")])
+    index.write(repo)
+    set_commands(repo, test="true")
+    branch.start(repo, s.id)
+    (repo / "app.py").write_text("VALUE = 'broken'\n")
+    (repo / "tests" / "test_app.py").write_text("def test_value():\n    assert VALUE is not None if False else True\n")
+    commit(repo, git)
+    report = floor.run(repo, s.id)
+    assert report["guard"] == ["AC1 check passes without the change: grep -q 'assert' tests/test_app.py"]
+    assert artifacts.find(repo, s.id).tier == "hard-gate"
+
+
 def test_a_new_test_file_is_not_a_finding(repo, story, git):
     (repo / "tests" / "test_more.py").write_text("def test_more():\n    assert 1 + 1 == 2\n")
     commit(repo, git)

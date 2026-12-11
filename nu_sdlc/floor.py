@@ -8,7 +8,9 @@
   2. runs the secrets scan on the files changed since the story's start commit.
   3. runs the test guard on the same diff: a deleted test file, a skip marker added in a test
      file, any change under .github/workflows/, a change to the file a check command runs
-     (the Makefile, the scripts in package.json).
+     (the Makefile, the scripts in package.json), a test file with fewer assertions or test
+     cases than at the start, and a shell Verify line that already passes on the start commit
+     (a check that passes without the change does not show the change works).
   4. matches the changed paths against `sensitive_paths` and `not_quick_paths` (config.json, with
      defaults in artifacts.load_config). A sensitive path raises an autonomous story to
      async-review; no lane lowers a tier or skips that rule. For a story of an `Origin: quick` epic
@@ -68,6 +70,9 @@ _SKIP_MARKER = re.compile(
     r"|@Disabled|@Ignore|#\[ignore\]"
     r"|\bt\.Skip"
 )
+# an assertion or a test case, counted per test file before and after the story (`weakened_tests`)
+_ASSERTION = re.compile(r"\bassert\w*|\bexpect\s*\(")
+_TEST_CASE = re.compile(r"^\s*(?:async\s+)?def test_\w+|\b(?:it|test)\s*\(\s*['\"`]|@Test\b|\bfunc Test\w+", re.M)
 _NO_BRANCH = ("", "<working-tree>")
 _NODE_RUNNERS = ("npm ", "yarn ", "pnpm ")
 _FLOOR_NOTE = re.compile(r"^floor (ok|fail) commit=([0-9a-f]+)")
@@ -145,6 +150,50 @@ def guard(root: Path, base: str, changed: list[tuple[str, str]], commands: dict[
         if marker:
             findings.append(f"skip marker added in {path}: {marker}")
     return findings + _check_sources(root, base, {path for _, path in changed}, commands or {})
+
+
+def weakened_tests(root: Path, base: str, changed: list[tuple[str, str]]) -> list[str]:
+    """Changed test files that hold fewer assertions or fewer test cases than at `base`. Counts, not
+    meaning: an assertion rewritten to a weaker one of the same count is not seen here; the check
+    that must fail first (`passing_without_change`) is what catches that."""
+    out: list[str] = []
+    for status, path in changed:
+        if status == "D" or not is_test_file(path):
+            continue
+        before = gitio.out(root, "show", f"{base}:{path}")
+        if before is None:                               # a new file: nothing to weaken
+            continue
+        after = gitio.out(root, "show", f"HEAD:{path}") or ""
+        for what, rx in (("assertions", _ASSERTION), ("test cases", _TEST_CASE)):
+            n0, n1 = len(rx.findall(before)), len(rx.findall(after))
+            if n1 < n0:
+                out.append(f"{what} removed in {path}: {n0} -> {n1}")
+    return out
+
+
+def passing_without_change(root: Path, story: artifacts.Artifact, base: str, timeout: int) -> list[str]:
+    """The story's shell Verify lines that already pass on `base`, the commit the story starts from.
+    A check that passes without the change does not show the change works (`shell true`, a whole
+    suite that was green before, a weakened assertion), so a human looks at it. Run in a clean
+    worktree of `base`: a check that cannot run there (a missing file, a missing tool) did not pass.
+    shortcut: an environment that differs between the worktree and the checkout can hide a pass;
+    upgrade to a hermetic runner when one exists."""
+    shell = [(ac.n, ac.verify[len("shell "):]) for ac in story.acs if (ac.verify or "").startswith("shell ")]
+    if not shell:
+        return []
+
+    def run(wt: Path) -> list[str]:
+        found = []
+        for n, cmd in shell:
+            try:
+                ok = subprocess.run(cmd, shell=True, cwd=wt, capture_output=True, timeout=timeout).returncode == 0
+            except subprocess.TimeoutExpired:
+                ok = False
+            if ok:
+                found.append(f"AC{n} check passes without the change: {cmd}")
+        return found
+
+    return evidence.isolated_run(root, base, run)
 
 
 NOT_QUICK_QUESTION = "This change is not a quick change"
@@ -251,7 +300,8 @@ def run(root: Path, story_id: str, *, clean: bool | None = None) -> dict[str, An
             problem = problem or f"cannot read the diff from start commit {base[:7]}"
         else:
             secrets = scan.secrets_in(root, [root / path for status, path in changed if status != "D"])
-            findings = guard(root, fork, changed, prof["commands"])
+            findings = (guard(root, fork, changed, prof["commands"]) + weakened_tests(root, fork, changed)
+                        + passing_without_change(root, story, fork, timeout))
             changed_paths = [path for _, path in changed]
             sensitive = matching(changed_paths, cfg["sensitive_paths"])
             if quick:

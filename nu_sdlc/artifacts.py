@@ -151,6 +151,9 @@ def load_config(root: Path) -> dict:
         # verify.py: a shell criterion's Verified line needs a recorded `verify run`. Off unless the
         # config sets it. `nu-sdlc init` writes true
         "transition_records": False,
+        # cli.cmd_next: no work is handed out until a human is enrolled, so the first enrollment is the
+        # owner's, not an agent's (audit X7). Off unless the config sets it. `nu-sdlc init` writes true
+        "human_before_work": False,
     }
     p = state_root(root) / "config.json"
     if p.exists():

@@ -228,6 +228,69 @@ def test_lease_length_comes_from_config(root, epic):
     assert claims.active(root) == {}
 
 
+# ---------- heartbeat and reclaim (audit 2.4) ----------
+
+def _log(root, stage, sid, outcome):
+    from nu_sdlc import cli
+    return cli.main(["--root", str(root), "log", stage, "nu-developer", sid, outcome])
+
+
+def test_a_started_event_renews_the_lease_for_its_claimant(root, epic, capsys):
+    a = story(root, epic, "A")
+    old = claims.add(root, [a.id], "w1", now=time.time() - 3600)[a.id]   # an hour into a 2-hour lease
+    assert _log(root, "08-dependencies", a.id, "started") == 0
+    lease = claims.active(root)[a.id]
+    assert lease["claimant"] == "w1" and lease["claimed"] == old["claimed"] and lease["expires"] > old["expires"]
+
+
+def test_a_terminal_event_does_not_renew_the_lease(root, epic, capsys):
+    a = story(root, epic, "A")
+    old = claims.add(root, [a.id], "w1", now=time.time() - 3600)[a.id]
+    assert _log(root, "08-dependencies", a.id, "fail") == 0
+    assert claims.active(root)[a.id]["expires"] == old["expires"]
+
+
+def test_a_heartbeat_for_an_unclaimed_story_changes_nothing(root, epic):
+    a = story(root, epic, "A")
+    assert claims.renew(root, a.id) is None
+    assert not (artifacts.state_root(root) / ".ledger" / "claims.json").exists()
+
+
+def test_a_heartbeat_does_not_revive_an_expired_lease(root, epic):
+    a = story(root, epic, "A")
+    claims.add(root, [a.id], "w1", now=time.time() - 3 * 3600)
+    assert claims.renew(root, a.id) is None and claims.active(root) == {}
+
+
+def test_a_live_lease_is_not_stolen(root, epic):
+    a = story(root, epic, "A")
+    claims.add(root, [a.id], "w1")
+    rc, out = loop.next_stories(root, 1, "w2")
+    assert rc == loop.EXIT_CLAIMED and claims.active(root)[a.id]["claimant"] == "w1"
+    assert not [e for e in memory.read_events(root) if "reclaimed" in e["note"]]
+
+
+def test_a_dead_runs_story_is_reclaimed_at_stage_10_and_the_ledger_says_so(root, epic):
+    a = story(root, epic, "A")
+    assert _ids(loop.next_stories(root, 1, "w1")[1]) == [a.id]
+    status.transition(root, a.id, "Ready"); status.transition(root, a.id, "In Progress")
+    memory.log_event(root, "10-implementation", "nu-developer", a.id, "started")   # then w1 is killed
+    claims.add(root, [a.id], "w1", now=time.time() - 3 * 3600)                      # its lease runs out
+    rc, out = loop.next_stories(root, 1, "w2")
+    assert rc == loop.EXIT_WORK and out["stories"][0]["resume_at"] == "10-implementation"
+    assert claims.active(root)[a.id]["claimant"] == "w2"
+    [ev] = [e for e in memory.read_events(root, artifact_id=a.id) if "reclaimed" in e["note"]]
+    assert ev["agent"] == "nu-sdlc" and ev["stage"] == "loop" and ev["outcome"] == "info"
+    assert "from w1" in ev["note"] and "by w2" in ev["note"]
+
+
+def test_a_claimant_taking_back_its_own_expired_lease_logs_no_reclaim(root, epic):
+    a = story(root, epic, "A")
+    claims.add(root, [a.id], "w1", now=time.time() - 3 * 3600)
+    assert _ids(loop.next_stories(root, 1, "w1")[1]) == [a.id]
+    assert not [e for e in memory.read_events(root) if "reclaimed" in e["note"]]
+
+
 def test_next_story_ignores_claims_and_n_must_be_positive(root, epic):
     a = story(root, epic, "A")
     loop.next_stories(root, 1, "w1")

@@ -25,6 +25,9 @@ Unattended runs (no human reviewing and recording releases) are not supported un
 4. **Before any agent session in that repository**, in your own terminal:
    `nu-sdlc human enroll --name <you>`, then `nu-sdlc human audit`. An agent that runs before you
    enroll can enroll itself with a passphrase of its own; nothing in the tool can tell afterwards.
+   Until a human is enrolled, `nu-sdlc next` hands out no work (exit 3, `human_before_work`, written
+   by `init`), so an orchestrator following the workflow stops instead of starting agents. That is a
+   speed bump for an agent that follows the workflow, not a boundary.
 5. `nu-sdlc doctor` must print `READY for supervised operation`. It checks the hooks' python, the
    guard hook, the human store, the enrollment and a passphrase check. READY cannot show that a person,
    not an agent, enrolled a name: `doctor` lists each enrollment with its time and who authorized it,

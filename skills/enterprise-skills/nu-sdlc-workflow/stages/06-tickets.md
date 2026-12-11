@@ -19,7 +19,11 @@ nu-sdlc new story "<title>" --epic <EP-id> --tier <tier from Stage 05> \
 `--body` is the story's user story from `prd.md`, on those three lines. Without it the story file
 keeps the template's `...` placeholders. Each `--ac` is the EARS criterion from `prd.md`, copied word for word.
 
-One `--verify` per `--ac`, positionally paired; `manual` only when no command can decide it. Put
+One `--verify` per `--ac`, positionally paired; `manual` only when no command can decide it. Each
+`shell` check must fail on the code as it is today and pass once the story is done: name the new
+behaviour (one test, one grep), not the whole suite, which passed before the change too. The verify
+floor runs each check on the story's start commit, and one that already passes there raises the story
+to hard-gate, so a human signs it off. Put
 `Depends-On` on any story that must wait for another — `nu-sdlc next` will not offer it until those
 are Done. Every story must map to at least one requirement in the traceability file.
 
