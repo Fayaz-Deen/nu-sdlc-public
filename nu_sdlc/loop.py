@@ -10,7 +10,9 @@ Everything here is the part of the loop that must not be left to prose:
                story or its epic, a hard-gate story waiting for sign-off,
                a story whose Stage 11 was deferred on a pending manual
                criterion, a story file that cannot be parsed, a story that
-               depends on an Abandoned one), or reason `session-limit`:
+               depends on an Abandoned one, a story whose recorded spend reached
+               `budget.usd_per_story`), reason `budget` (the recorded spend reached
+               `budget.usd_total`, usage.py), or reason `session-limit`:
                `max_stories_per_run` distinct stories were handed out since
                the last `session started` event (0 = no limit). `next` logs
                an `info` event (stage `loop`, note `handed out`) per story it
@@ -33,7 +35,8 @@ Everything here is the part of the loop that must not be left to prose:
   route    a stage just failed for a story: retry (and with which agent),
            reassess before the last retry when the trigger names a
            `reassess` agent and `max_retries` is 2 or more (that agent
-           diagnoses, then `then` retries; not an extra attempt), or
+           diagnoses, then `then` retries; not an extra attempt); the
+           last retry names `model` when the trigger has `escalate_model`; or
            exhausted -- in which case the story is moved to Blocked and
            a decision is deferred to a human. Bounded by
            triggers[stage].max_retries in stage-registry.json, counted
@@ -58,8 +61,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from . import artifacts, claims, decisions, gitio, human, index, memory, paths, profile, scan, status
-from .artifacts import Artifact, load_all, load_config, state_root
+from . import artifacts, claims, decisions, gitio, human, index, memory, paths, profile, scan, status, usage
+from .artifacts import CLOSED, Artifact, load_all, load_config, state_root
 from .memory import Event
 
 REGISTRY_NAME = "stage-registry.json"
@@ -299,8 +302,9 @@ def _facts(root: Path) -> dict[str, Any]:
         live = {}
     limit = cfg.get("max_stories_per_run", DEFAULT_MAX_STORIES_PER_RUN)
     handed = _handed_out(events)
+    spent = usage.spend(events)
     return {"cfg": cfg, "stories": stories, "by_id": {s.id: s for s in stories}, "open": open_ids,
-            "last": last, "live": live, "handed": handed, "now": time.time(), "reviews": None,
+            "last": last, "live": live, "handed": handed, "now": time.time(), "reviews": None, "spend": spent,
             "budget": {"stories_handed_out": len(handed), "max_stories_per_run": limit,
                        "remaining": max(limit - len(handed), 0) if limit else None}}
 
@@ -376,6 +380,10 @@ def _waits_for(root: Path, f: dict[str, Any], s: Artifact, claimed: dict[str, di
     if (ep := s.fields.get("Epic")) in f["open"]:
         yield _why("decision", f"open decision on its epic {ep} -- `nu-sdlc decision list`", decisions=f["open"][ep])
     yield from _dependency(f["by_id"], s)
+    if s.status not in CLOSED and usage.story_exhausted(f["cfg"], f["spend"], s.id):
+        yield _why("budget", f"recorded spend {f['spend']['by_story'].get(s.id, 0.0)} USD reached budget.usd_per_story "
+                             f"{usage.limits(f['cfg'])['usd_per_story']} -- a human raises it with "
+                             "`nu-sdlc profile set budget.usd_per_story <usd>`")
     last = f["last"].get(s.id)
     if s.status == "Verified":
         if f["reviews"] is None:                  # read on the first Verified story only
@@ -543,6 +551,10 @@ def _scan(root: Path, limit: int | None, claimed: dict[str, dict[str, str]]) -> 
     """The first `limit` (None: every) workable stories that are not in `claimed`, the stop result to
     return when there is none, and the facts they were read from."""
     f = _facts(root)
+    if usage.total_exhausted(f["cfg"], f["spend"]):
+        return [], (EXIT_AWAITING_HUMAN, {"action": "stop", "reason": "budget", "usd_spent": f["spend"]["usd"],
+                                          "usd_total": usage.limits(f["cfg"])["usd_total"],
+                                          "why": "a human raises `budget.usd_total` with `nu-sdlc profile set`"}), f
     # an epic's open decision and a story file that cannot be read both wait for a human
     awaiting: list[dict[str, str]] = [
         {"epic": e.id, "why": "open decision on the epic -- `nu-sdlc decision list`; its stories wait for the answer"}
@@ -690,7 +702,9 @@ def plan(root: Path, epic: str | None = None) -> dict[str, Any]:
         humans = [(e, h) for e, h in humans if e in (epic, "")]
     return {"state": status.completion(root, epic, paths_cache=f.setdefault("paths", {})), "stories": rows, "ready": ready,
             "parallel_groups": _parallel_groups(root, f, ready), "humans": [h for _, h in humans],
-            "budget": f["budget"]}
+            "budget": f["budget"],
+            "spend": {"usd_spent": f["spend"]["usd"], "unknown_cost_runs": f["spend"]["unknown_cost_runs"],
+                      **usage.limits(f["cfg"])}}
 
 
 def movable(root: Path, ids: set[str], paths_cache: dict | None = None) -> dict[str, bool]:
@@ -823,7 +837,8 @@ def _route_failure(root: Path, stage: str, story_id: str, note: str, category: s
     """Records the failure, then: retry with triggers[stage].on_fail while
     attempts <= max_retries; otherwise Blocked + a deferred decision. Before the last retry of a
     stage with 2 or more, a trigger's `reassess` agent diagnoses first, then `then` retries; a
-    reassess is not an extra attempt.
+    reassess is not an extra attempt. The last retry carries `model`: the trigger's `escalate_model`,
+    when it names one, for the agent that retries.
 
     `12-release` after a failed release re-check on the story's current commit (a Verified story)
     is one route: the story goes back to In Progress (its shell `Verified:` lines cleared), the
@@ -879,6 +894,9 @@ def _route(root: Path, stage: str, story: Artifact, note: str, *, send_back: boo
             out = {**out, "agent": agent_for or trig.get("on_fail"), "strategy": action}
         if category:
             out = {**out, "category": category}
+        if trig.get("escalate_model") and attempt == max_retries:
+            # the last retry runs on a stronger model: the same model already failed the earlier attempts
+            out = {**out, "model": trig["escalate_model"]}
         errs = []
         if send_back and story.kind == "story" and story.status == "Verified":
             # back to Stage 10 (a merge conflict or a failed release re-check at 12): `next` resumes

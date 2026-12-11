@@ -1,6 +1,16 @@
 name: ci
 
-on: [push, pull_request]
+# Actions minutes are billed on this private repository: a branch runs only through its pull request,
+# a newer commit cancels the older run of the same pull request, and a pull request tests one Python.
+# main tests both supported versions (3.10, the floor, and 3.13).
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -11,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.13"]
+        python-version: ${{ github.event_name == 'pull_request' && fromJSON('["3.13"]') || fromJSON('["3.10", "3.13"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -19,11 +29,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install
         run: python -m pip install -e . pytest
-      - name: Tests
-        run: python -m pytest nu_sdlc/tests -q -p no:cacheprovider
-      - name: Scan
-        run: nu-sdlc scan
-      - name: Gate
-        run: nu-sdlc gate
+      # validate.sh runs the tests (with and without CLAUDECODE), scan and gate, then the consistency
+      # and end-to-end checks; it exits non-zero on any finding
       - name: Convergence check
         run: scripts/validate.sh

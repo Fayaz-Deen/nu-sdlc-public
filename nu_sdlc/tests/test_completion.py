@@ -145,7 +145,9 @@ def test_pr_sync_compares_the_merged_head_with_the_floor_commit(rp, gh):
     assert out["action"] == "none" and any("floor" in e for e in out["errors"])
     assert artifacts.find(rp, s.id).status == "Verified"
     floor_commit = floor.last_result(rp, s.id)[1]
-    gh.append((0, json.dumps({"state": "MERGED", "url": url, "headRefOid": floor_commit}), ""))
+    gh.append((0, json.dumps({"state": "MERGED", "url": url, "headRefOid": floor_commit,
+                                   "statusCheckRollup": [{"name": "test", "status": "COMPLETED",
+                                                          "conclusion": "SUCCESS"}]}), ""))
     assert pr.sync(rp, s.id)["action"] == "done"
     assert release.merge_problem(rp, artifacts.find(rp, s.id)) is None
 
@@ -437,7 +439,8 @@ def test_a_squash_merged_done_story_is_rechecked_on_the_base_branch(rp, gh):
     run_git(rp, "switch", "-q", "main")
     run_git(rp, "merge", "-q", "--squash", f"feature/{s.id}-s")
     run_git(rp, "commit", "-q", "-m", "squash S")
-    gh.append((0, json.dumps({"state": "MERGED", "url": url, "headRefOid": floor.last_result(rp, s.id)[1]}), ""))
+    gh.append((0, json.dumps({"state": "MERGED", "url": url, "headRefOid": floor.last_result(rp, s.id)[1],
+                                   "statusCheckRollup": [{"name": "test", "conclusion": "SUCCESS"}]}), ""))
     assert pr.sync(rp, s.id)["action"] == "done"
     errs = gate.run(rp, release=True)
     assert not any("cannot re-verify" in e for e in errs), errs

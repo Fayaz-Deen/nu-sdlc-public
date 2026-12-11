@@ -5,8 +5,13 @@ The profile lives in nu-sdlc/config.json, next to the keys `nu-sdlc init` writes
     base_branch        branch a story starts from and returns to
     branch_pattern     name of a story branch, default feature/{id}-{slug}
     integration        pr | local
-    commands.test, commands.lint, commands.format, commands.typecheck
-                       one shell command each; exit 0 means pass
+    commands.test, commands.lint, commands.format, commands.typecheck,
+    commands.sast, commands.deps
+    budget.usd_total, budget.usd_per_story
+                       US dollars of recorded model spend at which `next` stops (usage.py)
+                       one shell command each; exit 0 means pass. sast is a static security
+                       scan, deps a dependency-vulnerability scan; `detect` never guesses either,
+                       and the floor requires them from the tiers config `security_checks` names
 
 A command key that is absent is "not configured". A command key set to JSON null is switched
 off, and only a human can do that. `detect` reads the repo's manifests and fills the keys that
@@ -24,8 +29,11 @@ from typing import Any
 from . import adopt, human, locks, memory
 from .artifacts import state_root
 
-COMMANDS = ("test", "lint", "format", "typecheck")
-KEYS = ("base_branch", "branch_pattern", "integration") + tuple(f"commands.{c}" for c in COMMANDS)
+COMMANDS = ("test", "lint", "format", "typecheck", "sast", "deps")
+BUDGETS = ("usd_total", "usd_per_story")       # usage.py: where `next` stops for a human
+KEYS = (("base_branch", "branch_pattern", "integration") + tuple(f"commands.{c}" for c in COMMANDS)
+        + tuple(f"budget.{b}" for b in BUDGETS))
+_GROUPS = ("commands.", "budget.")
 DEFAULT_BRANCH_PATTERN = "feature/{id}-{slug}"
 INTEGRATIONS = ("pr", "local")
 _ABSENT = object()
@@ -52,14 +60,16 @@ def _save(root: Path, cfg: dict[str, Any]) -> None:
 
 
 def _get(cfg: dict[str, Any], key: str) -> Any:
-    if key.startswith("commands."):
-        return (cfg.get("commands") or {}).get(key.split(".", 1)[1], _ABSENT)
+    if key.startswith(_GROUPS):
+        group, name = key.split(".", 1)
+        return (cfg.get(group) or {}).get(name, _ABSENT)
     return cfg.get(key, _ABSENT)
 
 
 def _with(cfg: dict[str, Any], key: str, value: Any) -> dict[str, Any]:
-    if key.startswith("commands."):
-        return {**cfg, "commands": {**(cfg.get("commands") or {}), key.split(".", 1)[1]: value}}
+    if key.startswith(_GROUPS):
+        group, name = key.split(".", 1)
+        return {**cfg, group: {**(cfg.get(group) or {}), name: value}}
     return {**cfg, key: value}
 
 
@@ -233,7 +243,7 @@ def set_key(root: Path, key: str, value: str, by: str | None = None) -> dict[str
     stored: Any = value
     if value == "null":
         if not key.startswith("commands."):
-            raise SystemExit("only a commands.* key can be switched off with null")
+            raise SystemExit("only a commands.* key can be switched off with null; a budget.* key is removed by setting it very high")
         stored = None
     elif not value.strip():
         raise SystemExit("the value is empty; use null to switch a check off")
@@ -241,6 +251,13 @@ def set_key(root: Path, key: str, value: str, by: str | None = None) -> dict[str
         raise SystemExit(f"integration is one of: {', '.join(INTEGRATIONS)}")
     elif key == "branch_pattern" and "{id}" not in value:
         raise SystemExit("branch_pattern must contain {id}")
+    elif key.startswith("budget."):
+        try:
+            stored = float(value)
+        except ValueError:
+            raise SystemExit(f"{key} is an amount in US dollars, such as 25 or 2.5") from None
+        if not stored >= 0:                              # also refuses nan
+            raise SystemExit(f"{key} cannot be negative")
     scope = f"{key}={json.dumps(stored)}"
     by = human.default_name(root, by)
     nonce = human.authorize(root, "profile-set", scope, by,

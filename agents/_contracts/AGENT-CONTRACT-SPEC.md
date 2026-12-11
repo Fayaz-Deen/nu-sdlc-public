@@ -88,7 +88,7 @@ stage or gives a skip no reason, `nu-sdlc log <stage> <id> skipped` refuses a re
 document (`doc=<path>`), which must exist and carry the contract's `sections` as headings; at Stage
 06 every `Traces` id must appear in a document Stage 02, 03 or 04 named. `nu-sdlc scan` checks the registry itself:
 every agent it names has a file, every stage has a contract and a trigger, `max_retries` is 0 to 5, a
-`reassess` agent has at least two retries, every agent sits in exactly one seat, and every list names
+`reassess` agent has at least two retries, an `escalate_model` is a model name, every agent sits in exactly one seat, and every list names
 existing stages.
 
 ### Evals

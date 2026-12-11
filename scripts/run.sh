@@ -16,6 +16,9 @@
 #   NU_SDLC_PARALLEL (1)            stories per hand-out: `next --parallel N`
 #   NU_SDLC_RUN_ID (supervisor)     the claimant; the same name after a restart gets its claims back
 #   NU_SDLC_PERMISSION_MODE (acceptEdits)  bypassPermissions only when the owner sets it
+#   NU_SDLC_ALLOWED_TOOLS (Bash,Read,Write,Edit,Glob,Grep,Agent,Skill)  the tools a headless session
+#                                   may use without a prompt; nobody answers one, and the guard hook
+#                                   still refuses what it refuses (the eval runner's list)
 #   NU_SDLC_MAX_RUNS (40)           sessions launched at most; a run that ends at a usage limit is not counted
 #   NU_SDLC_PAUSE_BASE (20)         seconds between runs; tripled after each fast death, at most 1800
 #   NU_SDLC_FAST_SECS (120)         a run shorter than this did no work; 5 in a row and it gives up
@@ -50,6 +53,7 @@ trap 'rm -f "$SUP/runner.pid"' EXIT
 PARALLEL="${NU_SDLC_PARALLEL:-1}"
 RUN_ID="${NU_SDLC_RUN_ID:-supervisor}"
 MODE="${NU_SDLC_PERMISSION_MODE:-acceptEdits}"
+ALLOWED="${NU_SDLC_ALLOWED_TOOLS:-Bash,Read,Write,Edit,Glob,Grep,Agent,Skill}"
 MAX_RUNS="${NU_SDLC_MAX_RUNS:-40}"
 PAUSE_BASE="${NU_SDLC_PAUSE_BASE:-20}"
 FAST_SECS="${NU_SDLC_FAST_SECS:-120}"
@@ -127,13 +131,17 @@ while [ "$i" -lt "$MAX_RUNS" ]; do
 You run headless and unattended: nobody answers a question. The claimant for every \`nu-sdlc next --parallel\` and \`release-claim\` call is $RUN_ID. When \`nu-sdlc next\` says stop, report the JSON it printed and end."
   say "launch $i of $MAX_RUNS for $IDS on $M, session $SID -> $(basename "$RUNLOG")"
   START="$(date +%s)"
-  if [ "$M" = default ]; then
-    claude -p "$PROMPT" --session-id "$SID" --permission-mode "$MODE" --output-format stream-json --verbose > "$RUNLOG" 2>&1
-  else
-    claude -p "$PROMPT" --model "$M" --session-id "$SID" --permission-mode "$MODE" --output-format stream-json --verbose > "$RUNLOG" 2>&1
-  fi
+  # headless: a tool outside the allowlist is refused, not asked about; the project's own hooks apply
+  CLAUDE_ARGS=(-p "$PROMPT" --session-id "$SID" --permission-mode "$MODE" --permission-prompts none
+               --allowedTools "$ALLOWED" --setting-sources project --output-format stream-json --verbose)
+  [ "$M" = default ] || CLAUDE_ARGS+=(--model "$M")
+  claude "${CLAUDE_ARGS[@]}" > "$RUNLOG" 2>&1
   RC=$?; DUR=$(( $(date +%s) - START ))
   say "run $i exited $RC after ${DUR}s"
+  # the session's own usage from its result line (usage.py); a session on several stories is recorded on none
+  STORY_ARG=""; [ "$PARALLEL" -eq 1 ] && STORY_ARG="--story $IDS"
+  # shellcheck disable=SC2086
+  $NU --root "$ROOT" usage record-run "$RUNLOG" $STORY_ARG >>"$LOGF" 2>&1 || say "usage of run $i not recorded"
   RESET="$(limit_reset "$RUNLOG")"
   if [ -n "$RESET" ]; then
     now=$(date +%s); R="$RESET"; [ "$RESET" -ge 0 ] || R=unknown

@@ -132,6 +132,21 @@ def release(root: Path, story_id: str, claimant: str | None) -> bool:
         return True
 
 
+def heartbeat(root: Path, story_id: str, claimant: str, now: float | None = None) -> str | None:
+    """A worker's write about a story it claimed: renews its lease, or says why it may not write. A
+    worker whose lease expired or was taken over is fenced off, so its late writes do not mix with the
+    work of the claimant that holds the story now."""
+    now = time.time() if now is None else now
+    with locked(root):
+        lease = active(root, now).get(story_id)
+        if lease is None:
+            return f"{claimant} holds no live claim on {story_id} (it expired or was released); run `nu-sdlc next --parallel` again"
+        if lease.get("claimant") != claimant:
+            return f"{story_id} is claimed by {lease.get('claimant')}, not {claimant}; this worker stops writing about it"
+        add(root, [story_id], claimant, now)
+    return None
+
+
 # ---------- merge lock ----------
 
 def _merge_path(root: Path) -> Path:

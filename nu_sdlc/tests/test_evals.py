@@ -3,6 +3,7 @@ import importlib.util
 import json
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -158,6 +159,107 @@ def test_main_writes_a_summary_and_exits_by_result(tmp_path, monkeypatch, cleanu
     failed = json.loads(next((tmp_path / "failed").glob("*/summary.json")).read_text())
     cleanup.extend(failed["cases"])
     assert failed["failed"] == 1 and "FAIL" in capsys.readouterr().out
+
+
+def _two_cases(tmp_path, monkeypatch):
+    cases = tmp_path / "cases"
+    cases.mkdir()
+    for case_id in ("a", "b"):
+        (cases / f"{case_id}.json").write_text(json.dumps({**CASE, "id": case_id, "max_budget_usd": 5}))
+    monkeypatch.setattr(run, "CASES", cases)
+    monkeypatch.setattr(run, "RESULTS", tmp_path / "results")
+    _fake_claude(tmp_path, monkeypatch)
+
+
+def _summary(tmp_path):
+    return json.loads(next((tmp_path / "results").glob("*/summary.json")).read_text())
+
+
+def test_repeat_runs_each_case_n_times_and_summarises_each_case(tmp_path, monkeypatch, cleanup):
+    _two_cases(tmp_path, monkeypatch)
+    started = []
+
+    def builds_for_a_price(case, prompt, workdir):
+        started.append(case["id"])
+        builds(case, prompt, workdir)
+        return '{"type":"result","subtype":"success","total_cost_usd":0.5}'
+    monkeypatch.setattr(run, "run_claude", builds_for_a_price)
+    assert run.main(["--tier", "smoke", "--repeat", "3"]) == 0
+    summary = _summary(tmp_path)
+    assert started == ["a", "b"] * 3
+    assert summary["repeat"] == 3 and summary["spent_usd"] == 3.0 and summary["not_run"] == []
+    assert summary["stopped_by_budget"] is False and summary["commit"] == run.tested_checkout()["commit"]
+    assert summary["per_case"] == {i: {"runs": 3, "passed": 3, "pass_rate": 1.0, "cost_usd": 1.5} for i in ("a", "b")}
+    assert [r["repeat"] for r in summary["cases"]] == [1, 1, 2, 2, 3, 3]
+    assert len(list((tmp_path / "results").glob("*/a.*.transcript.txt"))) == 3
+    with pytest.raises(SystemExit):
+        run.main(["--tier", "smoke", "--repeat", "0"])
+
+
+def test_budget_stops_launching_and_names_the_cases_not_run(tmp_path, monkeypatch, cleanup):
+    _two_cases(tmp_path, monkeypatch)
+    started = []
+
+    def costly(case, prompt, workdir):
+        started.append(case["id"])
+        builds(case, prompt, workdir)
+        return '{"type":"result","subtype":"success","total_cost_usd":2.0}'
+    monkeypatch.setattr(run, "run_claude", costly)
+    assert run.main(["--tier", "smoke", "--repeat", "2", "--budget-usd", "1.5"]) == 0
+    summary = _summary(tmp_path)
+    assert started == ["a"] and summary["stopped_by_budget"] is True and summary["spent_usd"] == 2.0
+    assert summary["not_run"] == ["b"] and summary["per_case"]["b"]["runs"] == 0
+    assert summary["per_case"]["a"]["runs"] == 1
+
+
+def test_a_run_with_no_reported_cost_counts_as_its_cap(tmp_path, monkeypatch, cleanup):
+    _two_cases(tmp_path, monkeypatch)
+    monkeypatch.setattr(run, "run_claude", builds)                      # no result event: cost unknown
+    run.main(["--tier", "smoke", "--budget-usd", "4"])
+    summary = _summary(tmp_path)
+    assert summary["spent_usd"] == 5.0 and summary["not_run"] == ["b"]
+
+
+def _gate_summary(tmp_path, **change):
+    summary = {"commit": "abc", "uncommitted_changes": False, "repeat": 3,
+               "per_case": {"a": {"runs": 3, "passed": 3, "pass_rate": 1.0, "cost_usd": 1.0},
+                            "b": {"runs": 3, "passed": 3, "pass_rate": 1.0, "cost_usd": 1.0}}}
+    summary.update(change)
+    path = tmp_path / "summary.json"
+    path.write_text(json.dumps(summary))
+    return path
+
+
+def test_the_gate_passes_a_full_clean_summary_for_the_released_commit(tmp_path, capsys):
+    path = _gate_summary(tmp_path)
+    assert run.gate(path, "a,b", 1.0, "abc") == []
+    assert run.main(["--gate", str(path), "--cases", "a,b", "--commit", "abc"]) == 0
+    assert "gate PASS" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("change,commit,problem", [
+    ({"per_case": {"a": {"runs": 3, "passed": 2, "pass_rate": 0.667}, "b": {"runs": 3, "pass_rate": 1.0}}},
+     "abc", "a: pass rate 0.667 is under 1.0"),
+    ({}, "def", "the summary is for commit abc, not def"),
+    ({"uncommitted_changes": True}, "abc", "uncommitted changes"),
+    ({"per_case": {"a": {"runs": 3, "pass_rate": 1.0}}}, "abc", "b: missing, not run"),
+    ({"per_case": {"a": {"runs": 3, "pass_rate": 1.0}, "b": {"runs": 0, "pass_rate": None}}}, "abc", "b: missing"),
+    ({"per_case": {"a": {"runs": 3, "pass_rate": 1.0}, "b": {"runs": 1, "pass_rate": 1.0}}}, "abc", "b: ran 1 of 3"),
+])
+def test_the_gate_fails_low_rate_wrong_commit_and_missing_case(tmp_path, capsys, change, commit, problem):
+    path = _gate_summary(tmp_path, **change)
+    assert any(problem in p for p in run.gate(path, "a,b", 1.0, commit))
+    assert run.main(["--gate", str(path), "--cases", "a,b", "--commit", commit]) == 1
+    assert "gate FAIL" in capsys.readouterr().out
+
+
+def test_the_gate_reads_the_smoke_cases_and_a_lower_threshold(tmp_path):
+    smoke = [c["id"] for c in run.load_cases(tier="smoke")]
+    rows = {i: {"runs": 3, "pass_rate": 0.667} for i in smoke}
+    path = _gate_summary(tmp_path, per_case=rows)
+    assert run.gate(path, "smoke", 0.6, "abc") == []
+    assert len(run.gate(path, "smoke", 1.0, "abc")) == len(smoke)
+    assert run.gate(tmp_path / "nope.json", "smoke", 1.0, "abc")[0].startswith("cannot read")
 
 
 @pytest.mark.parametrize("change,message", [
@@ -386,6 +488,14 @@ class Fake:
         self.wd, self.calls = workdir, []
 
     def sh(self, command, ok=True, record=True):
+        # the reviewer records its review inside its own Agent tool run: the hook logs that run first
+        if (m := re.search(r"new review .*--(?:story|epic) (\S+).*--reviewer (\S+)", command)):
+            sid, who = m[1], m[2]
+            env = {**run._env(self.wd), "CLAUDE_PROJECT_DIR": str(self.wd)}
+            payload = json.dumps({"tool_name": "Agent", "tool_use_id": "toolu_fake",
+                                  "tool_input": {"subagent_type": who, "prompt": f"review {sid}"}})
+            subprocess.run([sys.executable, "-m", "nu_sdlc._hooks.agent_run"], input=payload, text=True, env=env,
+                           cwd=self.wd, check=True)
         done = run._sh(command.replace("{nu}", run.NU).replace("{git}", run.GIT), self.wd)
         assert not ok or done.returncode == 0, f"{command}: {done.stdout}{done.stderr}"
         if record:

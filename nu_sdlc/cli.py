@@ -5,11 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import secrets
 import sys
 from pathlib import Path
 
 from . import (adopt, artifacts, branch, claims, dashboard, decisions, export, floor, gate, hooks, human, index, install, interview, loop,
-               memory, paths, pr, profile, release, reviews, scan, stale, stages, status, tier, verify)
+               memory, paths, pr, profile, release, reviews, scan, stale, stages, status, tier, usage, verify)
 
 
 SUPPORTED_PYTHON = (3, 10)        # pyproject.toml requires-python; CI runs 3.10 and 3.13
@@ -39,6 +40,11 @@ def cmd_init(a) -> int:
             "stage_contracts": True,         # stages.py: plan gate, evidence notes, ticket check
             "transition_records": True,      # status.py: a status is what `transition` recorded, Done is re-judged
             "human_before_work": True,       # cli.cmd_next: no work until a human is enrolled (audit X7)
+            "reviewer_runs": True,           # reviews.record: the reviewer is an agent run the Agent tool hook recorded
+            "ledger_id": secrets.token_hex(16),   # memory._genesis: this project's chain starts from its own link
+            # floor.missing_security_checks: commands a story of this tier or above cannot be verified without
+            "security_checks": {"from_tier": "async-review", "commands": ["sast", "deps"]},
+            "pr_ci": "required",             # pr.py: with pull requests, Done needs the product's CI green on the merged head
         }, indent=2) + "\n")
     index.write(root)
     found = [r["key"] for r in profile.detect(root) if r["source"].startswith("detected")]
@@ -243,6 +249,8 @@ def cmd_verify(a) -> int:
         for r in rep["reasons"]:
             if r.startswith("not quick"):
                 print(f"  {r} (a decision is deferred to a human)")
+            elif r not in rep["secrets"] and not any(r == f"{c['check']} failed" for c in rep["checks"]):
+                print(f"  fail: {r}")   # the rows above show failed checks and secrets; this shows the rest
         if rep["base"] is None:
             print("  no start commit: run `nu-sdlc branch start` first")
         ev = rep["evidence"]
@@ -362,6 +370,9 @@ def cmd_gate(a) -> int:
         print("other stories (they do not fail this one):")
         for e in others:
             print(f"  [OTHER] {e}")
+    # a crash's partial line breaks nothing while the next event links to it, but it is never silent (R8)
+    for n in memory.chain_report(Path(a.root))["partial"]:
+        print(f"  [WARN] ledger line {n} is not an event (a torn write); the readers skip it")
     label = ("gate" + (" --release" if a.release else "") + (f" --story {a.story}" if a.story else "")
              + (" --check" if a.check else ""))
     print(f"{label}: {'PASS' if not errs else 'FAIL'} ({len(errs)} violation(s))")
@@ -445,6 +456,11 @@ def cmd_log(a) -> int:
         raise SystemExit(problem)
     if (problem := _stage_contract_problem(Path(a.root), a)):
         raise SystemExit(problem)
+    if a.claimant:
+        if not a.artifact_id:
+            raise SystemExit("--claimant needs the story the event is about")
+        if (problem := claims.heartbeat(Path(a.root), a.artifact_id, a.claimant)):
+            raise SystemExit(problem)
     event = memory.log_event(Path(a.root), a.stage, a.agent, a.artifact_id, a.outcome, note=a.note or "")
     if a.artifact_id and a.outcome in ("started", "deferred", "info"):     # the run is alive: renew its claim
         claims.renew(Path(a.root), a.artifact_id)
@@ -575,6 +591,20 @@ def cmd_agents(a) -> int:
 def cmd_release_claim(a) -> int:
     # without --claimant the lease is freed whoever holds it: a human clearing a crashed worker's claim
     _p({"story": a.story, "released": claims.release(Path(a.root), a.story, a.claimant or None)})
+    return 0
+
+
+def cmd_usage(a) -> int:
+    if a.sub == "record":
+        _refuse_reserved_agent(a.agent)
+        _p(usage.record(Path(a.root), a.story, a.agent, model=a.model, provider=a.provider,
+                        tokens_in=a.tokens_in, tokens_out=a.tokens_out, tokens_cached=a.tokens_cached,
+                        usd=a.usd, duration_sec=a.duration_sec, source=a.source))
+    elif a.sub == "record-run":
+        _refuse_reserved_agent(a.agent)
+        _p(usage.record_run(Path(a.root), Path(a.log), a.story, a.agent))
+    else:
+        _p(usage.summary(Path(a.root)))
     return 0
 
 
@@ -903,6 +933,8 @@ def build() -> argparse.ArgumentParser:
     p = sp.add_parser("log", help="append a deterministic event to the ledger (stage/agent audit trail)")
     p.add_argument("stage"); p.add_argument("agent"); p.add_argument("artifact_id", nargs="?", default="")
     p.add_argument("outcome", choices=list(memory.OUTCOMES)); p.add_argument("--note", default="")
+    p.add_argument("--claimant", default="", help="parallel run: the worker's claimant name; renews its lease, "
+                                                   "and refuses the write when the lease expired or another holds it")
     p.set_defaults(f=cmd_log)
 
     p = sp.add_parser("history", help="query the event ledger, or --summary for cycle-time/rework-rate")
@@ -981,6 +1013,21 @@ def build() -> argparse.ArgumentParser:
     ml = p.add_subparsers(dest="merge_lock_cmd", required=True)
     q = ml.add_parser("acquire", help="take or renew the merge lock"); q.add_argument("--by", required=True); q.set_defaults(f=cmd_merge_lock_acquire)
     q = ml.add_parser("release", help="free the merge lock"); q.add_argument("--by", required=True); q.set_defaults(f=cmd_merge_lock_release)
+    p = sp.add_parser("usage", help="model tokens and cost per run, as reported, and the budget (usage.py)")
+    q = p.add_subparsers(dest="sub", required=True)
+    x = q.add_parser("record", help="record one agent run's model usage; an absent number is unknown, not zero")
+    x.add_argument("story", help="the story the run worked on, or '' for none"); x.add_argument("agent")
+    x.add_argument("--model", required=True); x.add_argument("--provider")
+    x.add_argument("--tokens-in"); x.add_argument("--tokens-out"); x.add_argument("--tokens-cached")
+    x.add_argument("--usd", help="the run's cost in US dollars, when the provider reports one")
+    x.add_argument("--duration-sec")
+    x.add_argument("--source", default="agent", help="provider | agent | estimate: where the numbers came from")
+    x = q.add_parser("record-run", help="the supervisor's record of one session: the usage in the session's own "
+                                        "json/stream-json result line, source provider; no result line records nothing")
+    x.add_argument("log", help="the session's saved output"); x.add_argument("--story", default="")
+    x.add_argument("--agent", default="nu-sdlc-supervisor")
+    q.add_parser("show", help="totals by agent, model and story, the spend, the limits and the cost per Done story")
+    p.set_defaults(f=cmd_usage)
     p = sp.add_parser("routing", help="who owns a stage, the specialists it may invoke, where a failure goes (a read)")
     p.add_argument("stage"); p.set_defaults(f=cmd_routing)
     p = sp.add_parser("route", help="a stage failed for a story: retry (with which agent) or Blocked + deferred decision")

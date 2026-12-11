@@ -26,11 +26,13 @@ def _no_terminal():
 def pytest_configure(config):
     config.addinivalue_line("markers", "fail_first: run the floor's check-must-fail-first guard for real")
     config.addinivalue_line("markers", "enrollment_gate: `next` refuses work until a human is enrolled, for real")
+    config.addinivalue_line("markers", "reviewer_runs: `new review` needs a recorded run of the reviewer, for real")
+    config.addinivalue_line("markers", "security_checks: the floor requires the tier's security commands, for real")
 
 
 @pytest.fixture(autouse=True)
 def _hermetic(monkeypatch, tmp_path_factory, request):
-    from nu_sdlc import cli, floor, human
+    from nu_sdlc import cli, floor, human, reviews
     if request.node.get_closest_marker("enrollment_gate") is None:
         # most tests hand out work in a repository nobody enrolled in; the gate has its own tests
         monkeypatch.setattr(cli, "no_human_yet", lambda root: None)
@@ -39,6 +41,12 @@ def _hermetic(monkeypatch, tmp_path_factory, request):
     if request.node.get_closest_marker("fail_first") is None:
         # most stories here verify with `shell true`, which passes on any commit; the guard has its own tests
         monkeypatch.setattr(floor, "passing_without_change", lambda *a, **k: [])
+    if request.node.get_closest_marker("reviewer_runs") is None:
+        # most tests record a review with no Agent tool run behind it; the check has its own tests
+        monkeypatch.setattr(reviews, "_run_problem", lambda *a, **k: None)
+    if request.node.get_closest_marker("security_checks") is None:
+        # most test repos have no sast or deps command; the requirement has its own tests
+        monkeypatch.setattr(floor, "missing_security_checks", lambda *a, **k: [])
     monkeypatch.delenv("NU_SDLC_STATE", raising=False)
     monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)   # the guard's commit check reads it
     monkeypatch.delenv("NU_SDLC_EVAL_PASSPHRASE", raising=False)
@@ -146,6 +154,13 @@ def repo(tmp_path, git, request):
 
 # ---------- reviews as the CLI records them (reviews.py) ----------
 
+def reviewer_run(root, aid, agent="nu-code-reviewer", run="toolu_test"):
+    """What the Agent tool hook logs when `agent` is started with `aid` in its prompt (_hooks/agent_run.py)."""
+    from nu_sdlc import memory
+    from nu_sdlc._hooks.agent_run import STAGE
+    memory.log_event(root, STAGE, "nu-sdlc", aid, "info", note=f"agent-run {agent} run={run}")
+
+
 def code_review(root, sid, *, agent="nu-backend-engineer", reviewer="nu-code-reviewer", body=None,
                 verdict=None):
     """The Stage 11 code review a test needs for Done: Stage 10 work on record (the author's seat),
@@ -159,6 +174,7 @@ def code_review(root, sid, *, agent="nu-backend-engineer", reviewer="nu-code-rev
         named = sorted(p for p in found or () if not release.is_release_path(p, usable)) or sorted(found or ())
         body = f"No findings.\n\nChecked: {', '.join(named) if named else 'the story'}\n"
     reviews.request(root, sid, "code", "nu-qa-reviewer")
+    reviewer_run(root, sid, reviewer)
     return reviews.record(root, "Code review", kind="code", story=sid, reviewer=reviewer, body=body,
                           verdict=verdict)
 
@@ -169,6 +185,7 @@ def security_review(root, aid, *, text="No findings.\n\nChecked: the story\n"):
     findings = artifacts.state_root(root) / f"threat-model-{aid}.md"   # inside the repo, never a dirty path
     findings.write_text(text)
     reviews.request(root, aid, "security", "nu-architect")
+    reviewer_run(root, aid, "nu-security-architect")
     epic = artifacts.find(root, aid).kind == "epic"
     return reviews.record(root, "Threat model", kind="security", story=None if epic else aid,
                           epic=aid if epic else None, reviewer="nu-security-architect", findings_file=str(findings))

@@ -1,0 +1,61 @@
+name: evals
+
+# Live evals spend money: started by hand only, never on push or pull request.
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: "Tier to run (smoke or full)"
+        default: smoke
+        type: choice
+        options: [smoke, full]
+      repeat:
+        description: "Runs of each case"
+        default: "3"
+        required: true
+      budget_usd:
+        description: "No run is launched once the runs so far cost this much (USD)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      TIER: ${{ inputs.tier }}
+      REPEAT: ${{ inputs.repeat }}
+      BUDGET_USD: ${{ inputs.budget_usd }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Install
+        run: |
+          test -n "$ANTHROPIC_API_KEY" || { echo "the ANTHROPIC_API_KEY secret is not set"; exit 1; }
+          python -m pip install -e .
+          npm install -g @anthropic-ai/claude-code
+          git config --global user.name eval
+          git config --global user.email eval@example.com
+      - name: Run
+        id: run
+        continue-on-error: true
+        run: python evals/run.py --tier "$TIER" --repeat "$REPEAT" --budget-usd "$BUDGET_USD"
+      - name: Gate
+        run: |
+          summary="$(ls -d evals/.results/*/ | sort | tail -n 1)summary.json"
+          python evals/run.py --gate "$summary" --min-pass 1.0 --cases "$TIER" --commit "$GITHUB_SHA"
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: eval-results
+          path: evals/.results/
+          if-no-files-found: warn

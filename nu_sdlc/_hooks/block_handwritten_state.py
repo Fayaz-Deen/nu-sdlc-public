@@ -159,6 +159,11 @@ _REPLY_COUNT = re.compile(
     r"\bpython[\d.]*\s[^;&|\n]*(?:nu_sdlc\._hooks\.human_turn\b|_hooks/human_turn\.py)"
     r"|\bpython[\d.]*\b[\s\S]*\bhuman_turn(?:\.main)?\s*\("
 )
+# the same for the run hook: the record of an agent's run is the Agent tool hook's alone
+_RUN_RECORD = re.compile(
+    r"\bpython[\d.]*\s[^;&|\n]*(?:nu_sdlc\._hooks\.agent_run\b|_hooks/agent_run\.py)"
+    r"|\bpython[\d.]*\b[\s\S]*\bagent_run\.main\s*\("
+)
 # a nu-sdlc CLI call in a command that also sets or clears the session marker or moves the human store
 _SESSION_MARKER = re.compile(r"\b(?:NU_SDLC_HUMAN_STORE|CLAUDECODE)\b")
 _ANY_CLI_CALL = re.compile(r"python[\d.]*\s+(?:-\w+\s+)*-m\s+nu_sdlc\b|(?<![\w/.-])nu-sdlc\s+[a-z]")   # also after `VAR=x`
@@ -432,6 +437,8 @@ R_SHADOW = ("A file named nu_sdlc/, nu_sdlc.py, sitecustomize.py, usercustomize.
             "path). The nu-sdlc code lives in the nu-sdlc checkout; change it there.")
 R_REPLY_COUNT = ("The count of the human's replies is written by the Claude Code reply hook only. An agent does "
                  "not count a reply for the human: show the read-back and wait for the human's own yes.")
+R_RUN_RECORD = ("The record of an agent's run is written by the Claude Code Agent tool hook only. Start the "
+                "agent with the Agent tool; its review then counts.")
 R_SELF_MODIFY = ("An agent may not modify its own hooks, agent definitions, skills or MCP servers "
                  "(.claude/settings*.json, .claude/agents/, .claude/skills/, .claude/hooks/, the installed "
                  ".claude/architecture-principles/, .mcp.json, an installed nu_sdlc), nor git's own .git/config and .git/hooks/. Change them in the nu-sdlc "
@@ -718,6 +725,8 @@ def _decide_bash(cmd: str, cwd: str = "") -> tuple[int, str]:
         return 2, R_HUMAN_ONLY
     if _REPLY_COUNT.search(cmd):
         return 2, R_REPLY_COUNT
+    if _RUN_RECORD.search(cmd):
+        return 2, R_RUN_RECORD
     if _SESSION_MARKER.search(cmd) and _ANY_CLI_CALL.search(cmd):
         return 2, R_SESSION_MARKER
     if _DESTRUCTIVE.search(cmd):

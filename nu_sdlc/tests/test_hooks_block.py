@@ -800,7 +800,7 @@ def test_the_upgrade_does_not_widen_a_users_own_hook(tmp_path):
     hooks.install(tmp_path)
     groups = json.loads(path.read_text())["hooks"]["PreToolUse"]
     assert [(g["matcher"], [x["command"] for x in g["hooks"]]) for g in groups] == [
-        (old, ["echo mine"]), (new, [hooks._PRE_TOOL_USE_CMD])]
+        (old, ["echo mine"]), (new, [hooks._PRE_TOOL_USE_CMD]), ("Agent|Task", [hooks._AGENT_RUN_CMD])]
     before = path.read_text()
     assert hooks.install(tmp_path)[1] is False and path.read_text() == before   # a second merge changes nothing
 

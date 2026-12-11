@@ -126,6 +126,16 @@ def test_partial_line_from_a_crash_is_reported_not_a_violation(repo):
     assert memory.read_events(repo)[-1]["note"] == "after the crash"
 
 
+def test_gate_names_a_torn_ledger_line(repo, capsys):
+    from nu_sdlc import cli
+    _log(repo)
+    with _ledger(repo).open("ab") as f:
+        f.write(b'{"ts": "2026-01-01T00:00:00Z", "sta')
+    memory.log_event(repo, "10-implementation", "nu-developer", "", "info", note="after the crash")
+    cli.main(["--root", str(repo), "gate"])
+    assert "is not an event (a torn write)" in capsys.readouterr().out
+
+
 def test_legacy_ledger_without_links_stays_readable_and_chains_after(repo):
     legacy = b"".join(json.dumps({"ts": "2026-01-01T00:00:00Z", "stage": "s", "agent": "a", "outcome": "ok",
                                   "note": f"old {i}"}).encode() + b"\n" for i in range(3))

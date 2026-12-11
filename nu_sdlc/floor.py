@@ -20,7 +20,10 @@
   5. logs the measured paths the story's Blast-Radius does not cover (`undeclared: ...`), and fails
      on a late overlap: a running story whose branch started first changes the same paths, or a
      merged one this branch is not rebased on.
-  6. logs the result with the commit id.
+  6. requires the security commands (`sast`, `deps`) config `security_checks` names for the story's
+     tier: an absent one fails the floor, a null one is off (human). A failed test command runs once
+     more; a pass then is `flaky`, which raises an autonomous story to async-review.
+  7. logs the result with the commit id.
 
 The diff of steps 2 to 4 starts at the merge base of the base branch and the story's commit, the
 point gitio.measure measures from, so after a rebase other stories' merged work is not counted.
@@ -91,7 +94,17 @@ def skip_marker(lines: list[str]) -> str | None:
     return None
 
 
+def _run_one(root: Path, cmd: str, timeout: int) -> tuple[bool, list[str]]:
+    try:
+        proc = subprocess.run(cmd, shell=True, cwd=root, capture_output=True, text=True, timeout=timeout)
+        return proc.returncode == 0, (proc.stdout + proc.stderr).strip().splitlines()[-3:]
+    except subprocess.TimeoutExpired:
+        return False, [f"timeout after {timeout}s"]
+
+
 def _run_checks(root: Path, commands: dict[str, Any], timeout: int) -> list[dict[str, Any]]:
+    """One row per profile command. A failed test command runs once more: a pass the second time is
+    `flaky`, which does not fail the floor but raises the story's tier (`run`), and is never `pass`."""
     rows: list[dict[str, Any]] = []
     for name in profile.COMMANDS:
         if name not in commands:
@@ -101,14 +114,34 @@ def _run_checks(root: Path, commands: dict[str, Any], timeout: int) -> list[dict
         if cmd is None:
             rows.append({"check": name, "state": "off (human)"})
             continue
-        try:
-            proc = subprocess.run(cmd, shell=True, cwd=root, capture_output=True, text=True, timeout=timeout)
-            ok = proc.returncode == 0
-            tail = (proc.stdout + proc.stderr).strip().splitlines()[-3:]
-        except subprocess.TimeoutExpired:
-            ok, tail = False, [f"timeout after {timeout}s"]
-        rows.append({"check": name, "state": "pass" if ok else "fail", "cmd": cmd, "tail": [] if ok else tail})
+        ok, tail = _run_one(root, cmd, timeout)
+        state = "pass" if ok else "fail"
+        if not ok and name == "test" and _run_one(root, cmd, timeout)[0]:
+            state = "flaky"
+        rows.append({"check": name, "state": state, "cmd": cmd, "tail": [] if ok else tail})
     return rows
+
+
+def missing_security_checks(cfg: dict[str, Any], commands: dict[str, Any], story_tier: str) -> list[str]:
+    """The security commands config `security_checks` requires at the story's tier that the profile does
+    not have. An absent command is not a pass; a human sets it, or sets it to null to switch it off."""
+    sc = cfg.get("security_checks") or {}
+    if tier.ORDER.get(story_tier, 0) < tier.ORDER.get(sc.get("from_tier") or "hard-gate", 2):
+        return []
+    return [f"no {name} command; a {story_tier} story needs one: a human sets `commands.{name}` in the "
+            f"profile to a command, or to null to switch the check off"
+            for name in sc.get("commands") or [] if name not in commands]
+
+
+def _raise_tier(root: Path, story: artifacts.Artifact, to: str, default_tier: str, why: str) -> None:
+    """Raises the story to `to` when it is below it; a tier is never lowered. Logs `why` either way."""
+    current = story.tier or default_tier
+    raised = tier.ORDER.get(current, 0) < tier.ORDER[to]
+    if raised:
+        artifacts.set_tier(root, story.id, to)
+        tier.record(root, story.id, to)
+        index.write(root)
+    memory.log_event(root, STAGE, AGENT, story.id, "info", note=(f"tier={to}: " if raised else "") + why)
 
 
 def _scripts(text: str | None) -> Any:
@@ -323,6 +356,12 @@ def run(root: Path, story_id: str, *, clean: bool | None = None) -> dict[str, An
                         paths=not_quick)
     if sensitive:
         _raise_for_sensitive(root, story, sensitive, cfg["tier_default"])
+    flaky = [c["check"] for c in checks if c["state"] == "flaky"]
+    if flaky:
+        _raise_tier(root, story, "async-review", cfg["tier_default"],
+                    "flaky: " + ", ".join(flaky) + " failed, then passed on a second run")
+    story_tier = artifacts.find(root, story_id).tier or cfg["tier_default"]    # after any raise above
+    reasons += missing_security_checks(cfg, prof["commands"], story_tier)
     ok = not reasons
     man = evidence.manifest(root, kind="floor", story=story_id, commit=commit, base=fork or base,
                             commands=prof["commands"], changed=changed_paths, result="ok" if ok else "fail",

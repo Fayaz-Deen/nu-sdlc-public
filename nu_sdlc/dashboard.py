@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import artifacts, decisions, human, loop, memory, reviews, stale, status
+from . import artifacts, decisions, human, loop, memory, reviews, stale, status, usage
 
 ENGAGEMENT_STAGES = ("01-clarify", "02-brd", "03-prd", "04-frd", "05-architecture", "06-tickets")
 TICKET_STAGES = ("07-design", "08-dependencies", "09-planning", "10-implementation", "11-verification", "12-release")
@@ -68,7 +68,11 @@ def collect(root: Path) -> dict:
             "reviews": [{"id": r.id, "kind": r.fields.get("Kind", "code"), "about": status._subject(r),
                          "verdict": r.fields.get("Verdict", "-")} for r in artifacts.load_all(root, "review")],
             "recent": events[-RECENT:][::-1],
+            "usage": usage.summary(root, done={r["id"] for r in rows if r["status"] == "Done"}),
         }
+        if usage.total_exhausted(artifacts.load_config(root), model["usage"]["spend"]):
+            attention.append({"kind": "budget", "id": "", "text": f"recorded spend {model['usage']['spend']['usd']} USD "
+                              "reached budget.usd_total: `next` stops", "about": "", "options": []})
     return model
 
 
@@ -157,6 +161,19 @@ def render(m: dict, refresh: int | None = None) -> str:
     p += [f"<tr><td>{_e(r['id'])}</td><td>{_e(r['kind'])}</td><td>{_e(r['about'])}</td><td>{_e(r['verdict'])}</td></tr>"
           for r in m["reviews"]]
     p.append("</table>" + ("" if m["reviews"] else '<p class="muted">No review yet.</p>') + "</section>")
+
+    u = m["usage"]
+    lim = u["limits"]
+    p.append(f"<section><h2>Model usage (as reported)</h2><p>spend {_e(u['spend']['usd'])} USD"
+             f" · limit {_e(lim['usd_total'] if lim['usd_total'] is not None else 'none')}"
+             f" · per story {_e(lim['usd_per_story'] if lim['usd_per_story'] is not None else 'none')}"
+             f" · runs with no cost on record {_e(u['spend']['unknown_cost_runs'])}"
+             f" · cost per Done story {_e(u['cost_per_done_story'] if u['cost_per_done_story'] is not None else 'unknown')}</p>"
+             f'<p class="muted">{_e(u["trust"])}</p>'
+             "<table><tr><th>Model</th><th>Runs</th><th>Tokens in</th><th>Tokens out</th><th>USD</th><th>No cost</th></tr>")
+    p += [f"<tr><td>{_e(k)}</td><td>{_e(g['runs'])}</td><td>{_e(g['tokens_in'])}</td><td>{_e(g['tokens_out'])}</td>"
+          f"<td>{_e(g['usd'])}</td><td>{_e(g['unknown_cost_runs'])}</td></tr>" for k, g in u["by_model"].items()]
+    p.append("</table></section>")
 
     p.append(f"<section><h2>Recent activity (last {RECENT})</h2><table>"
              "<tr><th>Time</th><th>Stage</th><th>Agent</th><th>Item</th><th>Outcome</th><th>Note</th></tr>")

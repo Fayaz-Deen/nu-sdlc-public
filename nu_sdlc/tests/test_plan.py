@@ -307,7 +307,7 @@ def _registry_names(reg):
     for lst in reg["specialist_routing"].values():
         names |= {x.split(" ")[0] for x in lst}
     for t in reg["triggers"].values():
-        names |= {v for k, v in t.items() if k != "max_retries"}
+        names |= {v for k, v in t.items() if k not in ("max_retries", "escalate_model")}
     for w in reg["workflows"].values():
         names |= {w["agent"], *w["specialists"]}
     for agents in reg["seats"].values():

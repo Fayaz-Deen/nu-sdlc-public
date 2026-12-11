@@ -146,6 +146,8 @@ def run_again(root, s, old, new):
     ([("it works", "shell true")], "**Verify:** shell true", "**Verify:** shell true && true", True),       # strengthened
     ([("one", "shell true"), ("two", "shell true")],
      "- **AC2:** two\n  - **Verify:** shell true\n", "", True),                                            # removed
+    ([("totals include tax", "shell true")], "**AC1:** totals include tax",
+     "**AC1:** totals may include tax", True),                                                             # reworded, same check
     ([("one", "shell true")], "  - **Verified:** ",
      "  - **Verified:** ", False),                                                                         # unchanged rerun
 ])
@@ -374,7 +376,7 @@ def test_install_replaces_the_command_that_ran_from_the_shells_folder():
         {"type": "command", "timeout": 20, "command": hooks._OLD_PRE_TOOL_USE_CMDS[-1]}]}]}}
     merged, changed = hooks.merge(old)
     cmds = [x["command"] for g in merged["hooks"]["PreToolUse"] for x in g["hooks"]]
-    assert changed and cmds == [hooks._PRE_TOOL_USE_CMD]
+    assert changed and cmds == [hooks._PRE_TOOL_USE_CMD, hooks._AGENT_RUN_CMD]
 
 
 def test_an_error_inside_the_merge_check_refuses_the_merge(repo, monkeypatch):

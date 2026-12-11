@@ -114,14 +114,18 @@ def _guard_changed_checks(root: Path, story: Artifact, now: dict[str, str], now_
     `shell true` is both), so a human looks at it: one human-only decision, which holds Done until it is
     resolved. A new criterion, a reorder or a renumbering is no change. Policy: README "Verify lines"."""
     before = recorded_runs(root).get(story.id)
-    if before is None or before[2] is None or before[2] == now_hash:
+    if before is None or before[2] is None:
         return
     old = before[3]
+    # the Verify lines alone miss a reworded criterion whose check stayed the same; the map, keyed by the
+    # criterion's text, sees it as the old text gone
+    if before[2] == now_hash and (old is None or old == now):
+        return
     if old is None:                                  # an older run with no map: any change counts
         shown = ["the Verify lines (an older run kept no list of them)"]
     else:
         by_key = {_h8(ac.text.strip()): ac for ac in story.acs}
-        shown = [f"a criterion removed ({k})" for k in sorted(set(old) - set(now))]
+        shown = [f"a criterion removed or reworded ({k})" for k in sorted(set(old) - set(now))]
         shown += [f"AC{by_key[k].n}: {by_key[k].verify}" for k in sorted(set(old) & set(now)) if old[k] != now[k]]
     if not shown:
         return

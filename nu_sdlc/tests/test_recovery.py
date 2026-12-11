@@ -76,7 +76,8 @@ def test_the_last_retry_is_preceded_by_a_reassess(root, stage, reassess, last):
         assert before["action"] == "retry" and before["agent"] == "nu-developer" and before["attempt"] == attempt
     final = loop.route_failure(root, stage, s.id)
     assert final == {"action": "reassess", "stage": stage, "story": s.id, "agent": reassess,
-                     "then": "nu-developer", "attempt": last, "max_retries": last, "status": "Draft"}
+                     "then": "nu-developer", "attempt": last, "max_retries": last, "status": "Draft",
+                     "model": "opus"}     # the last retry runs on the trigger's escalate_model
     assert loop.route_failure(root, stage, s.id)["action"] == "exhausted"
     assert [e["outcome"] for e in memory.read_events(root, stage=stage, artifact_id=s.id)] == ["fail"] * (last + 1) + ["deferred"]
 

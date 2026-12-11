@@ -64,7 +64,7 @@ from . import decisions, gitio, memory, release
 from .artifacts import _SIGNOFF, CLOSED, Artifact, find, load_all, load_config, new_artifact
 from .findings import (BLOCKING, DESIGN, KINDS, NO_FINDINGS, NONE, SEVERITIES, Row, findings_sha256,  # noqa: F401
                        parse, read_findings_file, section, workspace_root)
-from .review_facts import (AGENT, _all_reviews, _ancestor, _cfg, _file_sha, _files, _found, _git,
+from .review_facts import (AGENT, _all_reviews, _ancestor, _cfg, _file_sha, _files, _found, _git, _mine,
                            _in_git, _once, _seat_table, _seats, _usable, authors, own_commits,
                            patch_ids, reaches, requests,
                            stage10_agents, subject_tip)  # noqa: F401  (stage10_agents: callers import it from here)
@@ -148,6 +148,22 @@ def _reviewer_problem(root: Path, reviewer: str, kind: str, by_seat: dict[str, l
         return (f"the reviewer {reviewer} sits in {seat}, a seat that did Stage 10 work on {sid} "
                 f"({', '.join(by_seat[seat])}); a reviewer of another seat records it")
     return None
+
+
+def _run_problem(root: Path, reviewer: str, subj: Artifact, kind: str, rid: str, cache: dict) -> str | None:
+    """Config `reviewer_runs`: the Agent tool hook recorded a run of `reviewer` on the subject after the
+    request `rid`. Ledger order, not time: two events in one second keep their order. Stage 10 work by
+    the reviewer stays refused by the seat rule."""
+    from ._hooks.agent_run import NOTE, STAGE
+    if not _cfg(root, cache).get("reviewer_runs"):
+        return None
+    mine = [e for e in _mine(root, cache) if e["artifact_id"] == subj.id]
+    at = next((i for i, e in enumerate(mine) if f" id={rid} " in e["note"] and e["note"].startswith("review requested")), None)
+    after = mine[at + 1:] if at is not None else []
+    if any(e["stage"] == STAGE and (m := NOTE.match(e["note"])) and m["agent"] == reviewer for e in after):
+        return None
+    return (f"no recorded run of {reviewer} on {subj.id} after the review request {rid}: start {reviewer} with the "
+            f"Agent tool, naming {subj.id} in its prompt, and let it record the {kind} review itself")
 
 
 # ---------- validated, accepted or rejected ----------
@@ -754,6 +770,8 @@ def record(root: Path, title: str, *, kind: str = "code", story: str | None = No
     ctx = _Ctx(root, subj, cache)
     problems = [ctx.author_problem] if kind == "code" and ctx.author_problem else []
     if (why := _reviewer_problem(root, reviewer, kind, ctx.by_seat, subj.id, cache)):
+        problems.append(why)
+    elif (why := _run_problem(root, reviewer, subj, kind, rid, cache)):
         problems.append(why)
     if author is not None:
         seat_key = _seats()[1]

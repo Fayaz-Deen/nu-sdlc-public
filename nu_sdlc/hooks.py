@@ -23,6 +23,9 @@ way, so the two can't drift.
                 fallback: a protected action (push, merge, commit, sign-off,
                 state or agent-config write, non-read MCP tool) is blocked,
                 anything else allowed. Fails closed, not wedged.
+  PreToolUse    (Agent|Task) runs nu_sdlc._hooks.agent_run: one `agent-run` event per
+                story or epic id the prompt names, so `nu-sdlc new review` can tell the
+                reviewer agent was started. Never blocks.
   UserPromptSubmit, and PostToolUse on AskUserQuestion, run
                 nu_sdlc._hooks.human_turn: one reply of the human is counted, so
                 `nu-sdlc interview confirm` can tell that the human spoke after the
@@ -92,6 +95,9 @@ _LEGACY_MATCHERS = {"PreToolUse": ("Bash|Edit|Write|MultiEdit",)}
 # counts a reply of the human for `nu-sdlc interview confirm`; reads CLAUDE_PROJECT_DIR itself, prints nothing
 _HUMAN_TURN_CMD = "python3 -m nu_sdlc._hooks.human_turn >/dev/null 2>&1 || true"
 
+# records an Agent tool call's run for the review check; reads CLAUDE_PROJECT_DIR itself, prints nothing
+_AGENT_RUN_CMD = "python3 -m nu_sdlc._hooks.agent_run >/dev/null 2>&1 || true"
+
 _ROOT = '--root "${CLAUDE_PROJECT_DIR:-.}"'   # hooks run in the *current* cwd, which an agent may have changed
 
 HOOKS: dict[str, list[dict]] = {
@@ -108,6 +114,8 @@ HOOKS: dict[str, list[dict]] = {
     "PreToolUse": [
         {"matcher": _GUARD_MATCHER,
          "hooks": [{"type": "command", "timeout": 20, "command": _PRE_TOOL_USE_CMD}]},
+        {"matcher": "Agent|Task",
+         "hooks": [{"type": "command", "timeout": 10, "command": _AGENT_RUN_CMD}]},
     ],
     "UserPromptSubmit": [
         {"hooks": [{"type": "command", "timeout": 10, "command": _HUMAN_TURN_CMD}]},

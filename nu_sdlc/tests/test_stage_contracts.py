@@ -524,6 +524,8 @@ def test_registry_check_passes_on_this_checkout(checkout):
     (lambda r: r["triggers"].pop("01-clarify"), "stage 01-clarify has no trigger"),
     (lambda r: r["triggers"]["10-implementation"].update(max_retries=50), "max_retries 50"),
     (lambda r: r["triggers"]["09-planning"].update(reassess="nu-tech-lead"), "needs max_retries 2 or more"),
+    (lambda r: r["triggers"]["10-implementation"].update(escalate_model="Opus 5!"), "escalate_model 'Opus 5!'"),
+    (lambda r: r["triggers"]["10-implementation"].update(escalate_model=3), "escalate_model 3"),
     (lambda r: r["seats"]["QA"].append("nu-developer"), "nu-developer sits in 2 seats"),
     (lambda r: r["seats"]["QA"].remove("nu-code-reviewer"), "nu-code-reviewer sits in 0 seats"),
     (lambda r: r["stages"][7].pop("contract"), "stage 07-design has no contract"),

@@ -204,6 +204,8 @@ or a specialist's output fails the stage's contract, run **`nu-sdlc route <stage
 `insufficient-evidence`, `authorization`), and do what it says: `retry` → re-invoke the named agent
 (the category may name another than the stage's usual one) once more for this stage; `reassess` → start the route's `agent` to diagnose (it reads, changes nothing and reports
 the cause), then re-invoke the route's `then` with those findings: it is not an extra attempt;
+when the route names a `model` (the last retry of a stage whose trigger has `escalate_model`), start
+the retrying agent with that model in the Agent tool's `model`;
 `exhausted` → the story is now Blocked with a deferred decision; go back to `nu-sdlc next`. When a
 human answers that decision with "abandon the story", a human runs the transition to `Abandoned`;
 no agent does. Never retry on your own count — `route` holds the count and the bound.
