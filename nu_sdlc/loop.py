@@ -471,6 +471,18 @@ def _hand_out(root: Path, story_ids: list[str]) -> None:
         memory.log_event(root, "loop", _ROUTE_AGENT, sid, "info", note=_HANDED_OUT)
 
 
+def _log_reclaims(root: Path, dead: dict[str, Any], work: list[dict[str, Any]], claimant: str) -> None:
+    """One `info` event per story taken over from an expired lease of another claimant, so the
+    history shows the resumption and who held the story before."""
+    for w in work:
+        old = dead.get(w["story"])
+        holder = old.get("claimant") if isinstance(old, dict) else None
+        if old is not None and holder != claimant:
+            memory.log_event(root, "loop", _ROUTE_AGENT, w["story"], "info",
+                             note=f"reclaimed from {holder} (lease expired {old.get('expires')}) by {claimant}, "
+                                  f"resumes at {w.get('resume_at')}")
+
+
 def next_story(root: Path) -> tuple[int, dict[str, Any]]:
     """See module docstring for the contract."""
     _require_state(root)
@@ -519,8 +531,10 @@ def next_stories(root: Path, n: int, claimant: str) -> tuple[int, dict[str, Any]
         if not work:
             return stop
         work = _one_group(root, f, work, set(live) - set(others), n)
+        dead = claims.expired(root)
         leases = claims.add(root, [w["story"] for w in work], claimant)
     _hand_out(root, _fresh(f, work))
+    _log_reclaims(root, dead, work, claimant)
     return EXIT_WORK, {"action": "work", "claimant": claimant,
                        "stories": [{**w, "claim_expires": leases[w["story"]]["expires"]} for w in work]}
 

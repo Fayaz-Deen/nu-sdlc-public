@@ -103,6 +103,8 @@ nu-sdlc new story "<title>" --epic <EP-id> --tier async-review \
   record is its own story, opened with `--tier hard-gate`, so that its tier does not hold the rest.
 - The CLI refuses `--tier autonomous` under a quick epic, and a fourth story.
 - `manual` as a `--verify` only when no command can decide the criterion.
+- A `shell` check fails on the code as it is today: the verify floor runs it on the story's start
+  commit, and one that already passes there raises the story to hard-gate.
 - A question the human did not answer is deferred on the story when it is about one story:
   `nu-sdlc decision defer <US-id> "<question>" --option ... --option ...`. It is deferred on the
   epic when it is about the whole request: `nu-sdlc decision defer <EP-id> ...`. An open decision

@@ -415,6 +415,31 @@ and checks.
   returned; it refuses a claim another claimant holds.
 - Nobody pushes. Pushing and opening a pull request stay a human's acts.
 
+### Unattended supervisor — `scripts/run.sh`
+
+`scripts/run.sh` runs the loop without a person at the keyboard. It asks
+`nu-sdlc next --parallel N --claimant <run-id>` for work and starts one headless session per
+hand-out: `claude -p "/nu-sdlc run <story ids>" --permission-mode acceptEdits --output-format
+stream-json --verbose`, with a new session id each time. It stops when `next` exits 3 (awaiting a
+human, including "no human is enrolled"), 4 (all done), 5 (paused) or fails. On exit 6 (all
+claimed) it waits and asks again. It keeps the NU-AURA supervisor's safety parts: one supervisor per
+repo (pid lock), a stop file, a back-off and a stop after 5 runs in a row that die within 2 minutes,
+a fallback model when the default model hits its usage limit, and a bounded sleep when both are
+refused. `NU_SDLC_MAX_RUNS` (default 40) bounds the sessions.
+
+```bash
+nohup bash ~/nu-sdlc/scripts/run.sh > /dev/null 2>&1 &   # start, in the product repo, after you enrolled
+touch nu-sdlc/.ledger/supervisor/stop                      # stop (or `nu-sdlc pause`)
+tail -f nu-sdlc/.ledger/supervisor/supervisor.log          # one line per launch and exit
+```
+
+Settings are environment variables listed at the top of the script (`NU_SDLC_PARALLEL`,
+`NU_SDLC_RUN_ID`, `NU_SDLC_PERMISSION_MODE`, `NU_SDLC_FALLBACK_MODEL`, ...). `bypassPermissions` is
+used only when you set `NU_SDLC_PERMISSION_MODE` yourself. The logs and the stop file sit in
+`nu-sdlc/.ledger/supervisor/`, which git ignores and agents cannot write. **Supervised mode only:**
+until the trust boundary below runs the CLI as its own OS user, start it yourself and watch it; it
+does not make an unattended run safe on its own.
+
 ### Memory — the event ledger
 
 Every stage logs itself. The ledger is append-only JSONL at `nu-sdlc/.ledger/events.jsonl`; a
@@ -622,6 +647,15 @@ until the next run. A changed or removed criterion after a recorded run opens on
 Verify lines changed after a recorded verify run") that only a human answers, with
 `nu-sdlc decision resolve`, and Done waits for it: a corrected check cannot be told from a weakened one (`shell false`
 to `shell true` is both). A new criterion, a reorder or a renumbering opens nothing.
+
+A check must fail first. `nu-sdlc verify floor` runs every `shell` Verify line again in a clean
+worktree of the story's start commit; a line that already passes there (`shell true`, a whole suite that
+was green before, a test weakened to pass) does not show the change works, and the story is raised to
+hard-gate, so a human signs it off. The floor's test guard also raises the tier when a changed test file
+holds fewer assertions or fewer test cases than at the start. Both are counts and commands, not
+meaning: an assertion rewritten to a weaker one of the same count is caught only when the check that
+covers it passes on the start commit. A check that cannot run in the clean worktree (a tool or an ignored
+file it needs is missing there) counts as failing there.
 
 ### Trust boundary
 

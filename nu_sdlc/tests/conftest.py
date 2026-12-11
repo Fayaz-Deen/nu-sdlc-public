@@ -23,10 +23,22 @@ def _no_terminal():
     raise OSError("no terminal in a test")
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "fail_first: run the floor's check-must-fail-first guard for real")
+    config.addinivalue_line("markers", "enrollment_gate: `next` refuses work until a human is enrolled, for real")
+
+
 @pytest.fixture(autouse=True)
-def _hermetic(monkeypatch, tmp_path_factory):
-    from nu_sdlc import human
+def _hermetic(monkeypatch, tmp_path_factory, request):
+    from nu_sdlc import cli, floor, human
+    if request.node.get_closest_marker("enrollment_gate") is None:
+        # most tests hand out work in a repository nobody enrolled in; the gate has its own tests
+        monkeypatch.setattr(cli, "no_human_yet", lambda root: None)
     monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.delenv("NU_SDLC_ASSETS", raising=False)       # the host's global install points elsewhere
+    if request.node.get_closest_marker("fail_first") is None:
+        # most stories here verify with `shell true`, which passes on any commit; the guard has its own tests
+        monkeypatch.setattr(floor, "passing_without_change", lambda *a, **k: [])
     monkeypatch.delenv("NU_SDLC_STATE", raising=False)
     monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)   # the guard's commit check reads it
     monkeypatch.delenv("NU_SDLC_EVAL_PASSPHRASE", raising=False)

@@ -4,7 +4,9 @@
 <state_root>/.ledger/claims.json: story id -> claimant and expiry. A claimed
 story is not handed out again by `next --parallel` to another claimant until the lease expires or
 `nu-sdlc release-claim <US-id> --claimant <name>` runs. The lease is `claim_ttl_minutes` in
-config.json, 2 hours by default, so a crashed worker frees its story on its own.
+config.json, 2 hours by default, so a crashed worker frees its story on its own. Each
+`nu-sdlc log` event on the story that does not end a stage (started, deferred, info) renews the lease
+for a full TTL (the heartbeat), so a long stage keeps its claim while its run is alive.
 
 The merge lock is a lease file too (.ledger/merge-lock.json), because the
 integrator holds it across several CLI calls and an flock ends with the
@@ -81,13 +83,39 @@ def add(root: Path, story_ids: list[str], claimant: str, now: float | None = Non
     """Claims the stories for `claimant` and drops expired leases. The caller holds `locked(root)`
     when it chose the stories from a read of the claims (as `loop.next_stories` does)."""
     now = time.time() if now is None else now
-    raw = load_config(root).get("claim_ttl_minutes", DEFAULT_CLAIM_TTL_MINUTES)
-    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:   # 0 or less would free the story at once
-        raise SystemExit(f"claim_ttl_minutes in config.json must be a whole number of minutes, 1 or more; found {raw!r}")
-    ttl = raw
+    ttl = _ttl_minutes(root)
     new = {i: {"claimant": claimant, "claimed": _ts(now), "expires": _ts(now + ttl * 60)} for i in story_ids}
     _write(_path(root), {**active(root), **new})
     return new
+
+
+def _ttl_minutes(root: Path) -> int:
+    raw = load_config(root).get("claim_ttl_minutes", DEFAULT_CLAIM_TTL_MINUTES)
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:   # 0 or less would free the story at once
+        raise SystemExit(f"claim_ttl_minutes in config.json must be a whole number of minutes, 1 or more; found {raw!r}")
+    return raw
+
+
+def expired(root: Path, now: float | None = None) -> dict[str, Any]:
+    """The leases still in the file that have run out, by story id: the claims a dead run left.
+    A read; `next --parallel` reads them under `locked(root)` before `add` drops them."""
+    now = time.time() if now is None else now
+    data = _read(_path(root))
+    return {k: v for k, v in data.items() if not _live(v, now)} if isinstance(data, dict) else {}
+
+
+def renew(root: Path, story_id: str, now: float | None = None) -> Lease | None:
+    """The heartbeat: a live lease on the story gets a full TTL again from `now`, same claimant.
+    None, and no write, when nobody holds a live claim on the story (an expired lease stays expired:
+    a dead run's late event must not take the story back from whoever reclaimed it)."""
+    now = time.time() if now is None else now
+    with locked(root):
+        held = active(root, now)
+        if story_id not in held:
+            return None
+        lease = {**held[story_id], "expires": _ts(now + _ttl_minutes(root) * 60)}
+        _write(_path(root), {**held, story_id: lease})
+        return lease
 
 
 def release(root: Path, story_id: str, claimant: str | None) -> bool:

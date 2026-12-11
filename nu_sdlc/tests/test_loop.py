@@ -651,3 +651,27 @@ def test_an_info_event_does_not_use_up_a_retry(root, epic):
 def test_the_log_command_accepts_info(root, epic):
     s = story(root, epic)
     assert cli.main(["--root", str(root), "log", "10-implementation", "nu-developer", s.id, "info", "--note", "x"]) == 0
+
+
+# ---------- no work before a human is enrolled (audit X7) ----------
+
+@pytest.mark.enrollment_gate
+def test_next_gives_no_work_until_a_human_is_enrolled(root, epic, capsys):
+    story(root, epic, "S")
+    assert cli.main(["--root", str(root), "next"]) == 3
+    assert "no human is enrolled" in capsys.readouterr().out
+    assert cli.main(["--root", str(root), "next", "--parallel", "2", "--claimant", "c"]) == 3
+
+
+@pytest.mark.enrollment_gate
+def test_next_gives_work_once_a_human_is_enrolled(root, epic, as_human, capsys):
+    story(root, epic, "S")
+    assert cli.main(["--root", str(root), "next"]) == 0
+
+
+@pytest.mark.enrollment_gate
+def test_a_repository_from_before_the_key_hands_out_work_as_before(root, epic):
+    cfg = root / "nu-sdlc" / "config.json"
+    cfg.write_text(json.dumps({k: v for k, v in json.loads(cfg.read_text()).items() if k != "human_before_work"}))
+    story(root, epic, "S")
+    assert cli.main(["--root", str(root), "next"]) == 0

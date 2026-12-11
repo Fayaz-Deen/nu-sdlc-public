@@ -38,6 +38,7 @@ def cmd_init(a) -> int:
             "human_auth_required": True,     # no exemption for old records: every human-only effect cites a passphrase
             "stage_contracts": True,         # stages.py: plan gate, evidence notes, ticket check
             "transition_records": True,      # status.py: a status is what `transition` recorded, Done is re-judged
+            "human_before_work": True,       # cli.cmd_next: no work until a human is enrolled (audit X7)
         }, indent=2) + "\n")
     index.write(root)
     found = [r["key"] for r in profile.detect(root) if r["source"].startswith("detected")]
@@ -445,6 +446,8 @@ def cmd_log(a) -> int:
     if (problem := _stage_contract_problem(Path(a.root), a)):
         raise SystemExit(problem)
     event = memory.log_event(Path(a.root), a.stage, a.agent, a.artifact_id, a.outcome, note=a.note or "")
+    if a.artifact_id and a.outcome in ("started", "deferred", "info"):     # the run is alive: renew its claim
+        claims.renew(Path(a.root), a.artifact_id)
     if (d := stages.after_observe(Path(a.root), a.stage, a.artifact_id, a.note or "")):
         event = {**event, "decision": d["id"]}
     _p(event)
@@ -505,7 +508,20 @@ def cmd_human(a) -> int:
     return 1 if failures else 0
 
 
+def no_human_yet(root: Path) -> dict | None:
+    """The stop `next` returns while no human is enrolled in a repository that asks for one first: an
+    agent gets no work before the owner enrolls, so it cannot be the first to enroll (audit X7). A speed
+    bump, not a boundary: a same-user process can still enroll first by other routes (README, "Trust boundary")."""
+    if not artifacts.load_config(root).get("human_before_work") or human.enrolled(root):
+        return None
+    return {"action": "stop", "reason": "no human is enrolled in this repository; the owner enrolls in their own "
+            "terminal (README, supervised mode), then runs `nu-sdlc doctor`, before any agent works"}
+
+
 def cmd_next(a) -> int:
+    if (waiting := no_human_yet(Path(a.root))) is not None:
+        _p(waiting)
+        return 3
     if a.parallel is None:
         rc, out = loop.next_story(Path(a.root))
     else:
