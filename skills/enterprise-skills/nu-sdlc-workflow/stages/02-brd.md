@@ -24,6 +24,8 @@ an invention (AGENTS.md rule 4).
 
 If the BRD cannot be drafted (no `business-context/` file applies, or the request contradicts one): `nu-sdlc route 02-brd <EP-id> --note "..."`.
 
+**Review before the `ok`.** Invoke `nu-business-analyst` to review the BRD with `nu-skill-doc-review`; it is never the author. Send its blocking findings to `nu-prd-creator` once, then review again. After round 2, each blocking finding still open becomes `nu-sdlc decision defer <EP-id> "<finding>" --option fix --option accept`. Log each round: `nu-sdlc log 02-brd nu-business-analyst <EP-id> info --note "review round <n>: <b> blocking, <m> minor"`.
+
 `nu-sdlc log 02-brd nu-prd-creator <EP-id> ok --note "engagement_name=<name> doc=<BRD path>"`.
 The CLI checks that the file exists and has the headings Problem, stakeholders, Success metric
 and Business rules (registry contract of 02-brd; the BRD template has them), then straight to

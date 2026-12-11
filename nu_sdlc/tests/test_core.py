@@ -57,6 +57,14 @@ def test_ids_unique_and_sortable():
     assert a != b and a[:11] < b[:11] and ids.is_id(a, "story") and not ids.is_id("US0001")
 
 
+def test_ids_made_in_one_millisecond_keep_their_order(monkeypatch):
+    # the 3.13 flake of test_probe_c1: two stories filed in one millisecond sorted by the random tail
+    monkeypatch.setattr(ids.time, "time", lambda: 1_800_000_000.0)
+    monkeypatch.setattr(ids, "_last_ms", 0)        # restored after: later ids must not start in 2027
+    made = [ids.new_id("story") for _ in range(50)]
+    assert sorted(made) == made and len(set(made)) == 50
+
+
 def test_ids_reject_unknown_kind():
     with pytest.raises(ValueError):
         ids.new_id("banana")

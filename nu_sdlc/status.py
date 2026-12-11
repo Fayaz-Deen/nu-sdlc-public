@@ -291,6 +291,46 @@ def unmerged_done(root: Path, stories: list[Artifact] | None = None) -> list[str
     return [s.id for s in stories if s.status == "Done" and release.merge_problem(root, s)]
 
 
+def evidence(root: Path) -> dict:
+    """How much of the computed state was checked, and by what: the latest release gate on the base tip
+    (a record; `gate --release` and `release record` run it again), and the human authorizations, whose
+    check values only a passphrase checks (`human audit`, or a human's next action). Read-only."""
+    base, tip = release.base_tip(root)
+    rec = release.gate_record(root, tip)
+    return {"base": base, "tip": tip,
+            "release_gate": {"result": rec[0], "at": rec[1]} if rec else None,
+            "authorizations": human.authorization_count(root),
+            "last_keyed_check": human.last_keyed_check(root),
+            "not_checkable_here": human.not_checkable_here(root)}
+
+
+def trust_lines(root: Path) -> list[str]:
+    """What `status` says about where its state comes from: records any process running as this user
+    can write, the last release gate on the base tip, and what only a passphrase checks."""
+    ev = evidence(root)
+    out = ["trust: this state is computed from the files and the ledger; a process running as this user can "
+           "write both, so it is evidence on record, not proof (README, \"Trust boundary\")"]
+    where = f"{ev['base'] or '-'}@{(ev['tip'] or 'none')[:7]}"
+    gate_rec = ev["release_gate"]
+    out.append(f"trust: release gate on {where}: " + (
+        f"{gate_rec['result']}, logged {gate_rec['at']} (`nu-sdlc gate --release` runs it again; `release record` "
+        "always does)" if gate_rec else "not run on this commit; `nu-sdlc gate --release` runs it"))
+    if ev["authorizations"]:
+        out.append(f"trust: {ev['authorizations']} human authorization(s) on record; their check values are "
+                   "checked only with the passphrase (`nu-sdlc human audit`); the checkpoint file says the last "
+                   f"keyed check was {ev['last_keyed_check'] or 'never'}, and a process running as this user can "
+                   "rewrite that file")
+    if nonce := release.record_nonce(root, ev["tip"]):
+        # audit S-5: the checkpoint has no secret, so "checked" is never shown as if it were verified
+        when = ("after the last keyed check the checkpoint records" if not human.keyed_checked(root, nonce)
+                else "inside the last keyed check the checkpoint records (that file is not proof either)")
+        out.append(f"trust: the authorization of the release record of {where} lies {when}: RELEASED is what the "
+                   "ledger says until `nu-sdlc human audit`, run now by every enrolled human, passes")
+    out += [f"trust: {name} is enrolled, and this machine's human store holds no matching check value: an "
+            "authorization by that name cannot be checked here" for name in ev["not_checkable_here"]]
+    return out
+
+
 def completion(root: Path, epic_id: str | None = None, *, paths_cache: dict | None = None) -> str:
     """The state of the repo, or of one epic, computed from evidence on record; nothing stores it.
 

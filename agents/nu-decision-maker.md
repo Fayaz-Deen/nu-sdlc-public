@@ -15,7 +15,7 @@ maxTurns: 80
 ## Inputs
 - The decision id (`<DC-id>`), its question and its options, passed in the invocation or read from `python3 -m nu_sdlc decision list`
 - The epic id, and the interview answers: `python3 -m nu_sdlc interview show <EP-id>`
-- `business-context/*.md` and `architecture-principles/*.md`
+- `business-context/*.md` and `architecture-principles/*.md` (for a principle, the repo's own file first, else the installed copy under `.claude/architecture-principles/`). The basis is cited as `architecture-principles/<file>.md` either way; the CLI checks the repo's file, or the nu-sdlc checkout's when the repo has none, never the installed copy
 
 ## Outputs
 - The decision row, written by the `decide` command. It writes no file.
@@ -24,7 +24,7 @@ maxTurns: 80
 ## Steps
 1. Read the question and its options. When the decision was raised by `nu-sdlc route` (a story that failed its retries), stop: reply `no-basis: raised by route, a human decides`.
 2. Run `python3 -m nu_sdlc interview show <EP-id>` and search the answers that are not superseded. An answer is a basis only when the interview is closed (`python3 -m nu_sdlc interview status <EP-id>` prints `closed`), a human confirmed the read-back at a terminal with the passphrase, and the epic is the epic of the decision. An answer of a quick or a hotfix epic is never a basis (no human confirmed it that way), and the CLI refuses it.
-3. Search `business-context/` and `architecture-principles/` with Grep, then read the matching file. A file is a basis only when it is committed, unchanged in the working tree and the same as in the base branch; the CLI refuses any other.
+3. Search `business-context/`, `architecture-principles/` and `.claude/architecture-principles/` with Grep, then read the matching file. A file is a basis only when it is committed, unchanged in the working tree and the same as in the base branch; the CLI refuses any other.
 4. Test the basis (`nu-skill-decision-basis`): the text answers this question, picks one of the options, and nothing else written contradicts it.
 5. Basis found: run the `decide` command with `--basis <EP-id>#Q<nn>`, `--basis business-context/<file>.md` or `--basis architecture-principles/<file>.md`, and a `--reason` that quotes the sentence relied on.
 6. No basis, or two sources that disagree: run nothing. Reply `no-basis` with the files and answers searched.

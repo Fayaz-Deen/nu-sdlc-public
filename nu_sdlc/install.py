@@ -16,9 +16,16 @@ and .claude/settings*.json for that reason).
   skills/enterprise-skills/nu-sdlc-workflow/ -> .claude/skills/nu-sdlc/
   skills/enterprise-skills/nu-skill-*/    -> .claude/skills/<name>/
   agents/_contracts/stage-registry.json      -> nu-sdlc/stage-registry.json
-  hooks                                      -> .claude/settings.json (merged)
+  architecture-principles/*.md               -> .claude/architecture-principles/
+  hooks                                     -> .claude/settings.json (merged)
   savvy-progress plugin (pinned)             -> .claude/settings.json (merged; only with --progress)
   mcp/*.json                                 -> .mcp.json (merged; only with --mcp)
+
+The principles go under .claude/ and not to the repo's own architecture-principles/: the review and
+the verify floor refuse a tree with uncommitted files outside nu-sdlc/ and .claude/, and a repo's
+own principles win (agents read `architecture-principles/<file>.md` first, the installed copy only
+when the repo has none). The installed copy is never a decision basis: `decision decide` cites
+`architecture-principles/<file>.md`, checked in the repo or in the nu-sdlc checkout itself.
 
 MCP servers are opt-in: a design tool such as Stitch sends prompts to an outside
 service, so `nu-sdlc install` writes .mcp.json only when `--mcp` is given.
@@ -188,7 +195,8 @@ def install(root: Path, assets: Path | None = None, *, with_hooks: bool = True, 
     auth = _authorize(root, assets, by, given=given, mcp=with_mcp, progress=with_progress)
     # first, so a settings file it refuses is left exactly as it was
     progress = hooks.install_progress(settings_path) if with_progress else None
-    report: dict = {"assets": str(assets) if assets else None, "agents": 0, "skills": 0, "registry": False, "hooks": None}
+    report: dict = {"assets": str(assets) if assets else None, "agents": 0, "skills": 0, "principles": 0,
+                    "registry": False, "hooks": None}
     if assets is None:
         report["warning"] = ("no nu-sdlc sources found next to the nu-sdlc package; pass --assets "
                              "/path/to/nu-sdlc (agents and the workflow skill were not installed)")
@@ -202,6 +210,8 @@ def install(root: Path, assets: Path | None = None, *, with_hooks: bool = True, 
         for d in sorted((assets / "skills" / "enterprise-skills").glob("nu-skill-*")):
             if (d / "SKILL.md").is_file():
                 report["skills"] += _copy_tree(d, claude / "skills" / d.name)
+        for f in sorted((assets / "architecture-principles").glob("*.md")):
+            report["principles"] += _copy_file(f, claude / "architecture-principles" / f.name)
         reg = assets / "agents" / "_contracts" / "stage-registry.json"
         if reg.is_file():
             report["registry"] = _copy_file(reg, state_root(root) / "stage-registry.json")

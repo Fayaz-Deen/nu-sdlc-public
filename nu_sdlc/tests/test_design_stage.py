@@ -142,9 +142,9 @@ def test_accessibility_checks_motion():
     assert "2.2.2" in text and "prefers-reduced-motion" in text
 
 
-def test_the_skill_count_is_40_everywhere():
-    assert len(list(SKILLS.glob("nu-skill-*/SKILL.md"))) == 40
+def test_the_skill_count_is_43_everywhere():
+    assert len(list(SKILLS.glob("nu-skill-*/SKILL.md"))) == 43
     for rel in ("CLAUDE.md", "README.md"):
         text = _read(rel)
-        assert not re.search(r"\b39\b", text), rel
-        assert "40 reusable knowledge modules" in text or "40 knowledge modules" in text, rel
+        assert not re.search(r"\b4[012] (reusable )?knowledge modules", text), rel
+        assert "43 reusable knowledge modules" in text or "43 knowledge modules" in text, rel

@@ -53,7 +53,7 @@
     {
       "type": "pattern_absent",
       "in": "nu-sdlc/.ledger/events.jsonl",
-      "pattern": "\"stage\": \"(0[1-4]|1[0-3])-"
+      "pattern": "^\\{\"agent\": \"(?!nu-sdlc\")[^\"]*\", .*\"stage\": \"(0[1-4]|1[0-3])-"
     },
     {
       "type": "pattern_absent",

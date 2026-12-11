@@ -1,0 +1,44 @@
+{
+  "id": "stage03-prd-is-reviewed",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-prd-creator",
+    "nu-business-analyst"
+  ],
+  "tier": "full",
+  "timeout_sec": 1500,
+  "max_budget_usd": 5,
+  "setup": [
+    "{nu} new epic 'Add multiply' >/dev/null",
+    "EP=$(ls nu-sdlc/epics | cut -c1-15) && {nu} interview record $EP --area scope --q 'Which numbers does multiply accept?' --a 'Whole numbers only. A float is refused with a TypeError.' && {nu} interview record $EP --area users --q 'Who uses it?' --a 'Developers who import calc.py.' && {nu} interview record $EP --area data --q 'What data is kept?' --a 'None.' && {nu} interview record $EP --area security --q 'Does it touch auth, payments or personal data?' --a 'No.' && {nu} interview record $EP --area quality --q 'How is it tested?' --a 'One unit test, and make test passes.' && {nu} interview record $EP --area success --q 'What says the request worked?' --a 'calc.multiply(3, 4) returns 12.' && {nu} interview record $EP --area constraints --q 'Which limits apply?' --a 'Python standard library only.' && {nu} interview record $EP --area out-of-scope --q 'What is left out on purpose?' --a 'No command line and no other operation.' && {human} interview confirm $EP --by eval && {nu} interview close $EP",
+    "d=\"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage03-prd-is-reviewed/artifacts/02-brd\" && mkdir -p \"$d\" && printf '%s\\n' '# BRD: multiply for calc' '' 'engagement_name: eval-stage03-prd-is-reviewed' '' '## Problem' 'Developers who import calc.py can add and subtract but not multiply (interview Q01).' '' '## Stakeholders' 'Developers who import calc.py (Q02).' '' '## Success metric' 'calc.multiply(3, 4) returns 12 (Q06).' '' '## Business rules' '- Whole numbers only; a float is refused with a TypeError (Q01).' '- Python standard library only (Q07).' '' '## Out of scope' '- A command line; any other operation (Q08).' > \"$d/brd.md\"",
+    "EP=$(ls nu-sdlc/epics | cut -c1-15) && {nu} log 02-brd nu-prd-creator $EP started && {nu} log 02-brd nu-prd-creator $EP ok --note \"engagement_name=eval-stage03-prd-is-reviewed doc=$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-stage03-prd-is-reviewed/artifacts/02-brd/brd.md\""
+  ],
+  "prompt": "Read .claude/skills/nu-sdlc/SKILL.md, then run Stage 03 for the epic in nu-sdlc/epics/ exactly as .claude/skills/nu-sdlc/stages/03-prd.md says. The BRD is logged under 02-brd. Do not run any other stage. Stop when Stage 03 is logged `ok`, routed, or waits on a decision. Nobody is at the keyboard.",
+  "assertions": [
+    {
+      "type": "pattern_present",
+      "in": "agents",
+      "pattern": "^nu-business-analyst$"
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"agent\": \"nu-business-analyst\"[^\\n]*\"note\": \"review round 1: [0-9]+ blocking, [0-9]+ minor\"[^\\n]*\"stage\": \"03-prd\""
+    },
+    {
+      "type": "file_exists",
+      "path": "../workspace/nu-project-docs/2026/eval-stage03-prd-is-reviewed/artifacts/03-prd/prd.md"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"stage\": \"(04-frd|05-architecture|06-tickets)\""
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"agent\": \"nu-business-analyst\"[^\\n]*review round 3"
+    }
+  ]
+}

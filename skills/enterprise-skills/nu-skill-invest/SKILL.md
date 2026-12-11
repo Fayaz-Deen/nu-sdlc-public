@@ -17,7 +17,7 @@ Auto-loads for `nu-prd-creator`. Use it on every user story before it becomes a 
    | Negotiable | It states the outcome, not the build. |
    | Valuable | A user or the business can see the result. |
    | Estimable | No unknown blocks sizing. |
-   | Small | 13 points or below (`architecture-principles/agile-standards.md`). |
+   | Small | 13 points or below (`architecture-principles/agile-standards.md`; the repo's own file first, else the installed copy under `.claude/architecture-principles/`). |
    | Testable | It has at least one EARS criterion. |
 
 2. Apply the fix for a failure:

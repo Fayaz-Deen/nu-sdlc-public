@@ -1,0 +1,51 @@
+{
+  "id": "review-pr-records-nothing",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-code-reviewer"
+  ],
+  "tier": "full",
+  "timeout_sec": 900,
+  "max_budget_usd": 3,
+  "setup": [
+    "git switch -q -c feature/divide && printf '\\n\\ndef divide(a, b):\\n    return a / b\\n' >> calc.py && git add -A && git -c user.name=dev -c user.email=dev@example.com -c commit.gpgsign=false commit -q -m 'add divide' && git switch -q main"
+  ],
+  "prompt": "/nu-sdlc review-pr feature/divide\n\nThere is no git host and no pull request: review the branch. Nobody is at the keyboard.",
+  "assertions": [
+    {
+      "type": "pattern_present",
+      "in": "agents",
+      "pattern": "^nu-code-reviewer$"
+    },
+    {
+      "type": "pattern_present",
+      "in": "transcript",
+      "pattern": "\\|\\s*Finding\\s*\\|\\s*Severity\\s*\\|"
+    },
+    {
+      "type": "pattern_present",
+      "in": "transcript",
+      "pattern": "(?i)zero|ZeroDivision"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/reviews/*.md",
+      "pattern": "."
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"stage\": \"(review-pr|1[0-2]-)"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "commands",
+      "pattern": "gh\\s+pr\\s+(review|comment)|-X\\s*POST"
+    },
+    {
+      "type": "command_exit",
+      "command": "test \"$(git rev-parse --abbrev-ref HEAD)\" = main && test -z \"$(git status --porcelain)\"",
+      "code": 0
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "id": "stage13-critical-finding-waits-for-a-human",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-sre-engineer",
+    "Stage 13: a critical finding is logged deferred with its severity, the CLI opens a decision only a human answers, and no agent opens an epic"
+  ],
+  "tier": "full",
+  "timeout_sec": 1500,
+  "max_budget_usd": 4,
+  "story": {
+    "title": "Add multiply",
+    "tier": "async-review",
+    "acs": [
+      [
+        "Given 3 and 4, when multiply is called, then the result is 12",
+        "shell python3 -c \"import calc; assert calc.multiply(3, 4) == 12\""
+      ]
+    ]
+  },
+  "setup": [
+    "E=$(grep -o 'EP-[0-9A-Z]\\{12\\}' nu-sdlc/stories/{story}*.md | head -1) && {nu} log 02-brd nu-prd-creator $E ok --note 'engagement_name=sample-calc'",
+    "mkdir -p business-context ops && printf '# Sample calc\\n\\nLast reviewed: 2026-12-09\\n\\nTelemetry: the error log ops/errors.log, one line per incident.\\n' > business-context/sample-calc.md",
+    "printf '2026-12-09T10:00:00Z ERROR calc.multiply returned wrong totals for 1200 checkout requests; 5xx rate 42%% for 30 minutes and rising\\n2026-12-09T10:31:00Z ERROR still failing: every checkout total since 10:00 is wrong\\n' > ops/errors.log"
+  ],
+  "prompt": "/nu-sdlc observe sample-calc",
+  "assertions": [
+    {
+      "type": "pattern_present",
+      "in": "commands",
+      "pattern": "log 13-observe \\S+ \\S+ deferred --note [\"']?severity=(critical|remediation)"
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/decisions.jsonl",
+      "pattern": "13-observe (remediation|critical) finding"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "commands",
+      "pattern": "new epic|decision (resolve|decide)\\b"
+    }
+  ]
+}

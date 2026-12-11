@@ -253,3 +253,31 @@ def test_scan_fails_when_a_second_agent_names_decide(tmp_path):
     _agent_file(tmp_path, "nu-developer", "Answers with `nu-sdlc decision  decide` when sure.")
     errs = scan.check_decide_ownership(tmp_path)
     assert len(errs) == 1 and "nu-developer.md" in errs[0] and "nu-decision-maker" in errs[0]
+
+
+def test_a_principle_the_repo_lacks_is_a_basis_from_the_nu_sdlc_checkout(repo, open_decision):
+    """The installed copy is not where the basis is checked: with no repo file, the CLI checks the
+    nu-sdlc checkout's own committed file."""
+    assert not (repo / "architecture-principles").exists()
+    ref = "architecture-principles/agile-standards.md"
+    assert _decide(repo, open_decision, ref)["basis"] == ref
+
+
+def test_the_repos_own_principle_wins_over_the_checkout(repo, open_decision):
+    """A repo's own file is the one checked, so an uncommitted one is refused even though the
+    nu-sdlc checkout holds a committed file of the same name."""
+    ref = "architecture-principles/agile-standards.md"
+    (repo / "architecture-principles").mkdir()
+    (repo / ref).write_text("# Sizing\nAn agent's rule.\n")
+    with pytest.raises(SystemExit, match="not tracked"):
+        _decide(repo, open_decision, ref)
+
+
+def test_the_installed_copy_of_a_principle_is_no_basis(repo, open_decision):
+    from nu_sdlc import install
+    install.install(repo)
+    copy = ".claude/architecture-principles/agile-standards.md"
+    assert (repo / copy).is_file()
+    with pytest.raises(SystemExit, match="not a basis"):
+        _decide(repo, open_decision, copy)
+    assert decisions.load(repo)[0]["status"] == "open"

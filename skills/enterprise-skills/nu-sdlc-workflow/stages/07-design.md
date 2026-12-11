@@ -12,7 +12,7 @@ On a quick story (its epic has `Origin: quick`) it runs before Stage 10 when the
 3. Invoke `nu-accessibility-engineer`, which returns findings on missing states, contrast and motion.
 4. Invoke `nu-ui-designer` again with those findings to fold them into the spec. Findings are settled here, not left for Stage 11.
 
-A missing Stitch connection never blocks this stage: the designer writes the spec from text.
+When the story, the interview answers or the `business-context/` file links a Figma design, pass the link to `nu-ui-designer`: it reads the frames with Figma's MCP server (`mcp/figma.json`) and specs from them instead of choosing a direction. A missing Stitch or Figma connection never blocks this stage: the designer writes the spec from text.
 
 On a spec the accessibility review rejects twice: `nu-sdlc route 07-design <US-id> --note "..."`.
 Otherwise `nu-sdlc log 07-design nu-ux-researcher <US-id> ok --note "stitch: used | not-used: <reason> doc=<spec path>"` (the CLI checks the spec has a `## Visual direction` heading), with the designer's answer, and proceed to Stage 10.

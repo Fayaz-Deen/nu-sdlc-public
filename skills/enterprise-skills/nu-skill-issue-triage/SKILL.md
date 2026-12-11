@@ -11,7 +11,7 @@ Auto-loads for `nu-tech-lead`. Use it when you order stories into tickets and wh
 ## Method
 At ticket breakdown:
 1. Read every story with its points, criteria and `Depends-On`.
-2. Check each story: no more than 13 points (`architecture-principles/agile-standards.md`), a vertical slice, at least one EARS criterion. Send a failing story back to `nu-prd-creator` with the reason.
+2. Check each story: no more than 13 points (`architecture-principles/agile-standards.md`; the repo's own file first, else the installed copy under `.claude/architecture-principles/`), a vertical slice, at least one EARS criterion. Send a failing story back to `nu-prd-creator` with the reason.
 3. Order by dependency, not by PRD order: a story comes after every story it depends on. Among stories with no order between them, put the one that removes the most risk first.
 4. Flag any story that touches a shared contract (an API another team calls, a shared schema, an event format) for `nu-architect`.
 

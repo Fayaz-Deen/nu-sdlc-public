@@ -103,6 +103,110 @@ def test_a_failed_run_and_a_line_changed_to_yes_is_refused(rp):
     assert any("verify run" in e for e in status.transition(rp, s.id, "Verified"))
 
 
+# ---------- a check swapped after it ran (security-hardening, 2026-12-09) ----------
+
+def test_a_verify_line_swapped_after_a_passing_run_is_not_the_line_that_passed(rp):
+    s = started(rp)
+    assert verify.run_story(rp, s)["all_pass"]
+    s = by_hand(rp, s, "**Verify:** shell true", "**Verify:** shell test -n weaker")
+    errs = status.transition(rp, s.id, "Verified")
+    assert any("Verify lines changed after the last recorded" in e for e in errs)
+
+
+# Policy (README "Verify lines"): a criterion's Verify line changed, or a criterion removed, after a recorded
+# run opens one decision only a human answers; it holds Done. A new criterion, a reorder or a renumbering
+# does not. Any change voids the old pass until `verify run` runs again.
+
+def checked_story(root, acs):
+    """A story In Progress on its branch, with one commit of work, and the given (text, Verify) criteria."""
+    ep = artifacts.new_artifact(root, "epic", "E")
+    s = artifacts.new_artifact(root, "story", "S", fields={"Epic": ep.id, "Tier": "autonomous", "Blast-Radius": "s.txt"},
+                               acs=acs)
+    assert status.transition(root, s.id, "Ready") == []
+    branch.start(root, s.id)
+    assert status.transition(root, s.id, "In Progress") == []
+    commit(root, "s.txt")
+    return artifacts.find(root, s.id)
+
+
+def checks_decisions(root, sid):
+    from nu_sdlc import decisions
+    return [d for d in decisions.load(root) if d["story"] == sid and d["question"] == verify.CHECKS_CHANGED_QUESTION]
+
+
+def run_again(root, s, old, new):
+    s = by_hand(root, s, old, new)
+    verify.run_story(root, s)
+    return artifacts.find(root, s.id)
+
+
+@pytest.mark.parametrize("acs, old, new, opened", [
+    ([("it works", "shell true")], "**Verify:** shell true", "**Verify:** shell test -n changed", True),    # passed, changed
+    ([("it works", "shell false")], "**Verify:** shell false", "**Verify:** shell true", True),             # failed, "corrected"
+    ([("it works", "shell true")], "**Verify:** shell true", "**Verify:** shell true && true", True),       # strengthened
+    ([("one", "shell true"), ("two", "shell true")],
+     "- **AC2:** two\n  - **Verify:** shell true\n", "", True),                                            # removed
+    ([("one", "shell true")], "  - **Verified:** ",
+     "  - **Verified:** ", False),                                                                         # unchanged rerun
+])
+def test_a_check_changed_after_a_run_goes_to_a_human(rp, acs, old, new, opened):
+    s = checked_story(rp, acs)
+    verify.run_story(rp, s)
+    s = artifacts.find(rp, s.id)
+    if new == "" and old.startswith("- **AC2:**"):
+        text = s.path.read_text()
+        cut = text.index("- **AC2:**")
+        s.path.write_text(text[:cut])
+        index.write(rp)
+        s = artifacts.find(rp, s.id)
+        verify.run_story(rp, s)
+    else:
+        run_again(rp, s, old, new)
+    rows = checks_decisions(rp, s.id)
+    assert bool(rows) == opened
+    if opened:
+        assert artifacts.find(rp, s.id).tier == "autonomous"           # no tier change: one decision
+        assert any("open decisions" in p for p in status.problems(rp, artifacts.find(rp, s.id), "Done"))
+
+
+def test_a_new_criterion_or_a_reorder_is_no_change(rp):
+    s = checked_story(rp, [("alpha", "shell true"), ("beta", "shell test 1 = 1")])
+    verify.run_story(rp, s)
+    s = by_hand(rp, artifacts.find(rp, s.id), "- **AC1:** alpha\n  - **Verify:** shell true", "@@SWAP@@")
+    s = by_hand(rp, s, "- **AC2:** beta\n  - **Verify:** shell test 1 = 1", "- **AC2:** alpha\n  - **Verify:** shell true")
+    s = by_hand(rp, s, "@@SWAP@@", "- **AC1:** beta\n  - **Verify:** shell test 1 = 1")   # reorder: the two swapped
+    verify.run_story(rp, s)
+    s = artifacts.find(rp, s.id)
+    s.path.write_text(s.path.read_text().rstrip("\n") + "\n- **AC3:** gamma\n  - **Verify:** shell true\n"
+                      "  - **Verified:** pending\n")                                 # a new criterion
+    index.write(rp)
+    verify.run_story(rp, artifacts.find(rp, s.id))
+    assert checks_decisions(rp, s.id) == []
+
+
+def test_a_new_commit_with_the_same_checks_is_no_change(rp):
+    s = checked_story(rp, [("it works", "shell true")])
+    verify.run_story(rp, s)
+    commit(rp, "later.txt")
+    verify.run_story(rp, artifacts.find(rp, s.id))
+    assert checks_decisions(rp, s.id) == []
+
+
+def test_only_a_human_answers_the_changed_checks_decision(rp, as_human):
+    from nu_sdlc import decisions
+    as_human.enroll(rp)
+    s = checked_story(rp, [("it works", "shell false")])
+    verify.run_story(rp, s)
+    run_again(rp, artifacts.find(rp, s.id), "**Verify:** shell false", "**Verify:** shell true")
+    d = checks_decisions(rp, s.id)[0]
+    assert "AC1: shell true" in d["paths"][0]
+    with pytest.raises(SystemExit, match="stays with a human"):
+        decisions.decide(rp, d["id"], "accept the changed checks", basis="architecture-principles/agile-standards.md",
+                         reason="the check was wrong", by="nu-decision-maker")
+    decisions.resolve(rp, d["id"], "accept the changed checks", by="nu")
+    assert not any("open decisions" in p for p in status.problems(rp, artifacts.find(rp, s.id), "Done"))
+
+
 # ---------- a rewritten ledger ----------
 
 def test_a_rewritten_move_breaks_the_chain_and_fails_the_gate(rp):
@@ -283,6 +387,98 @@ def test_an_error_inside_the_merge_check_refuses_the_merge(repo, monkeypatch):
 
 def test_without_a_state_folder_a_merge_is_nobodys_business(tmp_path):
     assert bash("git merge feature/x", tmp_path) == (0, "")
+
+
+# ---------- the base branch moved by a route other than the merge (security-hardening, 2026-12-09) ----------
+
+@pytest.fixture
+def side(repo, monkeypatch):
+    """The project folder: the repo on main, with a branch `story-x` one commit ahead of it."""
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo))
+    run_git(repo, "switch", "-q", "-c", "story-x")
+    commit(repo, "side.txt")
+    run_git(repo, "switch", "-q", "main")
+    return repo
+
+
+@pytest.fixture
+def wt(side, tmp_path_factory):
+    """A worktree of the same repo on `story-x`, outside the main checkout."""
+    path = tmp_path_factory.mktemp("wt") / "story-x"
+    run_git(side, "worktree", "add", "-q", str(path), "story-x")
+    return path
+
+
+MOVES_THE_CURRENT_BRANCH = [                               # refused where main is checked out
+    "git rebase story-x", "git cherry-pick story-x", "git reset --soft story-x", "git reset story-x",
+    "git reset --keep story-x", "git update-ref HEAD story-x", "git branch -m renamed", "git reset FETCH_HEAD",
+]
+NAMES_THE_BASE_BRANCH = [                                  # refused wherever they run
+    "git rebase story-x main", "git rebase --onto story-x main~1 main", "git rebase --root main",
+    "git update-ref refs/heads/main story-x", "git update-ref -m msg refs/heads/main story-x",
+    "git update-ref -d refs/heads/main", "printf 'update refs/heads/main x\\n' | git update-ref --stdin",
+    "git branch -f main story-x", "git branch --force main story-x", "git branch -M story-x main",
+    "git branch -m main old", "git checkout -B main story-x", "git switch -C main story-x",
+    "git switch --force-create main story-x", "git worktree add -B main ../x story-x", "git fetch . story-x:main", "git fetch . +story-x:refs/heads/main",
+    "git fetch tests main:main",                           # `tests` is a folder: a local source, not a host
+]
+PLACE_UNKNOWN = [                                          # judged as on main
+    "git switch main && git rebase story-x", "cd $X && git rebase story-x",
+    "sh -c 'git rebase story-x'", "eval git cherry-pick story-x",
+]
+
+
+@pytest.mark.parametrize("cmd", MOVES_THE_CURRENT_BRANCH + NAMES_THE_BASE_BRANCH + PLACE_UNKNOWN)
+def test_the_base_branch_is_not_moved_by_another_route_than_the_merge(side, cmd):
+    rc, why = bash(cmd, side)
+    assert rc == 2 and "does not move the base branch" in why
+
+
+@pytest.mark.parametrize("cmd", NAMES_THE_BASE_BRANCH + PLACE_UNKNOWN + [
+    "git pull . story-x:main",                             # on main the merge rule refuses it; here only the refspec does
+])
+def test_nor_is_it_moved_from_a_storys_worktree(side, wt, cmd):
+    rc, why = bash(cmd, wt)
+    assert rc == 2 and "does not move the base branch" in why
+
+
+@pytest.mark.parametrize("cmd", [
+    "cd {wt} & git rebase story-x",                        # the `cd` runs in the background: git runs on main
+    "cd {wt} && true & git rebase story-x",
+    "cd {wt}/gone && git rebase story-x",                  # no such folder
+    "cd {wt} && cd $X && git rebase story-x",
+])
+def test_a_cd_that_may_not_hold_leaves_the_place_unknown(side, wt, cmd):
+    rc, why = bash(cmd.format(wt=wt), side)
+    assert rc == 2 and "does not move the base branch" in why
+
+
+@pytest.mark.parametrize("cmd", [
+    "git reset", "git reset -- side.txt", "git reset HEAD", "git rebase --abort", "git cherry-pick --continue",
+    "git fetch origin main:main", "git branch new-work", "git branch -d story-x", "git fetch . story-x:other",
+])
+def test_reads_and_sequencer_exits_on_the_base_branch_stay_allowed(side, cmd):
+    assert bash(cmd, side) == (0, "")
+
+
+@pytest.mark.parametrize("cmd", [
+    "cd {wt} && git rebase main", "git -C {wt} rebase main", "cd {wt} && git reset --soft HEAD~1",
+    "git -C {wt} cherry-pick main", "git branch -f story-x main", "git branch -c main backup",
+    "git rebase main story-x",                             # run on main, it rewrites story-x
+])
+def test_from_the_base_checkout_a_storys_branch_is_still_the_storys_business(side, wt, cmd):
+    assert bash(cmd.format(wt=wt), side) == (0, "")
+
+
+@pytest.mark.parametrize("cmd", ["git rebase main", "git reset --soft HEAD~1", "git cherry-pick main"])
+def test_on_a_storys_branch_a_rebase_or_reset_is_its_own_business(side, wt, cmd):
+    assert bash(cmd, wt) == (0, "")
+
+
+def test_an_error_inside_the_base_move_check_refuses_it(side, monkeypatch):
+    monkeypatch.setattr(profile, "effective", lambda root: (_ for _ in ()).throw(RuntimeError("profile bug")))
+    rc, why = bash("git cherry-pick story-x", side)
+    assert rc == 2 and "could not run" in why
 
 
 # ---------- what stays open: the agent is the same operating-system user ----------

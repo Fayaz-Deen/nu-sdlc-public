@@ -15,7 +15,7 @@ maxTurns: 80
 **Stage 13 (Observe).** Compares production metrics with the same budgets and returns any regression.
 
 ## Inputs
-- `outputs/nu-developer-output.json`, architecture-principles budgets — Stage 11
+- `outputs/nu-developer-output.json`, `architecture-principles/performance-budgets.md` (the repo's own file first, else the installed copy under `.claude/architecture-principles/`) — Stage 11
 - The telemetry source the engagement provides — Stage 13
 
 ## Outputs

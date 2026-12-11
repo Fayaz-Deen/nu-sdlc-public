@@ -53,7 +53,7 @@ nu-sdlc/
     └── enterprise-skills/
         ├── nu-sdlc-workflow/     # Orchestration skill (e.g., /nu-sdlc start "...")
         │   └── stages/               # Per-stage invocation prompts (Read at runtime), plus discover, hotfix, quick, maintain, run-parallel
-        └── nu-skill-*/           # 40 reusable knowledge modules (INVEST, EARS, STRIDE, testing pyramid, etc.), auto-loaded by phase
+        └── nu-skill-*/           # 43 reusable knowledge modules (INVEST, EARS, STRIDE, testing pyramid, etc.), auto-loaded by phase
 ```
 
 ## Content Rules
@@ -98,7 +98,7 @@ Stage 01 always runs in the full pipeline; a hotfix or quick epic is exempt. `nu
 
 The main session is an orchestrator: it starts the owning agents, independent ones in one message, checks their results and runs the `nu-sdlc` commands; it writes no document or code itself and only talks to the human. After `quick` (or `start` in the quick lane) it runs `nu-sdlc plan` and continues as `run --parallel 3` when `plan` puts more than one Ready story in one `parallel_groups` entry (the CLI checks: no `Depends-On`, `Blast-Radius` lists that do not overlap); after Stage 06 of the full pipeline it continues as plain `run` (`SKILL.md`, "You are the orchestrator").
 
-Stage 07 is the only conditional per-ticket stage: it runs only for tickets `nu-architect` flags with a UI surface, on the quick lane too. `nu-ui-designer` chooses a visual direction per page and explores it in Google Stitch when `nu-sdlc install --mcp` connected it; without Stitch it writes the spec from text. Stage 13 runs on demand — an incident, drift, or performance regression discovered there is deferred to a human, who may open a brand-new engagement at Stage 01, with no inherited tier assumption. Only the tier `nu-architect` assigned — not a blanket rule — decides whether a human touches any per-ticket stage. `nu-engineering-manager` and `nu-technical-writer` are advisory/cross-cutting and do not own a stage outright.
+Stage 07 is the only conditional per-ticket stage: it runs only for tickets `nu-architect` flags with a UI surface, on the quick lane too. `nu-ui-designer` chooses a visual direction per page and explores it in Google Stitch when `nu-sdlc install --mcp` connected it, or specs from a linked Figma design read through Figma's MCP server; without either it writes the spec from text. Stage 13 runs on demand — an incident, drift, or performance regression discovered there is deferred to a human, who may open a brand-new engagement at Stage 01, with no inherited tier assumption. Only the tier `nu-architect` assigned — not a blanket rule — decides whether a human touches any per-ticket stage. `nu-engineering-manager` and `nu-technical-writer` are advisory/cross-cutting and do not own a stage outright.
 
 ### Workspace Convention
 
@@ -160,5 +160,6 @@ Agent Tasks                 ← Execution orchestration
 - `agents/_contracts/AGENT-CONTRACT-SPEC.md` — Frontmatter contract, the shared conduct block, and what `nu-sdlc scan` enforces
 - `agents/_contracts/stage-registry.json` — Stage-to-agent mapping, `specialist_routing`, `triggers` (failure hand-off)
 - `agents/_contracts/WORKSPACE-CONVENTION.md` — Workspace layout, path resolution, branching
+- `agents/_contracts/CONTEXT-ENGINEERING.md` — What goes in an agent, a skill or a stage prompt; templates in `agents/_templates/`
 - `agents/_templates/one-pager-template.md` — Business opportunity one-pager (Stage 0 input)
 - `architecture-principles/agile-standards.md` — Story point convention and sizing modes

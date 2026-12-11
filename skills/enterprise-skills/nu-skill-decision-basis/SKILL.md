@@ -15,7 +15,7 @@ Auto-loads for `nu-decision-maker`. Use it whenever an open decision is read wit
    |---|---|---|
    | Interview answer | `<EP-id>#Q<nn>` | `python3 -m nu_sdlc interview show <EP-id>` |
    | Business rule | `business-context/<file>.md` | the file for this product or engagement |
-   | Principle | `architecture-principles/<file>.md` | `architecture-principles/README.md` is the index |
+   | Principle | `architecture-principles/<file>.md` | `architecture-principles/README.md` is the index; the repo's own file first, else the installed copy under `.claude/architecture-principles/`, but the basis is still `architecture-principles/<file>.md` |
 
 2. Search in that order. The full order of authority for any decision is in `AGENTS.md` ("Order of authority"); this skill covers the three kinds an agent may cite. An interview answer is the human's word on this request and comes first. A superseded answer is not a basis; use the answer that replaced it. An answer of an interview that is still open is not a basis either, and neither is an answer of another epic, of a quick or hotfix epic, or of an interview whose read-back no human confirmed at a terminal with the passphrase: the CLI refuses them all. A file is a basis only when it is committed, unchanged and the same as in the base branch.
 3. Apply the four tests. All must pass:

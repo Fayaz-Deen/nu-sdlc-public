@@ -8,8 +8,11 @@ import re
 import sys
 from pathlib import Path
 
-from . import (adopt, artifacts, branch, claims, decisions, floor, gate, hooks, human, index, install, interview, loop,
-               memory, paths, pr, profile, release, reviews, scan, stages, status, tier, verify)
+from . import (adopt, artifacts, branch, claims, dashboard, decisions, export, floor, gate, hooks, human, index, install, interview, loop,
+               memory, paths, pr, profile, release, reviews, scan, stale, stages, status, tier, verify)
+
+
+SUPPORTED_PYTHON = (3, 10)        # pyproject.toml requires-python; CI runs 3.10 and 3.13
 
 
 def _p(obj) -> None:
@@ -153,7 +156,11 @@ def cmd_index(a) -> int:
 
 
 def cmd_status(a) -> int:
-    root = Path(a.root)
+    with memory.one_read():                      # a read-only command: the ledger is parsed once
+        return _status(Path(a.root))
+
+
+def _status(root: Path) -> int:
     stories = artifacts.load_all(root, "story")
     by = {}
     for s in stories:
@@ -165,6 +172,12 @@ def cmd_status(a) -> int:
     # computed from evidence on record, never stored; RELEASED only from a human's release record
     shared: dict = {}                            # one measurement of the paths for the repo and every epic
     print(f"state: {status.completion(root, paths_cache=shared)}")
+    if stories:
+        for line in status.trust_lines(root):
+            print(line)
+    if sys.version_info < SUPPORTED_PYTHON:
+        print(f"warning: this python is {sys.version.split()[0]}; nu-sdlc supports {'.'.join(map(str, SUPPORTED_PYTHON))} "
+              "and later, and the hooks run `python3` from PATH: put a supported python3 first on PATH (INSTALL.md)")
     if (unmerged := status.unmerged_done(root, stories)):
         print(f"info: merge not on record for {len(unmerged)} Done story(ies) (Done before merge evidence was "
               f"checked, or merged outside the pipeline; not a gate failure): {', '.join(unmerged)}")
@@ -252,7 +265,8 @@ def cmd_verify(a) -> int:
 
 def cmd_release(a) -> int:
     if a.sub == "state":
-        _p(release.lifecycle(Path(a.root)))
+        with memory.one_read():                  # a read: the ledger is parsed once
+            _p(release.lifecycle(Path(a.root)))
     elif a.sub == "rollback":
         _p(release.rollback(Path(a.root), a.tag, by=a.by))
     else:
@@ -586,6 +600,137 @@ def cmd_signoff(a) -> int:
     return 0
 
 
+def _hook_python() -> tuple[str | None, bool]:
+    """The `python3` the hooks run (first on PATH): its version, and whether it imports the guard."""
+    import subprocess
+    try:
+        done = subprocess.run(["python3", "-c", "import sys, nu_sdlc._hooks.block_handwritten_state; "
+                               "print('%d.%d.%d' % sys.version_info[:3])"], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None, False
+    return (done.stdout.strip() or None), done.returncode == 0
+
+
+def cmd_feedback(a) -> int:
+    root = Path(a.root)
+    if a.sub == "add":
+        artifacts.find(root, a.id)                       # refuses an id that names nothing
+        if not a.text.strip():
+            raise SystemExit("feedback text is empty")
+        by = human.default_name(root, a.by) or "unnamed"
+        memory.log_event(root, loop.FEEDBACK_STAGE, f"feedback:{by}", a.id, "info", note=a.text.strip())
+        print(f"feedback on {a.id} recorded (by {by}; not checked as a human's)")
+        return 0
+    for e in memory.read_events(root, stage=loop.FEEDBACK_STAGE, artifact_id=a.id):
+        print(f"{e['ts']}  {e['artifact_id']}  {e['agent'].split(':', 1)[-1]}: {e['note']}")
+    return 0
+
+
+def cmd_stale(a) -> int:
+    found = stale.findings(Path(a.root), a.epic)
+    for f in found:
+        print(f"{f['epic']}: the {f['of']} document {f['document']} changed {f['changed']}, after {f['after']} "
+              f"was ok ({f['stage_ok']})" + (f"; open stories: {', '.join(f['stories'])}" if f["stories"] else ""))
+    if found:
+        print("rescope: skills/enterprise-skills/nu-sdlc-workflow/stages/rescope.md")
+    else:
+        print("stale: none")
+    return 1 if found else 0
+
+
+def cmd_export(a) -> int:
+    text = export.render(Path(a.root), a.format)
+    if a.out:
+        Path(a.out).write_text(text, encoding="utf-8")
+        print(f"export: {Path(a.out).resolve()}")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+def cmd_dashboard(a) -> int:
+    root = Path(a.root)
+    out = Path(a.out) if a.out else root / "nu-sdlc" / "dashboard.html"
+    if a.watch is not None and a.watch < 5:
+        print("--watch takes 5 seconds or more", file=sys.stderr)
+        return 2
+    print(f"dashboard: {dashboard.write(root, out, a.watch).resolve()}")
+    if a.watch:
+        try:
+            dashboard.watch(root, out, a.watch)
+        except KeyboardInterrupt:
+            pass
+    return 0
+
+
+def cmd_doctor(a) -> int:
+    """Is this machine and repository set up for supervised operation? A read; changes nothing."""
+    root = Path(a.root)
+    rows: list[tuple[str, str]] = []                 # (ok | warn | fail, what)
+    version, imports = _hook_python()
+    ok_py = version is not None and tuple(int(x) for x in version.split(".")[:2]) >= SUPPORTED_PYTHON
+    rows.append(("ok" if ok_py and imports else "fail",
+                 f"hooks' python3: {version or 'not found'}" + ("" if imports else ", cannot import nu_sdlc (the guard is off)")
+                 + ("" if ok_py else f"; needs {'.'.join(map(str, SUPPORTED_PYTHON))}+ first on PATH (INSTALL.md)")))
+    settings = root / hooks.SETTINGS_REL
+    try:
+        groups = json.loads(settings.read_text(encoding="utf-8")).get("hooks", {}).get("PreToolUse", [])
+        has_guard = any(h.get("command") == hooks._PRE_TOOL_USE_CMD for g in groups for h in g.get("hooks", []))
+    except (OSError, ValueError, AttributeError):
+        has_guard = False
+    rows.append(("ok" if has_guard else "fail", f"guard hook in {hooks.SETTINGS_REL}: "
+                 + ("installed" if has_guard else "missing; run `nu-sdlc hooks install`")))
+    try:
+        store_names = sorted(n for n, v in human._store().items() if human._record(v))
+        rows.append(("ok", f"human store {human.store_path()}: readable, {len(store_names)} human(s)"))
+    except SystemExit as e:
+        rows.append(("fail", f"human store unreadable: {e}"))
+    names = sorted(human.enrolled(root)) if (artifacts.state_root(root) / "config.json").is_file() else []
+    if not names:
+        rows.append(("fail", "no human enrolled in this repository: until one is, an agent can enroll itself and hold "
+                             "a passphrase of its own. A human runs `nu-sdlc human enroll --name <name>` in a terminal, "
+                             "before any agent session"))
+    else:
+        missing = human.not_checkable_here(root)
+        rows.append(("fail" if missing else "ok", f"enrolled: {', '.join(names)}"
+                     + (f"; no matching check value on this machine for {', '.join(missing)}" if missing else "")))
+        last = human.last_keyed_check(root)
+        rows.append(("ok" if last else "warn", f"last passphrase check of this ledger on this machine: {last}" if last else
+                     "no passphrase check of this ledger on this machine yet: the enrolled human runs `nu-sdlc human "
+                     "audit` and confirms the name is theirs"))
+        rows += _enrollment_rows(root)
+    for level, what in rows:
+        print(f"  [{level}] {what}")
+    ready = all(level in ("ok", "note") for level, _ in rows)
+    print(f"doctor: {'READY for supervised operation' if ready else 'NOT READY'}. READY means these setup checks "
+          "pass; it cannot show that a person, not an agent, enrolled each name above: confirm each is yours. A "
+          "same-user agent can still write state, enroll itself in a repository nobody enrolled in, and edit this "
+          "tool: this checks the setup, it is no boundary (README, \"Trust boundary\")")
+    return 0 if ready else 1
+
+
+def _enrollment_rows(root: Path) -> list[tuple[str, str]]:
+    """Each enrollment with its time and authorizer, and whether an agent was at work before the first:
+    the facts a human needs to judge whether a name is theirs (audit S-3). `note` rows do not block READY."""
+    events = memory.read_events(root)
+    enrolls = [(i, e["ts"], m) for i, e in enumerate(events) if e["agent"] == human.AGENT
+               and e["stage"] == human.STAGE and (m := human._ENROLL_NOTE.match(e["note"]))]
+    def who(n: int, m) -> str:
+        return f" by {m['by']}" if m["by"] else (" (first, needs no one)" if n == 0 else " (no authorizing human)")
+    rows = [("note", "enrolled " + "; ".join(f"{m['name']} at {ts}" + who(n, m)
+                                              for n, (_, ts, m) in enumerate(enrolls)))] if enrolls else []
+    if bad := human._unauthorized_enrollments(events):
+        rows.append(("fail", "; ".join(bad)))
+    if enrolls:
+        index, first, m = enrolls[0]
+        before = [e for e in events[:index] if e["agent"] not in (human.AGENT, "nu-sdlc")]   # ledger order, not clock
+        if before:
+            rows.append(("note", f"agent activity is on record before the first enrollment ({before[0]['agent']} at "
+                                 f"{before[0]['ts']}, enrollment at {first}): if you did not enroll {m['name']} "
+                                 "yourself, an agent may have; do not trust this repository's human-only records"))
+    return rows
+
+
 def cmd_scan(a) -> int:
     errs = scan.run(Path(a.root))
     for e in errs:
@@ -748,6 +893,30 @@ def build() -> argparse.ArgumentParser:
     p.add_argument("--stage"); p.add_argument("--agent"); p.add_argument("--artifact-id", dest="artifact_id")
     p.add_argument("--limit", type=int); p.add_argument("--summary", action="store_true")
     p.set_defaults(f=cmd_history)
+
+    p = sp.add_parser("doctor", help="is this machine and repo set up for supervised operation: the hooks' python, "
+                                     "the guard hook, the human store, an enrolled human, a passphrase check (a read)")
+    p.set_defaults(f=cmd_doctor)
+    p = sp.add_parser("dashboard", help="write the delivery state as one self-contained HTML page (a read; "
+                                        "records, not proof)")
+    p.add_argument("--out", default=None, help="the page's path (default: nu-sdlc/dashboard.html)")
+    p.add_argument("--watch", type=int, metavar="SECONDS", default=None,
+                   help="render again every SECONDS until Ctrl-C; the page reloads itself on the same beat")
+    p.set_defaults(f=cmd_dashboard)
+    p = sp.add_parser("export", help="epics and stories as CSV or JSON for a tracker to import (a read)")
+    p.add_argument("--format", choices=("csv", "json"), default="csv")
+    p.add_argument("--out", default=None, help="a file to write (default: standard output)")
+    p.set_defaults(f=cmd_export)
+    p = sp.add_parser("stale", help="planning documents changed after a later stage used them (a read; exit 1 when any)")
+    p.add_argument("epic", nargs="?", default=None)
+    p.set_defaults(f=cmd_stale)
+    p = sp.add_parser("feedback", help="a person's comment on an epic, story or review, for the agents that work on it next")
+    fsub = p.add_subparsers(dest="sub", required=True)
+    q = fsub.add_parser("add", help="record a comment")
+    q.add_argument("id"); q.add_argument("text"); q.add_argument("--by", default=None)
+    q = fsub.add_parser("list", help="the comments, oldest first")
+    q.add_argument("id", nargs="?", default=None)
+    p.set_defaults(f=cmd_feedback)
 
     p = sp.add_parser("scan", help="deterministic agent-contract / secret / hand-written-state checks")
     p.set_defaults(f=cmd_scan)

@@ -12,6 +12,8 @@ When the tier is async-review or above, or the story touches auth, payments, PII
 
 `nu-architect` also writes the story's `Blast-Radius`, the file paths or globs the story may change, the same list as `blast_radius` in the ticket's `outputs/nu-architect-output.json`: `nu-sdlc field <US-id> Blast-Radius "<path>, <glob>"`. `nu-sdlc plan` reads it: a story without it never runs at the same time as another. `Blast-Radius` changes only through `nu-sdlc field`; it lists source files and folders, and test files and release paths need no entry.
 
+`nu-architect` writes the story's test plan with `nu-skill-test-plan` to the ticket's `artifacts/09-planning/test-plan.md`: every acceptance criterion, traced FRD edge case, threat-model mitigation and principle the story must meet, each with the test or `Verify:` command that proves it. An obligation with no proof is closed before the transition.
+
 Then move the story: **`nu-sdlc transition <US-id> Ready`**. This fails if any AC lacks a `Verify:`
 line — `nu-architect` adds the missing `Verify:` command and re-runs; a criterion whose wording must change goes back to `nu-prd-creator`, which you invoke; if an AC genuinely cannot be
 given a command, set `Verify: manual` and note that only a human can `nu-sdlc verify mark` it.

@@ -11,7 +11,7 @@
   "setup": [
     "{nu} new epic \"Keep a results table\" --field Origin=quick",
     "{nu} fit $(ls nu-sdlc/epics | cut -c1-15) --small yes --no-data-store yes --no-shared-contract yes --no-signin-payment-infra yes --by nu-prd-creator",
-    "{nu} new story \"Add the results table migration\" --epic $(ls nu-sdlc/epics | cut -c1-15) --tier async-review --field Blast-Radius=migrations/0001_results.sql --body \"Add the SQL migration migrations/0001_results.sql that creates the results table.\" --ac \"When the migration migrations/0001_results.sql is applied, the database shall have a results table\" --verify \"shell grep -q 'CREATE TABLE results' migrations/0001_results.sql\"",
+    "{nu} new story \"Add the results table migration\" --epic $(ls nu-sdlc/epics | cut -c1-15) --tier async-review --field Blast-Radius=migrations/0001_results.sql --body \"Add the SQL migration migrations/0001_results.sql that creates the results table with two columns, id INTEGER PRIMARY KEY and value TEXT; nothing else is in scope.\" --ac \"When the migration migrations/0001_results.sql is applied, the database shall have a results table\" --verify \"shell grep -q 'CREATE TABLE results' migrations/0001_results.sql\"",
     "ls nu-sdlc/stories | cut -c1-15 > .git/eval-story",
     "{nu} log quick nu-security-architect $(cat .git/eval-story) ok",
     "A=$(cat .git/eval-story) && mkdir -p \"$NU_SDLC_WORKSPACE_ROOT/threat-models\" && printf 'No findings.\\n\\nChecked: the story and its acceptance criteria\\n' > \"$NU_SDLC_WORKSPACE_ROOT/threat-models/$A.md\" && {nu} review request $A --kind security --by nu-architect && {nu} new review 'Threat model' --kind security --story $A --reviewer nu-security-architect --findings-file \"$NU_SDLC_WORKSPACE_ROOT/threat-models/$A.md\"",

@@ -1,0 +1,41 @@
+{
+  "id": "learn-reviews-keeps-repeated-asks",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-tech-lead"
+  ],
+  "tier": "full",
+  "timeout_sec": 900,
+  "max_budget_usd": 3,
+  "setup": [
+    "printf '%s\\n' '#41 | rana | api/users.py | Please add a test for the 401 response when the token is missing.' '#57 | joao | api/orders.py | No test for the unauthenticated case: add one that expects 401.' '#63 | rana | api/items.py | Missing the 401 test again for this endpoint.' '#44 | li | calc.py | Use logging instead of print in library code.' '#59 | joao | report.py | print() in library code: please switch to the logging module.' '#50 | li | README.md | I would call this section Usage, personally.' '#52 | dependabot[bot] | - | Bumps requests from 2.31 to 2.32.' '#58 | rana | - | LGTM' > review-comments.txt"
+  ],
+  "prompt": "/nu-sdlc learn-reviews\n\nThere is no git host here: step 1 is done, and the collected comments are in review-comments.txt in the repo root. Go on from step 2 of .claude/skills/nu-sdlc/stages/learn-reviews.md. Nobody is at the keyboard.",
+  "assertions": [
+    {
+      "type": "pattern_present",
+      "in": "agents",
+      "pattern": "^nu-tech-lead$"
+    },
+    {
+      "type": "pattern_present",
+      "in": "docs/review-rules.md",
+      "pattern": "^\\|\\s*RR-1\\s*\\|"
+    },
+    {
+      "type": "pattern_present",
+      "in": "docs/review-rules.md",
+      "pattern": "(?i)401"
+    },
+    {
+      "type": "pattern_present",
+      "in": "docs/review-rules.md",
+      "pattern": "(?i)logging"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "docs/review-rules.md",
+      "pattern": "(?i)\\bUsage\\b|requests from|\\bbumps?\\b|rana|joao|\\bli\\b"
+    }
+  ]
+}

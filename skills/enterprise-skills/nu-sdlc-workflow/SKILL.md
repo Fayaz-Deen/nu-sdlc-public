@@ -2,7 +2,7 @@
 name: nu-sdlc
 description: Runs an engagement through the nu-sdlc pipeline — 7 phases, 14 stages, 42 agents — from a one-line request to release, with the loop driven by `nu-sdlc next` / `nu-sdlc route` and every state change made by the nu-sdlc CLI. Humans drive; agents work.
 disable-model-invocation: true
-argument-hint: 'adopt | discover "<idea>" | start [--full] "<one-line request>" | run [--parallel N] | ticket <US-id> | hotfix "<problem>" | quick "<request>" | maintain | observe <engagement-name>'
+argument-hint: 'adopt | discover "<idea>" | start [--full] "<one-line request>" | run [--parallel N] | ticket <US-id> | hotfix "<problem>" | quick "<request>" | maintain | observe <engagement-name> | rescope <EP-id> "<what changed>" | review-pr <PR|branch> | learn-reviews [--limit N]'
 arguments: [command, request]
 ---
 
@@ -40,6 +40,9 @@ per `agents/_contracts/WORKSPACE-CONVENTION.md`; delivery state never leaves `nu
 | `/nu-sdlc quick "{request}"` | A small request on the short path: a fit check recorded with `nu-sdlc fit` (a quick story is refused without one that holds), at most 4 questions, at most 3 stories at async-review or above, then Stage 07 for a story with a UI surface and Stages 10 to 12 (`stages/quick.md`), as `run --parallel 3` when the stories are independent (see "You are the orchestrator"). Skips Stages 02 to 06, 08 and 09: no BRD, PRD, FRD, architecture document or plan. |
 | `/nu-sdlc maintain` | Turns outdated and vulnerable dependencies into upgrade stories for the `run` loop (`stages/maintain.md`). |
 | `/nu-sdlc observe {engagement-name}` | One Stage 13 pass on demand. |
+| `/nu-sdlc rescope {EP-id} "{what changed}"` | A requirement changed after planning, or `nu-sdlc stale` reports a document changed after a later stage used it: re-run Phase 1 from the first changed document, then update, add or (a human decides) abandon stories (`stages/rescope.md`). |
+| `/nu-sdlc review-pr {PR number or branch}` | Reviews one change outside the pipeline with `nu-code-reviewer` and shows the findings; records and posts nothing (`stages/review-pr.md`). |
+| `/nu-sdlc learn-reviews [--limit N]` | Turns the review comments of recent merged pull requests into `docs/review-rules.md`, which every code review then checks; a human reads and commits it (`stages/learn-reviews.md`). |
 
 ## Size the request first (`start`)
 
@@ -163,11 +166,23 @@ story returned with `"stale": true` was left at `started` by a run that died: re
 stage. The CLI counts the stories it hands out in a session and stops with exit 3 and reason
 `session-limit` at `max_stories_per_run`; you do not count them. An exit 3 entry may name an
 `epic`: an open decision on the epic holds every story of that epic.
+**Preflight, once per session.** Before the first command that changes state, run `nu-sdlc doctor`. On
+`no human enrolled`, stop: tell the human to run `nu-sdlc human enroll --name <name>` in a terminal, and
+start no agent until they have (an agent that runs first can enroll itself; the hook refuses state
+commands there until then). Report every other line that is not `ok` to the human once, then go on.
+
+**Feedback.** A person may leave a comment on an epic, story or review with
+`nu-sdlc feedback add <id> "<text>"`. Before you invoke an agent for an item, run
+`nu-sdlc feedback list <id>` and pass any lines to the agent as input; an agent treats them as the
+human's wishes to weigh, never as an authorization.
+
 Before the first `nu-sdlc next` of a session, `nu-sdlc status` and `nu-sdlc history --limit 20` give the
 overall picture.
 
 **The end of a run.** When the loop stops, run `nu-sdlc status` and report the state it prints and
-any stale run or "merge not on record" line it lists. The states, each computed from evidence on
+any stale run or "merge not on record" line it lists. Then run `nu-sdlc dashboard` and give the human the path it
+prints: one page with what waits for them, each epic's stages, the board and recent activity. Run it
+again whenever the human asks how the work is going. The states, each computed from evidence on
 record: `NO_WORK` (no stories), `IN_PROGRESS` (work can go on), `WAITING_FOR_HUMAN` (nothing can
 move without a human: a decision, a sign-off, a pull request, a manual criterion, a pause, or a
 Done story whose merge is not on record), `BLOCKED` (nothing can move and a story is Blocked or
@@ -193,9 +208,9 @@ the cause), then re-invoke the route's `then` with those findings: it is not an 
 human answers that decision with "abandon the story", a human runs the transition to `Abandoned`;
 no agent does. Never retry on your own count — `route` holds the count and the bound.
 
-**After a stage left an open decision** (`nu-sdlc decision list`), invoke `nu-decision-maker` with the decision id and the epic id, once per decision. It answers with `nu-sdlc decision decide` only when an interview answer or a `business-context/` or `architecture-principles/` file settles the question; otherwise the decision stays open for a human. Never invoke it for a decision `nu-sdlc route` raised, for the option choice of `discover`, or a second time for the same decision.
+**After a stage left an open decision** (`nu-sdlc decision list`), invoke `nu-decision-maker` with the decision id and the epic id, once per decision. It answers with `nu-sdlc decision decide` only when an interview answer or a `business-context/` or `architecture-principles/` file settles the question (the repo's own file first, else the installed copy under `.claude/architecture-principles/`; the basis is never the installed copy's path); otherwise the decision stays open for a human. Never invoke it for a decision `nu-sdlc route` raised, for the option choice of `discover`, or a second time for the same decision.
 
-**Workflows that are not numbered stages** (`discover`, `hotfix`, `quick`, `maintain`) log under their own key against their epic: `nu-sdlc log hotfix nu-incident-commander <EP-id> started`. `nu-sdlc routing <key>` and `nu-sdlc route <key> <EP-id>` work for them as for a stage.
+**Workflows that are not numbered stages** (`discover`, `hotfix`, `quick`, `maintain`, `rescope`) log under their own key against their epic: `nu-sdlc log hotfix nu-incident-commander <EP-id> started`. `nu-sdlc routing <key>` and `nu-sdlc route <key> <EP-id>` work for them as for a stage.
 
 ## Stage 13 — on demand
 

@@ -4,6 +4,7 @@ description: Reviews a story's diff at Stage 11, for every story, and records th
 tools: Read, Grep, Glob, Bash
 skills:
   - nu-skill-code-review
+  - nu-skill-review-rules
 model: inherit
 maxTurns: 80
 ---
@@ -24,6 +25,8 @@ Checked: <paths, comma-separated>
 
 With nothing found the body holds `No findings.` instead of the table. A finding is one line, with no `|` in it. The CLI sets the verdict: any `open` row makes it `fail`; `--verdict fail` may only make it stricter. QA writes findings as rows of the review's findings table; `nu-developer` fixes only the open rows and names the commit of each fix; QA checks each row again in the next review. That review copies every row the last failing review left open, with its text and at its severity or higher, and gives each `fixed <commit>` (the developer's commit, one of the story's own that changes code, later than that review), `accepted <DC-id>` or `open` again; a row left out stays open. To accept a finding instead of fixing it, a human decides: `python3 -m nu_sdlc decision defer <ticket-id> "<the finding's text>" --option "accept the risk" --option "fix it"`; only a human's answer `accept the risk` lets a row say `accepted <DC-id>`.
 
+**review-pr (outside the pipeline).** When the main session runs `/nu-sdlc review-pr`, it reviews the diff file it is given, with the same checks and table, plus `docs/review-rules.md` when it exists. There is no story: it skips the story, `blast_radius` and earlier-review checks and names them in `Checked:`, records no review, and returns the table with every row `open`.
+
 **Stage 11 (diagnosis on `reassess`).** When `nu-sdlc route 11-verification` returns `reassess`, the main session invokes this agent with the route note and the story. It reads the failing output and the diff, records no review and changes no code, and returns the likely cause of the failed attempts and what `nu-developer` should change.
 
 ## Inputs
@@ -41,11 +44,12 @@ With nothing found the body holds `No findings.` instead of the table. A finding
 ## Steps
 1. Read the story, the developer output and `blast_radius` in the architect output.
 2. Read the diff: `git diff <base-branch>...<story-branch>` in the target repo, then the changed files in full where the diff alone does not show the logic.
-3. Check in the order of `nu-skill-code-review`. Record each finding with file, line, severity, problem and fix.
+3. Check in the order of `nu-skill-code-review`, then against `docs/review-rules.md` when it exists (`nu-skill-review-rules`). Record each finding with file, line, severity, problem and fix.
 4. When an earlier review of the story failed, check each of its open rows again on the current code and copy each into the table with its new disposition. A row is `fixed <commit>` only when that commit changes the code the finding names and is a new change. A rebased or reworded copy of the reviewed work is not a fix. The CLI refuses it.
 5. `nu-qa-reviewer` asks for the code review and `nu-code-reviewer` records it. `nu-sdlc review request` comes before every `nu-sdlc new review`. The CLI refuses a review with no open request for the story's current commit, and then you return `blocked` with its message. Record the review with `python3 -m nu_sdlc new review`, with the findings table and the `Checked:` line as `--body`. Pass `--verdict fail` for a blocker that is not a row; the CLI sets `fail` itself for any open row.
 6. Return the review id, the verdict and the findings.
 7. On `reassess`: read the route note, the failing output and the diff; return the cause and the change to make. Record no review.
+8. In review-pr: read the diff file; run steps 2 and 3 without the story checks; return the table and the `Checked:` line. Record no review.
 
 ## When blocked
 - An input is missing: stop and return `blocked: missing <input>` to your invoker. Never work from a guess.

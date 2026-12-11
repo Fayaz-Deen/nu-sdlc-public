@@ -160,7 +160,22 @@ def measure(root: Path, story, cache: dict | None = None) -> tuple[set[str] | No
     return memo[(story.id, story.status)]
 
 
-def _measure(root: Path, story, cache: dict, branch, entries, profile) -> tuple[set[str] | None, str, set[str]]:
+AGENT_CONFIG = ".claude/"      # hooks, agent definitions, skills, the installed principles
+
+
+def agent_config_changes(root: Path, story) -> list[str]:
+    """The paths under `.claude/` the story's branch changes. `measure` leaves them out (they are the
+    pipeline's own, not product work), so this asks separately: a story never changes the guard, the
+    agents or the skills; `nu-sdlc install`, run by a human on the base branch, does. Only the branch's
+    commits count: right after `init` the install sits untracked in the worktree, and is not the story's."""
+    from . import branch, paths as entries, profile
+    # no worktrees in the cache: `_measure` then reads the committed diff only, not worktree status
+    found, _, _ = _measure(root, story, {"worktrees": []}, branch, entries, profile, skip=("nu-sdlc/",))
+    return sorted(p for p in (found or ()) if p.startswith(AGENT_CONFIG))
+
+
+def _measure(root: Path, story, cache: dict, branch, entries, profile,
+             skip: tuple[str, ...] = OWN_PATHS) -> tuple[set[str] | None, str, set[str]]:
     if "starts" not in cache:
         cache["starts"] = branch.recorded_starts(root)
     start = cache["starts"].get(story.id)
@@ -202,7 +217,7 @@ def _measure(root: Path, story, cache: dict, branch, entries, profile) -> tuple[
     added: set[str] = set()
     for st, names in rows:
         for p in names:
-            if not p or p.startswith(OWN_PATHS):
+            if not p or p.startswith(skip):
                 continue
             try:
                 n = entries.normalise(p)

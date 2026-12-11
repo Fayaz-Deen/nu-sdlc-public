@@ -51,8 +51,12 @@ findings. Each specialist returns its findings in its reply; `nu-qa-reviewer` wr
 `outputs/nu-qa-reviewer-output.json`. A finding that asks for a higher tier is applied with
 `nu-sdlc tier <US-id> <tier> --stage 11-verification --by nu-qa-reviewer` (never loosens).
 
+When the ticket has `artifacts/09-planning/test-plan.md`, `nu-qa-reviewer` checks it row by row (`nu-skill-test-plan`): the named test exists, covers the obligation and passes. A row that is `missing` or `fails` is a finding, routed like any other.
+
 Then the acceptance criteria decide: **`nu-sdlc verify run <US-id>`**. This is the only thing that
-writes `Verified:`. A `manual` AC stays pending until a human runs `nu-sdlc verify mark`. If one is pending: `nu-sdlc log 11-verification nu-qa-reviewer <US-id> deferred --note "manual AC<n> pending"`, skip the review and the transition, and go back to `nu-sdlc next`. `nu-sdlc next` holds the story until a human has marked the criterion, then hands it out again at Stage 11.
+writes `Verified:`. Fix the code, not the check: once `nu-sdlc verify run` has run, changing or
+removing a criterion's `Verify:` line opens a decision only a human answers, and the story waits for
+it; adding a criterion does not. A `manual` AC stays pending until a human runs `nu-sdlc verify mark`. If one is pending: `nu-sdlc log 11-verification nu-qa-reviewer <US-id> deferred --note "manual AC<n> pending"`, skip the review and the transition, and go back to `nu-sdlc next`. `nu-sdlc next` holds the story until a human has marked the criterion, then hands it out again at Stage 11.
 
 On FAIL: `nu-sdlc route 11-verification <US-id> --note "AC<n>: <tail of output>"`. `retry` → hand
 back to `nu-developer` (Stage 10) for the failing ACs only, then re-run `verify run`;

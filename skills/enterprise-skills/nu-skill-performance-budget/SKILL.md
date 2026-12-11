@@ -9,7 +9,7 @@ description: How to check a change against the performance budgets (API p95, Cor
 Auto-loads for `nu-performance-engineer`. Use it whenever a change touches an endpoint or a page and its speed must be judged.
 
 ## Method
-1. Read the budgets in `architecture-principles/performance-budgets.md`:
+1. Read the budgets in `architecture-principles/performance-budgets.md` (the repo's own file first, else the installed copy under `.claude/architecture-principles/`):
    - API endpoint: 500 ms at the 95th percentile, measured at the service boundary.
    - Page, at the 75th percentile: Largest Contentful Paint (LCP) at most 2.5 s, Interaction to Next Paint (INP) at most 200 ms, Cumulative Layout Shift (CLS) at most 0.1.
 2. Read the engagement's `business-context/` file. It may set a tighter budget; use it. A looser budget counts only if a decision record allows it; cite that record.

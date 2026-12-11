@@ -3,6 +3,8 @@
 Source of truth for what every `agents/nu-*.md` file must contain, and for the one conduct
 block they all share. `nu-sdlc scan` enforces the mechanical parts; `nu_sdlc/tests/test_loop.py`
 enforces the rest. Referenced from `CLAUDE.md`.
+What belongs in an agent file, a skill or a stage prompt, and how to keep each small:
+`CONTEXT-ENGINEERING.md`. Starting points: `agents/_templates/agent-template.md` and `skill-template.md`.
 
 ## Frontmatter (Claude Code subagent format)
 
