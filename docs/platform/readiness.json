@@ -1,0 +1,167 @@
+{
+  "version": "1.0.0",
+  "date": "2026-12-10",
+  "note": "Scored by scripts/readiness.py. States are the author's claim; levels come only from tests that run now. Level 5 needs `sustained` evidence, which no criterion has yet.",
+  "dimensions": [
+    {
+      "name": "Universal project support",
+      "criteria": [
+        {"id": "U1", "text": "Register any git repo: init writes per-repo state, adopt inventories stack, tests, docs, CI", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_adopt.py::test_inventory_detects_stack_tests_docs_ci_and_git", "nu_sdlc/tests/test_adopt.py::test_adopt_is_idempotent", "nu_sdlc/tests/test_adopt.py::test_adopt_on_non_git_dir"]},
+        {"id": "U2", "text": "Project profile detected from manifests, never by running anything; a missing command is not a pass", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_profile.py::test_detect_fills_only_unset_keys", "nu_sdlc/tests/test_profile.py::test_detect_reads_package_json_and_pyproject", "nu_sdlc/tests/test_floor.py::test_the_floor_fails_when_no_test_command_is_set"]},
+        {"id": "U3", "text": "Multi-project isolation: separate state, claims, ledger chain identity; no cross-project acts", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_multi_project.py::test_two_projects_claim_concurrently_without_seeing_each_other", "nu_sdlc/tests/test_multi_project.py::test_a_project_cannot_act_on_a_story_of_another"],
+         "adversarial": ["nu_sdlc/tests/test_multi_project.py::test_evidence_replayed_from_another_project_breaks_the_ledger", "nu_sdlc/tests/test_ledger_chain.py::test_state_override_to_another_repository_is_refused"]},
+        {"id": "U4", "text": "Detection beyond Makefile, package.json, pyproject, Cargo, go.mod (Gradle, Maven lint, .NET, IaC, mobile)", "state": "partial", "tests": []},
+        {"id": "U5", "text": "Cross-repo project registry with per-project credentials", "state": "missing"}
+      ]
+    },
+    {
+      "name": "Requirements and planning",
+      "criteria": [
+        {"id": "R1", "text": "Interview with bounded questions; read-back closes it; quick-lane fit record", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_interview.py::test_record_assigns_ids_in_order", "nu_sdlc/tests/test_interview.py::test_record_refuses_the_41st_answer", "nu_sdlc/tests/test_fit.py::test_a_quick_story_is_refused_without_a_fit_record"]},
+        {"id": "R2", "text": "Stage contracts: BRD, PRD, FRD trace back; every stage has a contract", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_stage_contracts.py::test_every_stage_has_a_contract_and_a_trigger_including_stage_01", "nu_sdlc/tests/test_stage_contracts.py::test_brd_prd_frd_are_distinct_contracts_that_trace_back"]},
+        {"id": "R3", "text": "Execution graph validated against policy (risk, capability, reviews, path overlap)", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_graph.py::test_risk_understatement_is_refused", "nu_sdlc/tests/test_graph.py::test_missing_test_is_refused", "nu_sdlc/tests/test_graph.py::test_cycle_and_unknown_dependency_are_refused"],
+         "adversarial": ["nu_sdlc/tests/test_graph.py::test_an_agent_may_not_take_a_human_only_task", "nu_sdlc/tests/test_graph.py::test_path_traversal_in_a_plan_is_refused"]},
+        {"id": "R4", "text": "Acceptance contract frozen before work: a changed Verify line goes to a human", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_adversarial_integrity.py::test_a_check_changed_after_a_run_goes_to_a_human", "nu_sdlc/tests/test_adversarial_integrity.py::test_only_a_human_answers_the_changed_checks_decision"],
+         "adversarial": ["nu_sdlc/tests/test_adversarial_integrity.py::test_a_verify_line_swapped_after_a_passing_run_is_not_the_line_that_passed"]},
+        {"id": "R5", "text": "AC prose change (Verify line unchanged) goes to a human", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_adversarial_integrity.py::test_a_check_changed_after_a_run_goes_to_a_human"]}
+      ]
+    },
+    {
+      "name": "Architecture and project intelligence",
+      "criteria": [
+        {"id": "A1", "text": "Blast-Radius declared and measured; undeclared paths refused at release; late overlaps fail the floor", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_completion.py::test_done_is_refused_for_a_path_outside_the_blast_radius"],
+         "adversarial": ["nu_sdlc/tests/test_guard_probes.py::test_a_hand_edit_of_the_blast_radius_is_refused"]},
+        {"id": "A2", "text": "Sensitive paths raise the tier; tier never lowers", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_graph.py::test_sensitive_path_raises_the_minimum_even_when_the_request_says_ui"]},
+        {"id": "A3", "text": "Incremental codebase index (imports, test map, dependents) with freshness", "state": "missing"},
+        {"id": "A4", "text": "Architecture rules engine (module boundaries, cycles, unapproved deps, ADR required)", "state": "designed"}
+      ]
+    },
+    {
+      "name": "Execution and orchestration",
+      "criteria": [
+        {"id": "E1", "text": "One authoritative next/plan from CLI state; exit codes for stop reasons", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_loop.py::test_next_resume_at_by_status_and_ledger", "nu_sdlc/tests/test_loop.py::test_pause_and_resume"]},
+        {"id": "E2", "text": "Claims with leases; no double claim under real concurrency; expiry frees work", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_parallel.py::test_claimed_story_is_not_handed_out_again_until_released", "nu_sdlc/tests/test_parallel.py::test_expired_lease_frees_the_story"],
+         "adversarial": ["nu_sdlc/tests/test_parallel.py::test_concurrent_next_calls_never_return_the_same_story", "nu_sdlc/tests/test_state_guards.py::test_release_refuses_another_claimants_story"]},
+        {"id": "E3", "text": "Parallel groups never share paths; merges serialised by a lease", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_parallel.py::test_next_parallel_holds_a_story_that_overlaps_another_claimants_story", "nu_sdlc/tests/test_parallel.py::test_merge_lock_lease_survives_between_calls_and_refuses_a_second_holder"]},
+        {"id": "E4", "text": "Supervisor scripts/run.sh drives next and launches sessions, owning no state", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_supervisor.py::test_one_story_is_one_launch_in_accept_edits_mode", "nu_sdlc/tests/test_supervisor.py::test_stop_file_launches_nothing"],
+         "adversarial": ["nu_sdlc/tests/test_supervisor.py::test_no_human_enrolled_launches_nothing", "nu_sdlc/tests/test_supervisor.py::test_five_fast_deaths_give_up"]},
+        {"id": "E5", "text": "Fencing of late writes from a worker whose lease expired; log renews the lease", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_parallel.py::test_a_log_with_the_claimant_renews_its_lease"],
+         "adversarial": ["nu_sdlc/tests/test_parallel.py::test_a_worker_that_lost_its_lease_is_fenced_off"]}
+      ]
+    },
+    {
+      "name": "Independent verification and quality",
+      "criteria": [
+        {"id": "V1", "text": "Verify floor on the exact commit; evidence bound to commit and commands; stale evidence refused", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_evidence.py::test_a_new_commit_makes_the_floor_stale", "nu_sdlc/tests/test_evidence.py::test_changed_commands_make_the_floor_evidence_stale"],
+         "adversarial": ["nu_sdlc/tests/test_adversarial_integrity.py::test_a_verified_line_moved_to_a_newer_commit_by_hand_is_stale_evidence", "nu_sdlc/tests/test_floor.py::test_an_agent_cannot_log_a_floor_result_by_hand"]},
+        {"id": "V2", "text": "Test-guard: deleted, skipped, weakened tests and checks that pass without the change raise the tier", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_floor.py::test_a_weakened_test_file_raises_the_tier", "nu_sdlc/tests/test_floor.py::test_a_removed_test_case_raises_the_tier"],
+         "adversarial": ["nu_sdlc/tests/test_floor.py::test_a_check_that_passes_without_the_change_raises_the_tier", "nu_sdlc/tests/test_floor.py::test_a_weakened_test_behind_a_suite_check_is_caught"]},
+        {"id": "V3", "text": "Independent code review by another seat; self review refused", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_reviews.py::test_a_typed_author_cannot_make_a_review_independent"],
+         "adversarial": ["nu_sdlc/tests/test_stage_contracts.py::test_review_independence_a_self_review_is_refused_by_the_graph"]},
+        {"id": "V4", "text": "Flaky test detection raises the tier and is never a pass", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_floor.py::test_a_test_command_that_fails_then_passes_is_flaky_and_raises_the_tier", "nu_sdlc/tests/test_floor.py::test_a_test_command_that_fails_twice_is_a_failure_not_flaky"]},
+        {"id": "V5", "text": "Reviewer identity bound to a recorded agent run (not a typed name); mutation testing", "state": "missing"}
+      ]
+    },
+    {
+      "name": "Security and trust boundaries",
+      "criteria": [
+        {"id": "S1", "text": "Human-only actions need a terminal and passphrase; agent process refused", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_human_boundary.py::test_agent_process_is_refused_by_the_code_path", "nu_sdlc/tests/test_human_auth.py::test_an_effect_without_an_authorization_fails_the_gate"],
+         "adversarial": ["nu_sdlc/tests/test_human_boundary.py::test_no_environment_variable_makes_a_process_the_human", "nu_sdlc/tests/test_human_auth.py::test_a_nonce_cited_twice_or_for_another_scope_fails_the_gate"]},
+        {"id": "S2", "text": "Guard hook fails closed when it cannot run", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_fail_closed.py::test_shell_import_failure_blocks_protected", "nu_sdlc/tests/test_hooks_block.py::test_a_check_that_cannot_run_fails_closed"],
+         "adversarial": ["nu_sdlc/tests/test_fail_closed.py::test_crash_in_decide_blocks_push_allows_edit", "nu_sdlc/tests/test_fail_closed.py::test_malformed_payload_blocks_protected_text"]},
+        {"id": "S3", "text": "Hash-chained ledger; edits, deletions, reorders fail the gate", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_ledger_chain.py::test_edited_event_breaks_the_chain_and_fails_the_gate", "nu_sdlc/tests/test_ledger_chain.py::test_deleted_event_breaks_the_chain"],
+         "adversarial": ["nu_sdlc/tests/test_ledger_chain.py::test_audit_checkpoint_sees_a_rollback"]},
+        {"id": "S4", "text": "Secrets scan and SAST/dependency commands required from async-review", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_floor.py::test_a_planted_secret_fails_the_floor", "nu_sdlc/tests/test_floor.py::test_an_async_review_story_needs_the_security_commands", "nu_sdlc/tests/test_floor.py::test_a_failing_security_command_fails_the_floor"]},
+        {"id": "S5", "text": "OS-level separation: CLI and state under another OS user, so an agent cannot rewrite the whole chain", "state": "designed"},
+        {"id": "S6", "text": "SBOM, licence and provenance evidence", "state": "missing"}
+      ]
+    },
+    {
+      "name": "Recovery and resilience",
+      "criteria": [
+        {"id": "C1", "text": "Failure classification picks the recovery strategy; bounded retries; exhaustion blocks and asks a human", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_recovery_strategy.py::test_same_category_twice_changes_strategy", "nu_sdlc/tests/test_loop.py::test_route_retries_then_exhausts_into_blocked_and_decision"],
+         "adversarial": ["nu_sdlc/tests/test_state_guards.py::test_an_agent_cannot_reset_the_retry_count_with_a_logged_event", "nu_sdlc/tests/test_stage_contracts.py::test_a_duplicate_route_with_the_same_key_counts_once"]},
+        {"id": "C2", "text": "Crash safety: torn ledger lines reported and survived; stale runs resume", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_ledger_chain.py::test_partial_line_from_a_crash_is_reported_not_a_violation", "nu_sdlc/tests/test_ledger_chain.py::test_gate_names_a_torn_ledger_line"],
+         "adversarial": ["nu_sdlc/tests/test_ledger_chain.py::test_killed_writer_leaves_no_broken_chain"]},
+        {"id": "C3", "text": "Merge conflict routes the story back to Stage 10", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_recovery.py::test_a_merge_conflict_route_moves_a_verified_story_back_to_stage_10"]},
+        {"id": "C4", "text": "Provider usage limit: fallback model, then sleep until reset; fast deaths give up (run.sh)", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_supervisor.py::test_usage_limit_moves_the_next_launch_to_the_fallback_model", "nu_sdlc/tests/test_supervisor.py::test_five_fast_deaths_give_up"]}
+      ]
+    },
+    {
+      "name": "AI intelligence and cost governance",
+      "criteria": [
+        {"id": "M1", "text": "Usage record per run (model, tokens, cost, source); unknown cost is not zero", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_usage.py::test_record_writes_only_what_was_given", "nu_sdlc/tests/test_usage.py::test_a_run_without_cost_is_unknown_not_zero", "nu_sdlc/tests/test_usage.py::test_summary_groups_and_cost_per_done_story"],
+         "adversarial": ["nu_sdlc/tests/test_usage.py::test_log_cannot_forge_a_usage_event", "nu_sdlc/tests/test_usage.py::test_record_refuses_bad_values"]},
+        {"id": "M2", "text": "Budgets (total, per story) stop next for a human; human-only to raise", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_usage.py::test_total_budget_stops_next_for_a_human", "nu_sdlc/tests/test_usage.py::test_story_budget_holds_that_story_only"],
+         "adversarial": ["nu_sdlc/tests/test_usage.py::test_budget_keys_are_human_only_and_numbers"]},
+        {"id": "M3", "text": "Agent performance from the ledger (first-pass rate, failures by category)", "state": "partial", "tests": []},
+        {"id": "M4", "text": "Provider-independent model registry and routing by measured quality and cost", "state": "missing"},
+        {"id": "M5", "text": "Usage from provider data: `usage record-run` reads the session's own result line; `usage record` stays open to agents", "state": "partial",
+         "tests": ["nu_sdlc/tests/test_usage.py::test_record_run_reads_the_sessions_own_result_line", "nu_sdlc/tests/test_usage.py::test_record_run_without_a_result_line_records_nothing", "nu_sdlc/tests/test_supervisor.py::test_each_session_records_its_provider_usage_on_the_story"]}
+      ]
+    },
+    {
+      "name": "Release, deployment and operations",
+      "criteria": [
+        {"id": "D1", "text": "Release gate: floor on tip, review, sign-off for hard-gate; Released only from a human record", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_floor.py::test_the_release_gate_needs_a_floor_pass_on_the_current_commit", "nu_sdlc/tests/test_completion.py::test_released_never_without_the_human_record"],
+         "adversarial": ["nu_sdlc/tests/test_completion.py::test_a_tag_on_a_remote_never_makes_it_released", "nu_sdlc/tests/test_forgery_boundary.py::test_refused_r2_a_forged_ready_state_is_not_released"]},
+        {"id": "D2", "text": "Rollback is a human-only record, never confused with an executed rollback", "state": "partial",
+         "tests": ["nu_sdlc/tests/test_stage_contracts.py::test_rollback_needs_a_recorded_release_and_is_human_only"]},
+        {"id": "D3", "text": "Deployment execution, smoke tests and health checks against an environment", "state": "missing"},
+        {"id": "D4", "text": "Remote CI status as release evidence; server-side branch protection", "state": "missing"}
+      ]
+    },
+    {
+      "name": "Observability, governance and continuous improvement",
+      "criteria": [
+        {"id": "O1", "text": "Dashboard from CLI state only; escapes text; loads nothing", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_dashboard.py::test_the_page_loads_nothing_and_escapes_every_text", "nu_sdlc/tests/test_dashboard.py::test_epic_stages_story_board_and_open_decisions_show"]},
+        {"id": "O2", "text": "Gate: one command checks every invariant, names torn lines", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_ledger_chain.py::test_gate_names_a_torn_ledger_line", "nu_sdlc/tests/test_adopt.py::test_cli_adopt_then_gate"]},
+        {"id": "O3", "text": "Readiness score computed from tests, reproducible", "state": "implemented",
+         "tests": ["nu_sdlc/tests/test_readiness.py::test_levels_follow_the_evidence", "nu_sdlc/tests/test_readiness.py::test_a_failing_blocker_denies_one_hundred_even_at_full_points"]},
+        {"id": "O4", "text": "Evals as a gated release check with repeat runs and pass rates", "state": "partial", "tests": []}
+      ]
+    }
+  ],
+  "hard_blockers": [
+    {"id": "HB1", "text": "An agent cannot authorize its own delivery", "tests": ["nu_sdlc/tests/test_human_boundary.py::test_agent_process_is_refused_by_the_code_path", "nu_sdlc/tests/test_reviews.py::test_a_typed_author_cannot_make_a_review_independent"]},
+    {"id": "HB2", "text": "Acceptance checks cannot be weakened silently", "tests": ["nu_sdlc/tests/test_floor.py::test_a_check_that_passes_without_the_change_raises_the_tier", "nu_sdlc/tests/test_adversarial_integrity.py::test_a_check_changed_after_a_run_goes_to_a_human"]},
+    {"id": "HB3", "text": "Authoritative state cannot be modified by an untrusted worker", "tests": ["nu_sdlc/tests/test_adversarial_integrity.py::test_a_shell_or_python_write_of_a_state_artifact_is_refused", "nu_sdlc/tests/test_ledger_chain.py::test_hand_appended_event_with_forged_link_is_rejected"], "note": "Known limit: the chain has no secret. The second test names behaviour that does not exist yet, so it is missing and this blocker fails on purpose."},
+    {"id": "HB4", "text": "Cross-project isolation holds", "tests": ["nu_sdlc/tests/test_multi_project.py::test_evidence_replayed_from_another_project_breaks_the_ledger"]},
+    {"id": "HB5", "text": "Mandatory security controls fail closed", "tests": ["nu_sdlc/tests/test_fail_closed.py::test_shell_import_failure_blocks_protected"]},
+    {"id": "HB6", "text": "Evidence cannot be replayed against another commit", "tests": ["nu_sdlc/tests/test_adversarial_integrity.py::test_a_verified_line_moved_to_a_newer_commit_by_hand_is_stale_evidence"]},
+    {"id": "HB7", "text": "Required approvals cannot be bypassed silently", "tests": ["nu_sdlc/tests/test_human_auth.py::test_a_nonce_cited_twice_or_for_another_scope_fails_the_gate"]},
+    {"id": "HB8", "text": "An unattended supervisor recovers safely", "tests": ["nu_sdlc/tests/test_supervisor.py::test_no_human_enrolled_launches_nothing", "nu_sdlc/tests/test_supervisor.py::test_five_fast_deaths_give_up"], "note": "scripts/run.sh, merged from claude/phase2-supervisor-66d122 on 2026-12-11."}
+  ]
+}

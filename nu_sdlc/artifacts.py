@@ -154,6 +154,13 @@ def load_config(root: Path) -> dict:
         # cli.cmd_next: no work is handed out until a human is enrolled, so the first enrollment is the
         # owner's, not an agent's (audit X7). Off unless the config sets it. `nu-sdlc init` writes true
         "human_before_work": False,
+        # reviews.record: a code or security review's reviewer needs a run of that agent on the subject,
+        # recorded by the Agent tool hook after the latest request (audit G4). Off unless the config
+        # sets it. `nu-sdlc init` writes true
+        "reviewer_runs": False,
+        # floor.missing_security_checks: none required unless the config names them. `nu-sdlc init` writes
+        # sast and deps from async-review up, so an older repository keeps its floor as it was
+        "security_checks": {"from_tier": "hard-gate", "commands": []},
     }
     p = state_root(root) / "config.json"
     if p.exists():

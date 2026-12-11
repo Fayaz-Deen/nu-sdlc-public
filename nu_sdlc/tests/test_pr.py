@@ -263,16 +263,19 @@ def opened(repo, gh):
     return s
 
 
-def view(state, decision="", reviews=(), comments=(), head=None):
-    """What `gh pr view` answers; `gh` names the head commit of every pull request."""
+GREEN = [{"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+
+
+def view(state, decision="", reviews=(), comments=(), head=None, checks=GREEN):
+    """What `gh pr view` answers; `gh` names the head commit of every pull request and its checks."""
     answer = {"state": state, "url": PR_URL, "reviewDecision": decision,
-              "reviews": list(reviews), "comments": list(comments)}
+              "reviews": list(reviews), "comments": list(comments), "statusCheckRollup": list(checks)}
     return (0, json.dumps({**answer, **({"headRefOid": head} if head else {})}), "")
 
 
-def merged_view(repo, s):
+def merged_view(repo, s, checks=GREEN):
     """A merged pull request whose head is the commit the floor passed on, as `pr open` pushed it."""
-    return view("MERGED", head=floor.last_result(repo, s.id)[1])
+    return view("MERGED", head=floor.last_result(repo, s.id)[1], checks=checks)
 
 
 def test_pr_sync_moves_a_merged_story_to_done(repo, origin, gh):
@@ -280,10 +283,82 @@ def test_pr_sync_moves_a_merged_story_to_done(repo, origin, gh):
     assert "pr sync" in loop.next_story(repo)[1]["stories"][0]["why"]
     gh.answers = [merged_view(repo, s)]
     assert cli.main(["--root", str(repo), "pr", "sync", s.id]) == 0
-    assert gh.calls[-1] == ("pr", "view", PR_URL, "--json", "state,url,reviewDecision,reviews,comments,headRefOid")
+    assert gh.calls[-1] == ("pr", "view", PR_URL, "--json", "state,url,reviewDecision,reviews,comments,headRefOid,statusCheckRollup")
     assert artifacts.find(repo, s.id).status == "Done"
     assert memory.read_events(repo, artifact_id=s.id)[-1]["note"] == f"merged {PR_URL}"
     assert loop.next_story(repo)[0] == loop.EXIT_ALL_DONE
+
+
+# ---------- the product's CI as evidence (config pr_ci) ----------
+
+def test_pr_sync_records_the_ci_at_the_head_once(repo, origin, gh):
+    s = opened(repo, gh)
+    head = floor.last_result(repo, s.id)[1]
+    gh.answers = [view("OPEN", head=head)] * 2
+    pr.sync(repo, s.id)
+    pr.sync(repo, s.id)
+    notes = [e["note"] for e in memory.read_events(repo, artifact_id=s.id) if e["note"].startswith("ci=")]
+    assert notes == [f"ci=green commit={head}: test=success"]
+    assert pr.latest_ci(repo, s.id) == ("green", head, [("test", "success")])
+
+
+def test_green_ci_lets_the_merged_story_be_done(repo, origin, gh):
+    s = opened(repo, gh)
+    gh.answers = [merged_view(repo, s)]
+    assert pr.sync(repo, s.id)["action"] == "done"
+    assert artifacts.find(repo, s.id).status == "Done"
+
+
+@pytest.mark.parametrize("checks, words", [
+    ([GREEN[0], {"__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "FAILURE"}],
+     "is red: lint (failure)"),
+    ([{"__typename": "StatusContext", "context": "ci/build", "state": "ERROR"}], "is red: ci/build (error)"),
+    ([GREEN[0], {"__typename": "CheckRun", "name": "e2e", "status": "IN_PROGRESS", "conclusion": ""}],
+     "is pending: e2e (in_progress)"),
+])
+def test_red_or_pending_ci_refuses_done_and_names_the_checks(repo, origin, gh, checks, words):
+    s = opened(repo, gh)
+    gh.answers = [merged_view(repo, s, checks=checks)]
+    out = pr.sync(repo, s.id)
+    assert out["action"] == "none" and any(words in e for e in out["errors"]), out
+    assert artifacts.find(repo, s.id).status == "Verified"
+
+
+def test_no_checks_refuses_done_unless_the_config_allows_none(repo, origin, gh):
+    s = opened(repo, gh)
+    gh.answers = [merged_view(repo, s, checks=())]
+    out = pr.sync(repo, s.id)
+    assert any("no CI checks" in e and "allow-none" in e for e in out["errors"])
+    set_config(repo, pr_ci="allow-none")
+    gh.answers = [merged_view(repo, s, checks=())]
+    assert pr.sync(repo, s.id)["action"] == "done"
+
+
+def test_allow_none_still_refuses_red_ci(repo, origin, gh):
+    s = opened(repo, gh)
+    set_config(repo, pr_ci="allow-none")
+    gh.answers = [merged_view(repo, s, checks=[{"name": "test", "status": "COMPLETED", "conclusion": "FAILURE"}])]
+    assert any("is red: test (failure)" in e for e in pr.sync(repo, s.id)["errors"])
+
+
+def test_a_repo_from_before_pr_ci_moves_to_done_as_before(repo, origin, gh):
+    s = opened(repo, gh)
+    cfg = repo / "nu-sdlc" / "config.json"
+    cfg.write_text(json.dumps({k: v for k, v in json.loads(cfg.read_text()).items() if k != "pr_ci"}))
+    gh.answers = [merged_view(repo, s, checks=[{"name": "test", "status": "COMPLETED", "conclusion": "FAILURE"}])]
+    assert pr.sync(repo, s.id)["action"] == "done"
+
+
+def test_ci_recorded_for_another_commit_is_not_evidence(repo, origin, gh, git):
+    s = opened(repo, gh)
+    (repo / "feature.txt").write_text("y\n")
+    git(repo, "commit", "-qam", "pushed on the host, never floored")
+    other = git(repo, "rev-parse", "HEAD")
+    gh.answers = [view("MERGED", head=other)]
+    out = pr.sync(repo, s.id)
+    assert out["action"] == "none" and any("not the commit the verify floor passed on" in e for e in out["errors"])
+    assert pr.latest_ci(repo, s.id)[1] == other
+    assert pr.ci_problem(repo, s.id, floor.last_result(repo, s.id)[1]).startswith(f"{s.id}: no CI result")
 
 
 def merged_and_branch_deleted(repo, git, s):

@@ -353,7 +353,9 @@ either says `retry` with the agent from `triggers[stage].on_fail` (while attempt
 `Blocked`, and defers a decision to a human with three options. Before the last retry of Stages 10
 and 11 it says `reassess` with `agent` and `then`: the session starts `agent` (`nu-tech-lead` at
 Stage 10, `nu-code-reviewer` at Stage 11) to diagnose, read-only, then re-invokes `then` with its
-findings; a reassess is not an extra attempt. When the human's answer to an exhausted story is to
+findings; a reassess is not an extra attempt. The last retry of Stages 10 and 11 also names
+`model` (the trigger's `escalate_model`, `opus`): the session starts the retrying agent on that model,
+since the same model already failed the earlier attempts. When the human's answer to an exhausted story is to
 abandon it, a human runs the transition to `Abandoned`. The count and the bound live in the ledger
 and the registry — an agent never retries on its own count.
 
@@ -419,8 +421,12 @@ and checks.
 
 `scripts/run.sh` runs the loop without a person at the keyboard. It asks
 `nu-sdlc next --parallel N --claimant <run-id>` for work and starts one headless session per
-hand-out: `claude -p "/nu-sdlc run <story ids>" --permission-mode acceptEdits --output-format
-stream-json --verbose`, with a new session id each time. It stops when `next` exits 3 (awaiting a
+hand-out: `claude -p "/nu-sdlc run <story ids>" --permission-mode acceptEdits --permission-prompts none
+--allowedTools Bash,Read,Write,Edit,Glob,Grep,Agent,Skill --setting-sources project --output-format
+stream-json --verbose`, with a new session id each time. Nobody answers a permission prompt in a
+headless run, so the tools are allowed up front (`NU_SDLC_ALLOWED_TOOLS` changes the list) and the
+project's own guard hook decides what a call may do; without the list every `nu-sdlc` Bash call
+waits for an approval that never comes and the run does nothing. It stops when `next` exits 3 (awaiting a
 human, including "no human is enrolled"), 4 (all done), 5 (paused) or fails. On exit 6 (all
 claimed) it waits and asks again. It keeps the NU-AURA supervisor's safety parts: one supervisor per
 repo (pid lock), a stop file, a back-off and a stop after 5 runs in a row that die within 2 minutes,
@@ -643,7 +649,7 @@ no old record: from then on an old record fails the gate too.
 
 A `Verify:` line is the author's, but a run binds to it. `nu-sdlc verify run` records which commit it
 ran on, which criteria passed and the exact Verify lines; a line changed afterwards voids the old pass
-until the next run. A changed or removed criterion after a recorded run opens one decision ("The
+until the next run. A changed, reworded or removed criterion after a recorded run opens one decision ("The
 Verify lines changed after a recorded verify run") that only a human answers, with
 `nu-sdlc decision resolve`, and Done waits for it: a corrected check cannot be told from a weakened one (`shell false`
 to `shell true` is both). A new criterion, a reorder or a renumbering opens nothing.
@@ -724,9 +730,24 @@ python3 evals/run.py --tier smoke                 # at most five cases
 python3 evals/run.py --case stage10-branch        # one case
 ```
 
-Evals cost money and need a Claude Code login, so they never run in CI. Results go to
-`evals/.results/`, which is not committed; `summary.json` records the commit they were run at and
-whether the checkout had uncommitted changes, because a result is evidence for that commit only.
+Evals cost money and need a Claude Code login, so they never run on push or pull request. Results go
+to `evals/.results/<time>/`, which is not committed; `summary.json` records the commit they were run
+at and whether the checkout had uncommitted changes, because a result is evidence for that commit
+only. It also holds each case's runs, passes, pass rate and cost (`per_case`), the cases the budget
+left unrun (`not_run`) and the total spent. The cost of a run is the `total_cost_usd` Claude Code
+reports; a run that reports none counts as its case's `max_budget_usd`.
+
+```
+python3 evals/run.py --tier smoke --repeat 3 --budget-usd 30   # each case 3 times; no launch past 30 USD
+python3 evals/run.py --gate evals/.results/<time>/summary.json --min-pass 1.0 --cases smoke
+```
+
+**Release rule.** Before tagging nu-sdlc, run `--tier smoke --repeat 3 --budget-usd <cap>` on a clean
+checkout of the commit to tag, then `--gate` on its `summary.json`. The gate exits 1 when a smoke
+case is missing or ran fewer than 3 times, its pass rate is under `--min-pass`, or the summary is for
+another commit (`--commit`, default `HEAD`) or was run with uncommitted changes. Tag only on exit 0.
+The `evals` GitHub workflow does the same when started by hand (Actions, `evals`, Run workflow); it
+needs an `ANTHROPIC_API_KEY` secret and uploads the results as an artifact.
 
 ### Triggers — failure hand-off without a daemon
 
@@ -933,6 +954,13 @@ Done starts to fail the gate. What a repository notices:
   `pr` and no human has set `integration` since: an edit of the git remote does not change that.
   A Done story without merge evidence is listed once by `status` as "merge not on record" and is
   not a gate failure; it keeps the state at `WAITING_FOR_HUMAN` until its branch is merged.
+- The product's CI is evidence on the pull-request route. Each `pr sync` reads the pull request's
+  head commit and its checks (`gh pr view --json headRefOid,statusCheckRollup`) and logs one `info`
+  event under `nu-sdlc` when the result changes: `ci=green|red|pending|none commit=<sha>: <check>=<result>; …`.
+  With `"pr_ci": "required"` in config.json (`nu-sdlc init` writes it) a merged story moves to Done
+  only when the latest recorded CI for the merged head is green; red or pending is refused with the
+  checks named, and a repo with no checks is refused unless config says `"pr_ci": "allow-none"`. A
+  repository from before the key checks no CI, as before; a human adds the key to turn it on.
 - In a git repository the moves to In Progress, Verified and Done need a recorded `nu-sdlc branch
   start`. A story already In Progress or Verified without one is not a gate failure; it runs
   `branch start` before it moves on.
@@ -965,8 +993,8 @@ With more than one human enrolled, add `--by <your name>` to each of them.
 |---|---|
 | `init [--product NAME] [--assets DIR] [--no-install] [--no-hooks]` | Create `nu-sdlc/`, then install agents, skills, registry and hooks. Idempotent. |
 | `adopt [--product NAME]` | Stage 00 for an existing codebase: `baseline.json`, the adoption epic, in-flight stories from unmerged branches and uncommitted work. Idempotent; re-run to refresh the baseline. |
-| `profile detect` · `profile show` · `profile set <key> <value>` | The repo profile in `config.json`: `base_branch`, `branch_pattern`, `commands.test`, `commands.lint`, `commands.format`, `commands.typecheck`, `integration`. `detect` fills only the keys that are not set and never runs a command it finds; `init` and `adopt` call it. `set` is **Human.** The value `null` switches one check off. |
-| `new epic\|story\|review "title" [...]` | Create an artifact. Ids are allocated here, never by hand. Stories need `--epic`, `--tier`, ≥1 `--ac` (paired positionally with `--verify "shell <cmd>"` or `manual`); `--field Depends-On=US-…,US-…` orders them for `next`. A review (`--kind code`, the default, or `security`) needs an open `review request` of that kind on the story's current commit, `--story` (or `--epic` for a security review of the design), `--reviewer <agent>` and the findings (`--body`, or `--findings-file` inside the repo or the workspace root; a security review needs the file): a table `| Finding | Severity | Disposition |` or `No findings.`, and one `Checked:` line. The CLI stamps `Kind`, `Commit`, `Paths-SHA1`, `Request`, `Findings-SHA256` (and `Scope-Paths`), writes the author's seats from the ledger's Stage 10 work and sets the verdict from the table; `--verdict fail` may only make it stricter. The checks are consistent with the ledger, not proof of who called. `--field` takes only `Origin` (epic) or `Blast-Radius`, `Depends-On`, `Points` (story); a review takes none. Status, Tier, Verified, Branch, PR, ids, the review fields and the sign-off are the CLI's. A title, criterion, `--verify` or `--body` that would read back as a header field, a status, a `Verify:`/`Verified:` line or a sign-off is refused: a new artifact starts as Draft with every criterion pending. |
+| `profile detect` · `profile show` · `profile set <key> <value>` | The repo profile in `config.json`: `base_branch`, `branch_pattern`, `commands.test`, `commands.lint`, `commands.format`, `commands.typecheck`, `commands.sast` (a static security scan), `commands.deps` (a dependency-vulnerability scan), `integration`, `budget.usd_total`, `budget.usd_per_story`. `detect` fills only the keys that are not set and never runs a command it finds, and never guesses `sast` or `deps`; `init` and `adopt` call it. `set` is **Human.** The value `null` switches one check off. |
+| `new epic\|story\|review "title" [...]` | Create an artifact. Ids are allocated here, never by hand. Stories need `--epic`, `--tier`, ≥1 `--ac` (paired positionally with `--verify "shell <cmd>"` or `manual`); `--field Depends-On=US-…,US-…` orders them for `next`. A review (`--kind code`, the default, or `security`) needs an open `review request` of that kind on the story's current commit, `--story` (or `--epic` for a security review of the design), `--reviewer <agent>` and the findings (`--body`, or `--findings-file` inside the repo or the workspace root; a security review needs the file): a table `| Finding | Severity | Disposition |` or `No findings.`, and one `Checked:` line. The CLI stamps `Kind`, `Commit`, `Paths-SHA1`, `Request`, `Findings-SHA256` (and `Scope-Paths`), writes the author's seats from the ledger's Stage 10 work and sets the verdict from the table; `--verdict fail` may only make it stricter. With `reviewer_runs` (config.json; `nu-sdlc init` writes true) the reviewer is also an agent that ran: the PreToolUse hook on the Agent tool logs one `agent-run <agent>` event for each story or epic id in the agent's prompt, and a review needs such a run of its reviewer after the latest request. That hook runs as the same OS user as the agents, and it proves a run was started on the story, not that the run read the diff. The checks are consistent with the ledger, not proof of who called. `--field` takes only `Origin` (epic) or `Blast-Radius`, `Depends-On`, `Points` (story); a review takes none. Status, Tier, Verified, Branch, PR, ids, the review fields and the sign-off are the CLI's. A title, criterion, `--verify` or `--body` that would read back as a header field, a status, a `Verify:`/`Verified:` line or a sign-off is refused: a new artifact starts as Draft with every criterion pending. |
 | `status` | One-screen summary: epics, stories by status, AC pass counts, open decisions, stale runs, Done stories whose merge is not on record, and a computed state for the repo and each epic: `NO_WORK`, `IN_PROGRESS`, `WAITING_FOR_HUMAN`, `BLOCKED`, `FAILED`, `DELIVERY_COMPLETE`, `RELEASE_READY`, `RELEASED` or `CANCELLED` (see "What you do"). |
 | `doctor` | A read: is this machine and repo set up for supervised operation (the hooks' `python3`, the guard hook, the human store, an enrolled human, a passphrase check). Exit 0 only when every line is ok. It checks the setup; it is no boundary. `docs/security/SUPERVISED-OPERATING-MODE.md`. |
 | `dashboard [--out FILE] [--watch SECONDS]` | A read: writes the delivery state as one self-contained HTML page (default `nu-sdlc/dashboard.html`): what waits for a human (open decisions, Blocked stories, stale runs), each epic's Stages 01 to 06, a board by status, each story's Stages 07 to 12, reviews and the last 30 ledger events. It loads nothing and escapes every text. `--watch` renders again every SECONDS (5 or more) in the foreground until Ctrl-C, and the page reloads itself. It shows records, not proof. Do not commit the page. |
@@ -981,7 +1009,7 @@ With more than one human enrolled, add `--by <your name>` to each of them.
 | `field <id> Blast-Radius "<paths>"` | Set a story's `Blast-Radius`: the file paths, folders or globs it may change (Stage 09, `quick`, `hotfix`; `nu-architect` widens it at Stage 12). Entries are normalised (`./` stripped); `..`, an absolute path and an entry that covers the whole repository or starts with a wildcard (`*`, `.`, `*.py`) are refused, and so is a value that does not cover what the story has changed. An agent's act, logged; `new story --field Blast-Radius=…` applies the same rules. `plan` reads it with the measured paths; a story without it never runs at the same time as another. Only this field. |
 | `verify run <id>` · `verify mark <id> --ac N [--by <who>]` | Execute every `Verify:` line and write `Verified:` as `yes (<date> @<sha7>)`, the commit it ran on (in git, refused on a checkout with uncommitted changes); or record a manual AC. `mark` is **Human** (passphrase). A manual AC counts only when the ledger holds the mark; a hand-written manual line fails the gate. |
 | `verify base` | Stage 12, after a local merge: the repo's test command on the base branch, logged with the commit (`FAILED` reads it). `nu-integrator` runs it instead of the test command. |
-| `verify floor <id>` | Stages 11 and 12. On the story's current commit: run the profile's test, lint, format and typecheck commands, scan the files the story changed for secrets, run the test guard (a finding raises the tier to hard-gate), and match the changed paths against `sensitive_paths` (a match raises an autonomous story to async-review) and `not_quick_paths` (a match in a quick story fails the floor and defers a decision). Both lists come from `config.json`, with defaults. Logs the result with the commit id. Runs only on the story's branch. Exit 1 on a failed command, a secret, a profile with no test command, or a story with no start commit (`branch start` writes it). |
+| `verify floor <id>` | Stages 11 and 12. On the story's current commit: run the profile's test, lint, format, typecheck, sast and deps commands (a test command that fails and then passes on one re-run is `flaky`, which raises an autonomous story to async-review; when `config.json` has `security_checks`, which `init` now writes, an absent `sast` or `deps` command fails the floor of an async-review or hard-gate story; an older repo requires none), scan the files the story changed for secrets, run the test guard (a finding raises the tier to hard-gate), and match the changed paths against `sensitive_paths` (a match raises an autonomous story to async-review) and `not_quick_paths` (a match in a quick story fails the floor and defers a decision). Both lists come from `config.json`, with defaults. Logs the result with the commit id. Runs only on the story's branch. Exit 1 on a failed command, a secret, a profile with no test command, or a story with no start commit (`branch start` writes it). |
 | `branch start <id>` | Stage 10. Create the story branch from `base_branch` (from `origin/<base>` when that is ahead), or switch to it, and write the story's `Branch` and `Base-SHA`. Refuses a working tree with uncommitted changes, and a switch that would change a tracked `nu-sdlc/` folder. |
 | `pr preview <id>` · `pr open <id> [--ready] [--by <who>]` · `pr sync <id>` | `preview` writes `nu-sdlc/pr/<id>.md`; for a Verified story only when `gate --release --story <id> --check` is clean (else exit 1 with the violations). `open` is **Human** (passphrase) and needs the same check clean before it asks. It pushes the branch and opens a draft pull request with `gh`: a title, an empty body. `sync` reads the pull request: merged → `Done`; changes requested → back to Stage 10, one time for each review; closed without a merge → the `PR` field is cleared. |
 | `interview record <EP-id> --area A --q "..." --a "..."` · `cover <EP-id> --area A --by <file>` · `show` · `status` · `confirm <EP-id> --by <who>` · `close <EP-id>` | The Stage 01 interview. `status` prints `closed`, `open` or `exempt` (exit 1 when open). `confirm` records the human's yes to the read-back; the main session runs it only after the human has said yes. Run by an enrolled human at a terminal, it asks for the passphrase and the confirmation cites it. `close` fails unless every area is answered or covered and the read-back is confirmed. |
@@ -991,7 +1019,9 @@ With more than one human enrolled, add `--by <your name>` to each of them.
 | `history [--stage S] [--agent A] [--artifact-id ID] [--limit N]` · `history --summary` | Query the ledger; or cycle-time and rework-rate per stage. |
 | `fit <EP-id> --small yes\|no --no-data-store yes\|no --no-shared-contract yes\|no --no-signin-payment-infra yes\|no --by <who>` | Record the four lines of the quick lane's fit check. A story of a quick epic is refused without a record that holds, and the gate reports one. A record that says it fits after one that said it does not is a human's: it asks for the passphrase at a terminal. |
 | `review request <US-id\|EP-id> --kind code\|security --by <agent>` | Ask for a review: logs the kind, the story's tip and a hash of its measured paths under the reserved name. Refused when the tip is unknown, the paths cannot be measured or the checkout has uncommitted changes. One request, one review. |
-| `next` | The loop's next story, or why to stop. Exit 0 work (`"stale": true` when the former run of its stage died) · 3 awaiting a human, or `session-limit` (the CLI counts the stories it hands out) · 4 all done · 5 paused. No state folder is an error (exit 1). |
+| `next` | The loop's next story, or why to stop. Exit 0 work (`"stale": true` when the former run of its stage died) · 3 awaiting a human, `session-limit` (the CLI counts the stories it hands out) or `budget` (recorded spend reached `budget.usd_total`; a story that reached `budget.usd_per_story` waits on its own) · 4 all done · 5 paused. No state folder is an error (exit 1). |
+| `usage record <US-id> <agent> --model M [--provider P] [--tokens-in N] [--tokens-out N] [--tokens-cached N] [--usd X] [--duration-sec S] [--source provider\|agent\|estimate]` · `usage show` | One agent run's model usage, as reported, in the ledger; an absent number is unknown, never zero. `show`: totals by agent, model and story, the spend, the budget limits and the cost per Done story. nu-sdlc does not verify the numbers (`docs/platform/MODEL-AND-COST-GOVERNANCE.md`). |
+| `usage record-run <log> [--story <US-id>] [--agent <name>]` | The supervisor's record of one agent session (`scripts/run.sh`): reads the session's own json or stream-json `result` line and records its model, tokens, cost and duration with source `provider`. A log with no result line records nothing and says so. |
 | `plan [--epic EP-…]` | A read: each open story with its lane, the stage to enter, the owning agent, what it waits for and why it runs alone (`runs_alone`); the stories that can run now; `parallel_groups`, the stories that may run together (no `Depends-On` between them, declared and measured paths that do not overlap); what waits for a human; the session budget. |
 | `agents [--agent <name>]` | A read: one row per agent from its frontmatter and the stage registry (tools, skills, model, seat, stages, routing, what it may spawn). |
 | `next --parallel N --claimant <name>` · `release-claim <US-id> --claimant <name>` | Parallel run: up to N stories that do not depend on each other, each claimed for `<name>`. Exit 6 = all claimed. `release-claim` frees a story and refuses one another claimant holds. |

@@ -42,7 +42,7 @@ def append(root, stage, aid, note, agent="nu-sdlc", outcome="info"):
     lines = [ln for ln in data.split(b"\n") if ln.strip()]
     ev = {"agent": agent, "artifact_id": aid, "note": note, "outcome": outcome, "stage": stage,
           "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-          "prev": hashlib.sha256(lines[-1]).hexdigest() if lines else memory.GENESIS}
+          "prev": hashlib.sha256(lines[-1]).hexdigest() if lines else memory._genesis(root)}
     led.parent.mkdir(parents=True, exist_ok=True)
     with led.open("ab") as fh:
         fh.write((json.dumps(ev) + "\n").encode())

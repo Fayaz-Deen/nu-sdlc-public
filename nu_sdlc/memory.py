@@ -92,7 +92,7 @@ def log_event(
             event["note"] = seal(event["ts"], hashlib.sha256(data).hexdigest())
         # the link goes last, after the sorted fields, so a reader matching `"outcome": ..., "stage": ...`
         # in the line text (the eval assertions do) still sees the same order as before the chain
-        event = {**dict(sorted(event.items())), "prev": _line_hash(_last_line(data))}
+        event = {**dict(sorted(event.items())), "prev": _line_hash(_last_line(data), _genesis(root))}
         # one write of one whole line, then fsync: a crash leaves at most a partial last line
         f.write((json.dumps(event) + "\n").encode("utf-8"))
         f.flush()
@@ -109,8 +109,19 @@ def log_event(
 GENESIS = "0" * 64
 
 
-def _line_hash(line: bytes | None) -> str:
-    return GENESIS if line is None else hashlib.sha256(line).hexdigest()
+def _genesis(root: Path) -> str:
+    """The link of a project's first event. With `ledger_id` (written by `nu-sdlc init`) it is the
+    project's own, so an event copied from another project's ledger does not link, even where the two
+    ledgers begin alike. A repository from before the key keeps GENESIS."""
+    try:
+        lid = json.loads((artifacts.state_root(root) / "config.json").read_text(encoding="utf-8")).get("ledger_id")
+    except (OSError, ValueError, AttributeError):
+        lid = None
+    return hashlib.sha256(f"nu-sdlc ledger {lid}".encode()).hexdigest() if isinstance(lid, str) and lid else GENESIS
+
+
+def _line_hash(line: bytes | None, genesis: str = GENESIS) -> str:
+    return genesis if line is None else hashlib.sha256(line).hexdigest()
 
 
 def _last_line(data: bytes) -> bytes | None:
@@ -129,6 +140,7 @@ def chain_report(root: Path) -> dict[str, Any]:
         return out
     prev_line: bytes | None = None
     seen_chain = False
+    genesis = _genesis(root)
     for n, line in enumerate(p.read_bytes().split(b"\n"), 1):
         if not line.strip():
             continue
@@ -147,7 +159,7 @@ def chain_report(root: Path) -> dict[str, Any]:
         else:
             seen_chain = True
             out["chained"] += 1
-            if obj["prev"] != _line_hash(prev_line):
+            if obj["prev"] != _line_hash(prev_line, genesis):
                 out["problems"].append(f"ledger line {n}: its link does not match the line before it "
                                        "(an event was edited, deleted, inserted or moved)")
         prev_line = line

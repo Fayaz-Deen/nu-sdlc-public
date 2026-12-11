@@ -54,3 +54,14 @@ def test_watch_needs_a_sane_interval_and_sets_the_reload(repo, tmp_path):
     assert cli.main(["--root", str(repo), "dashboard", "--watch", "1"]) == 2
     out = dashboard.write(repo, tmp_path / "d.html", refresh=30)
     assert '<meta http-equiv="refresh" content="30">' in out.read_text()
+
+
+def test_model_usage_shows_only_what_was_recorded_and_unknown_cost(repo):
+    from nu_sdlc import usage
+    epic = artifacts.new_artifact(repo, "epic", "E")
+    s = artifacts.new_artifact(repo, "story", "S", fields={"Epic": epic.id}, acs=[("a", "shell true")])
+    usage.record(repo, s.id, "nu-developer", model="model-x", usd=1.25, tokens_in=7)
+    usage.record(repo, s.id, "nu-developer", model="model-x")
+    html = page(repo)
+    assert "Model usage (as reported)" in html and "spend 1.25 USD" in html
+    assert "runs with no cost on record 1" in html and "model-x" in html and "cost per Done story unknown" in html

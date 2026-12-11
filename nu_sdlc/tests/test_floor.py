@@ -53,9 +53,76 @@ def test_an_absent_command_is_not_configured_and_null_is_off(repo, story):
     set_commands(repo, test="true", lint=None)
     report = floor.run(repo, story.id)
     assert states(report) == {"test": "pass", "lint": "off (human)", "format": "not configured",
-                              "typecheck": "not configured"}
+                              "typecheck": "not configured", "sast": "not configured", "deps": "not configured"}
     assert report["ok"] is True
     assert cli.main(["--root", str(repo), "verify", "floor", story.id]) == 0
+
+
+def test_a_test_command_that_fails_then_passes_is_flaky_and_raises_the_tier(repo, story, tmp_path):
+    flag = tmp_path / "ran-once"
+    set_commands(repo, test=f"test -f {flag} || {{ touch {flag}; exit 1; }}")   # fails the first time only
+    report = floor.run(repo, story.id)
+    assert states(report)["test"] == "flaky" and report["ok"] is True
+    assert artifacts.find(repo, story.id).tier == "async-review"
+    assert any("flaky: test" in e["note"] for e in memory.read_events(repo))
+
+
+def test_a_test_command_that_fails_twice_is_a_failure_not_flaky(repo, story):
+    set_commands(repo, test="exit 1")
+    report = floor.run(repo, story.id)
+    assert states(report)["test"] == "fail" and report["ok"] is False
+    assert artifacts.find(repo, story.id).tier == "autonomous"
+
+
+@pytest.mark.security_checks
+def test_an_async_review_story_needs_the_security_commands(repo):
+    s = make_story(repo, tier="async-review")
+    set_commands(repo, test="true")
+    branch.start(repo, s.id)
+    report = floor.run(repo, s.id)
+    assert report["ok"] is False
+    assert [r for r in report["reasons"] if r.startswith("no ")] == [
+        f"no {c} command; a async-review story needs one: a human sets `commands.{c}` in the profile to a "
+        f"command, or to null to switch the check off" for c in ("sast", "deps")]
+
+
+@pytest.mark.security_checks
+def test_the_floor_command_prints_why_it_failed(repo, capsys):
+    s = make_story(repo, tier="hard-gate")
+    set_commands(repo, test="true", deps="true")
+    branch.start(repo, s.id)
+    assert cli.main(["--root", str(repo), "verify", "floor", s.id]) == 1
+    out = capsys.readouterr().out
+    assert "  fail: no sast command; a hard-gate story needs one" in out and "fail: deps" not in out
+
+
+@pytest.mark.security_checks
+def test_security_commands_switched_off_by_a_human_or_set_satisfy_the_floor(repo):
+    s = make_story(repo, tier="hard-gate")
+    set_commands(repo, test="true", sast=None, deps="true")
+    branch.start(repo, s.id)
+    report = floor.run(repo, s.id)
+    assert report["ok"] is True and states(report)["sast"] == "off (human)" and states(report)["deps"] == "pass"
+
+
+@pytest.mark.security_checks
+def test_a_failing_security_command_fails_the_floor(repo):
+    s = make_story(repo, tier="hard-gate")
+    set_commands(repo, test="true", sast="echo finding; exit 1", deps="true")
+    branch.start(repo, s.id)
+    report = floor.run(repo, s.id)
+    assert report["ok"] is False and "sast failed" in report["reasons"]
+
+
+@pytest.mark.security_checks
+def test_an_autonomous_story_and_an_older_repo_need_no_security_commands(repo, story):
+    assert floor.run(repo, story.id)["ok"] is True                    # autonomous: below the tier
+    path = repo / "nu-sdlc" / "config.json"
+    cfg = json.loads(path.read_text()); cfg.pop("security_checks")
+    path.write_text(json.dumps(cfg))
+    s = make_story(repo, tier="hard-gate")
+    branch.start(repo, s.id)
+    assert floor.run(repo, s.id)["ok"] is True                        # a repo from before the key: none required
 
 
 def test_a_planted_secret_fails_the_floor(repo, story, git):

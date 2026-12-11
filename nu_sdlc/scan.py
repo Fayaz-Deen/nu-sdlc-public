@@ -416,6 +416,9 @@ def check_registry(root: Path) -> list[str]:
             errs.append(f"{where}: trigger {key}: max_retries {n!r} is not a whole number from 0 to {_MAX_RETRIES_CAP}")
         elif t.get("reassess") and (not isinstance(n, int) or n < 2):
             errs.append(f"{where}: trigger {key}: a reassess agent needs max_retries 2 or more")
+        m = t.get("escalate_model")
+        if m is not None and not (isinstance(m, str) and re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,39}", m)):
+            errs.append(f"{where}: trigger {key}: escalate_model {m!r} is not a model name such as opus")
     for key in reg.get("specialist_routing") or {}:
         if key not in stages:
             errs.append(f"{where}: specialist_routing {key!r} is not a stage")

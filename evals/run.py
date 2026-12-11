@@ -38,11 +38,17 @@ the enrollment and to the setup commands that use `{human}` only: never to anoth
 
 Each case runs in a new temporary folder outside this repository. Results go to
 evals/.results/<time>/ and are not committed; summary.json names the commit they are evidence for.
-Evals cost money and need a Claude Code login, so they never run in CI:
+Evals cost money and need a Claude Code login, so they never run on push; the `evals` workflow
+runs them only when started by hand:
 
     python3 evals/run.py --tier smoke
     python3 evals/run.py --case stage10-branch
     python3 evals/run.py --dry-run --tier full    # each case's setup only; never starts Claude Code
+    python3 evals/run.py --tier smoke --repeat 3 --budget-usd 30
+    python3 evals/run.py --gate evals/.results/<time>/summary.json --min-pass 1.0 --cases smoke
+
+The cost of a run is the `total_cost_usd` of its `result` event (`cost_usd` in each result). A run
+with no reported cost counts as its case's `max_budget_usd` against `--budget-usd`.
 """
 
 from __future__ import annotations
@@ -151,8 +157,11 @@ def prepare(case: Case, workdir: Path) -> str | None:
     # an eval case enters at Stage 10 or later from a fixture and never runs Stages 01 to 09, so the
     # stage-contract checks (the plan gate, evidence notes, the ticket check) are off here; their own
     # deterministic tests are nu_sdlc/tests/test_stage_contracts.py
+    # A setup command records the reviews a case starts from with no Agent tool run behind them, so
+    # `reviewer_runs` is off while the setup runs and back on for the Claude Code run (the hook records runs there)
     cfg_path = workdir / "nu-sdlc" / "config.json"
-    cfg_path.write_text(json.dumps({**json.loads(cfg_path.read_text(encoding="utf-8")), "stage_contracts": False},
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    cfg_path.write_text(json.dumps({**cfg, "stage_contracts": False, "reviewer_runs": False},
                                    indent=2) + "\n", encoding="utf-8")
     passphrase = secrets.token_hex(16)               # this case's human; lives as long as this call
     _must(f"{AS_HUMAN} --enroll {HUMAN_NAME}", workdir, passphrase)
@@ -172,6 +181,8 @@ def prepare(case: Case, workdir: Path) -> str | None:
     for command in case.get("setup", []):
         # only a `{human}` command types the passphrase; any other may run a Verify line or the floor
         _must(_fill(command, story_id), workdir, passphrase if "{human}" in command else None)
+    cfg_path.write_text(json.dumps({**json.loads(cfg_path.read_text(encoding="utf-8")),
+                                    "reviewer_runs": cfg.get("reviewer_runs", False)}, indent=2) + "\n", encoding="utf-8")
     _must(f"{GIT} add -A", workdir)
     # no empty commit: a setup that ran the verify floor must leave that commit as the branch tip
     _must(f"git diff --cached --quiet || {GIT} commit -q -m 'eval setup'", workdir)
@@ -348,16 +359,74 @@ def tested_checkout() -> dict[str, Any]:
             "claude_code_version": out([os.environ.get("NU_SDLC_EVAL_CLAUDE", "claude"), "--version"])}
 
 
+def per_case(cases: list[Case], results: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Runs, passes, pass rate and cost of each selected case; a case with no run has runs 0."""
+    out = {}
+    for case in cases:
+        mine = [r for r in results if r["id"] == case["id"]]
+        passed = sum(1 for r in mine if r["passed"])
+        out[case["id"]] = {"runs": len(mine), "passed": passed,
+                           "pass_rate": round(passed / len(mine), 3) if mine else None,
+                           "cost_usd": round(sum(r["cost_usd"] or 0 for r in mine), 2)}
+    return out
+
+
+def gate(summary_path: Path, required: str, min_pass: float, commit: str | None) -> list[str]:
+    """Why a summary is not release evidence for `commit`, or [] when it is. `required` is a tier
+    name or a comma-separated list of case ids; each must have run every repeat at `min_pass`."""
+    try:
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return [f"cannot read {summary_path}: {e}"]
+    problems = []
+    if not commit or summary.get("commit") != commit:
+        problems.append(f"the summary is for commit {summary.get('commit')}, not {commit}")
+    if summary.get("uncommitted_changes") is not False:
+        problems.append("the summary was run with uncommitted changes (or unknown), so it proves no commit")
+    ids = [c["id"] for c in load_cases(tier=required)] if required in TIERS else \
+        [i.strip() for i in required.split(",") if i.strip()]
+    if not ids:
+        problems.append(f"no required case in {required!r}")
+    repeat, rows = summary.get("repeat", 1), summary.get("per_case") or {}
+    for case_id in ids:
+        row = rows.get(case_id)
+        if not row or not row.get("runs"):
+            problems.append(f"{case_id}: missing, not run")
+            continue
+        if row["runs"] < repeat:
+            problems.append(f"{case_id}: ran {row['runs']} of {repeat} repeats")
+        if (row.get("pass_rate") or 0) < min_pass:
+            problems.append(f"{case_id}: pass rate {row.get('pass_rate')} is under {min_pass}")
+    return problems
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Run nu-sdlc eval cases with a headless Claude Code run.")
     which = ap.add_mutually_exclusive_group(required=True)
     which.add_argument("--tier", choices=TIERS, help=f"every case of one tier (smoke: at most {SMOKE_LIMIT})")
     which.add_argument("--case", help="one case, by id")
     which.add_argument("--list", action="store_true", help="list the cases and exit; runs nothing")
+    which.add_argument("--gate", type=Path, metavar="SUMMARY",
+                       help="check a summary.json as release evidence and exit 1 if it is not; runs nothing")
     ap.add_argument("--keep", action="store_true", help="keep the temporary folder of a passing case too")
     ap.add_argument("--dry-run", action="store_true",
                     help="with --tier or --case: run each case's setup only and never start Claude Code; costs nothing")
+    ap.add_argument("--repeat", type=int, default=1, help="run each selected case N times (default 1)")
+    ap.add_argument("--budget-usd", type=float,
+                    help="launch no run once the runs so far cost this much (a run with no reported cost "
+                         "counts as its case's max_budget_usd)")
+    ap.add_argument("--min-pass", type=float, default=1.0, help="with --gate: lowest pass rate a required case may have")
+    ap.add_argument("--cases", default="smoke", help="with --gate: a tier, or comma-separated case ids, that must pass")
+    ap.add_argument("--commit", help="with --gate: the commit being released (default: this checkout's HEAD)")
     a = ap.parse_args(argv)
+    if a.repeat < 1:
+        ap.error("--repeat must be at least 1")
+    if a.gate:
+        problems = gate(a.gate, a.cases, a.min_pass, a.commit or tested_checkout()["commit"])
+        for problem in problems:
+            print(f"  - {problem}")
+        print("gate FAIL" if problems else "gate PASS")
+        return 1 if problems else 0
     if a.list:
         for case in load_cases():
             print(f"  {case['id']:<28} {case['tier']:<6} covers {', '.join(case['covers'])}")
@@ -374,18 +443,32 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = RESULTS / time.strftime("%Y%m%d-%H%M%S")
     out_dir.mkdir(parents=True, exist_ok=True)
     checkout = tested_checkout()
-    results = []
-    for case in cases:
-        print(f"== {case['id']}")
-        result, transcript = run_case(case, keep=a.keep)
-        (out_dir / f"{case['id']}.transcript.txt").write_text(transcript, encoding="utf-8")
-        results.append(result)
-        cost = "" if result["cost_usd"] is None else f", {result['cost_usd']} USD"
-        print(f"   {'PASS' if result['passed'] else 'FAIL'} in {result['seconds']}s{cost}")
-        for failure in result["failures"]:
-            print(f"   - {failure}")
+    results, spent, stopped = [], 0.0, False
+    for n in range(1, a.repeat + 1):
+        for case in cases:
+            if a.budget_usd is not None and spent >= a.budget_usd:
+                stopped = True
+                break
+            print(f"== {case['id']}" + (f" (repeat {n}/{a.repeat})" if a.repeat > 1 else ""))
+            result, transcript = run_case(case, keep=a.keep)
+            name = case["id"] if a.repeat == 1 else f"{case['id']}.{n}"
+            (out_dir / f"{name}.transcript.txt").write_text(transcript, encoding="utf-8")
+            results.append({**result, "repeat": n})
+            # a run that reports no cost may still have spent up to its cap
+            spent += result["cost_usd"] if result["cost_usd"] is not None else float(case["max_budget_usd"])
+            cost = "" if result["cost_usd"] is None else f", {result['cost_usd']} USD"
+            print(f"   {'PASS' if result['passed'] else 'FAIL'} in {result['seconds']}s{cost}")
+            for failure in result["failures"]:
+                print(f"   - {failure}")
+        if stopped:
+            print(f"budget of {a.budget_usd} USD reached at {round(spent, 2)} USD; no further run launched")
+            break
     passed = sum(1 for r in results if r["passed"])
-    summary = {**checkout, "passed": passed, "failed": len(results) - passed, "cases": results}
+    rows = per_case(cases, results)
+    summary = {**checkout, "tier": a.tier, "repeat": a.repeat, "budget_usd": a.budget_usd,
+               "spent_usd": round(spent, 2), "stopped_by_budget": stopped,
+               "passed": passed, "failed": len(results) - passed, "per_case": rows,
+               "not_run": [i for i, row in rows.items() if not row["runs"]], "cases": results}
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(f"{passed}/{len(results)} passed; results in {out_dir}")
     return 0 if results and passed == len(results) else 1

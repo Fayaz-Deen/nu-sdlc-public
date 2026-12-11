@@ -77,7 +77,9 @@ The findings are a table, one row per finding: `| Finding | Severity | Dispositi
 With nothing found the body says `No findings.` instead. Either way one `Checked: <paths>` line
 names the files it read, among them every file the story changed (release paths aside). The author's seat comes
 from the ledger (the agents that logged Stage 10 work on the story); a reviewer in any of those
-seats is refused. The CLI sets the verdict: any `open` row makes it `fail` (`--verdict fail` may
+seats is refused. It starts `nu-code-reviewer` with the Agent tool and puts the story id in the
+prompt: the Agent tool hook records that run, and a review with no run of its reviewer after the
+request is refused (config `reviewer_runs`). The CLI sets the verdict: any `open` row makes it `fail` (`--verdict fail` may
 only make it stricter), and a `fail` review routes exactly like a verify FAIL. A story that is
 already Verified (a new review asked for at Stage 12) goes back first:
 `nu-sdlc transition <US-id> "In Progress"`, because the gate refuses a Verified story with an open

@@ -167,6 +167,22 @@ def test_route_retries_then_exhausts_into_blocked_and_decision(root, epic):
     assert nxt(root)[0] == loop.EXIT_AWAITING_HUMAN
 
 
+def test_route_names_the_escalation_model_on_the_last_retry_only(root, epic):
+    s = story(root, epic)
+    tries = [loop.route_failure(root, "11-verification", s.id) for _ in range(4)]
+    assert [t.get("model") for t in tries] == [None, None, "opus", None]    # the 4th is exhausted
+    assert tries[2]["action"] == "reassess" and tries[2]["then"] == "nu-developer"
+    t = story(root, epic, "T")
+    assert loop.route_failure(root, "10-implementation", t.id).get("model") is None
+    assert loop.route_failure(root, "10-implementation", t.id)["model"] == "opus"
+
+
+def test_route_names_no_model_where_the_trigger_has_none(root, epic):
+    s = story(root, epic)
+    r = loop.route_failure(root, "05-architecture", s.id)
+    assert r["action"] == "retry" and "model" not in r
+
+
 def test_route_bound_is_per_stage_and_defaults_to_one(root, epic):
     s = story(root, epic)
     assert loop.route_failure(root, "05-architecture", s.id)["action"] == "retry"

@@ -34,7 +34,10 @@ on the epic holds every story of that epic. A returned story with `"stale": true
 `started` by a run that died: resume inside its `resume_at` stage, do not start it again.
 
 `<name>` is one name for this run that stays the same across sessions, for example
-`run-<EP-id>`, and that no other run uses; give the same name on every call. A restart with the
+`run-<EP-id>`, and that no other run uses; give the same name on every call. A coordinator adds
+`--claimant <name>` to every `nu-sdlc log` about its story: each such log renews the lease, and a log
+whose lease expired or was taken over is refused. On that refusal the coordinator stops work on
+the story and reports; another worker holds it now. A restart with the
 same name gets its own claimed stories back and is not locked out by them. The command returns up
 to N stories and claims each for `<name>`. No story in the set depends on another in the set, and
 none has an unfinished dependency. A claimed story is not handed out again until it is freed or

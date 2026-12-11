@@ -5,7 +5,8 @@ set -u; cd "$(dirname "$0")/.."; F=0
 bad(){ echo "  FINDING: $1"; F=$((F+1)); }
 echo "== tests, both environments =="
 # -rfE: a failure prints its test id, so a run on CI names the test that failed
-for e in "env -u CLAUDECODE" "env CLAUDECODE=1"; do o=$($e python3 -m pytest nu_sdlc/tests -q -rfE -p no:cacheprovider 2>&1); r=$(echo "$o" | tail -1); echo "  $e: $r"; echo "$o" | grep -E "^(FAILED|ERROR) " | sed 's/^/    /'; echo "$r" | grep -qE "failed|error" && bad "tests ($e)"; done
+# the exit status too: a missing pytest or a run that collects nothing prints no "failed" (CI runs no other test step)
+for e in "env -u CLAUDECODE" "env CLAUDECODE=1"; do o=$($e python3 -m pytest nu_sdlc/tests -q -rfE -p no:cacheprovider 2>&1); rc=$?; r=$(echo "$o" | tail -1); echo "  $e: $r"; echo "$o" | grep -E "^(FAILED|ERROR) " | sed 's/^/    /'; { [ $rc -ne 0 ] || echo "$r" | grep -qE "failed|error"; } && bad "tests ($e, exit $rc)"; done
 echo "== scan + gate =="; python3 -m nu_sdlc scan | tail -1 | sed 's/^/  /'; python3 -m nu_sdlc gate | tail -1 | sed 's/^/  /'
 python3 -m nu_sdlc scan >/dev/null && python3 -m nu_sdlc gate >/dev/null || bad "scan/gate"
 echo "== prompts and agents only name CLI verbs that exist; human-only verbs block, others allow =="
@@ -45,10 +46,12 @@ nt(){ ( cd "$T" && env -u CLAUDECODE python3 -c 'import subprocess,sys; sys.exit
 ( cd "$T" && git init -q -b main . && git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q --allow-empty -m init && env -u PYTHONPATH $FA init --product t >/dev/null </dev/null ) || bad "init ($FA)"
 ( cd "$T" && NU_SDLC_EVAL_PASSPHRASE=$PW python3 "$H" --enroll human >/dev/null ) || bad "enroll the human"
 id(){ python3 -c "import json,sys;print(json.load(sys.stdin)['id'])"; }; fa(){ ( cd "$T" && env -u CLAUDECODE $FA "$@" </dev/null ); }
+# the reviewer runs as an Agent tool call: the PreToolUse payload Claude Code sends, fed to the run hook (reviewer_runs)
+run_of(){ printf '{"hook_event_name":"PreToolUse","tool_name":"Agent","tool_use_id":"toolu_v","tool_input":{"subagent_type":"%s","prompt":"review %s"}}' "$1" "$2" | CLAUDE_PROJECT_DIR="$T" python3 -m nu_sdlc._hooks.agent_run; }
 EP=$(fa new epic E | id); A=$(fa new story A --epic "$EP" --tier hard-gate --ac a --verify "shell true" --field Blast-Radius=a.txt | id)
 # AGENTS.md rule 3: init turns the check on, and the record is a security review file (security_review_kind)
 export NU_SDLC_WORKSPACE_ROOT="$T.ws"; mkdir -p "$T.ws"; printf 'No findings.\n\nChecked: the story\n' > "$T.ws/threat-model.md"
-fa review request "$A" --kind security --by nu-architect >/dev/null && fa new review t --kind security --story "$A" \
+fa review request "$A" --kind security --by nu-architect >/dev/null && run_of nu-security-architect "$A" && fa new review t --kind security --story "$A" \
   --reviewer nu-security-architect --findings-file "$T.ws/threat-model.md" >/dev/null || bad "security review"
 # in git, In Progress needs a recorded `branch start`; Done needs a change of its own on the branch, merged
 fa transition "$A" Ready >/dev/null; fa branch start "$A" >/dev/null
@@ -56,7 +59,7 @@ fa transition "$A" Ready >/dev/null; fa branch start "$A" >/dev/null
 fa transition "$A" "In Progress" >/dev/null; fa verify run "$A" >/dev/null
 # the code review: Stage 10 work on record gives the author's seat, a request, then findings that name a changed file
 fa log 10-implementation nu-backend-engineer "$A" ok >/dev/null; fa review request "$A" --kind code --by nu-qa-reviewer >/dev/null
-fa new review r --story "$A" --reviewer nu-code-reviewer --body "$(printf 'No findings.\n\nChecked: a.txt\n')" >/dev/null || bad "code review"
+run_of nu-code-reviewer "$A"; fa new review r --story "$A" --reviewer nu-code-reviewer --body "$(printf 'No findings.\n\nChecked: a.txt\n')" >/dev/null || bad "code review"
 fa transition "$A" Verified >/dev/null
 fa next >/dev/null; [ $? -eq 3 ] || bad "hard-gate story handed to an agent"
 ( cd "$T" && CLAUDECODE=1 $FA signoff "$A" --by human >/dev/null 2>&1 ) && bad "agent signed off"
@@ -67,6 +70,7 @@ nt profile set commands.test null >/dev/null 2>&1 && bad "changed the profile wi
 hu signoff "$A" --by human >/dev/null || bad "human signoff"; fa gate --release --story "$A" >/dev/null 2>&1 && bad "released without a floor pass"
 fa verify floor "$A" >/dev/null 2>&1 && bad "floor passed with no start commit and no test command"
 fa branch start "$A" >/dev/null || bad "branch start"; hu profile set commands.test null >/dev/null || bad "human profile set"
+for c in sast deps; do hu profile set commands.$c null >/dev/null || bad "human profile set $c"; done
 fa verify floor "$A" >/dev/null && fa gate --release --story "$A" >/dev/null \
   && ( cd "$T" && B=$(git branch --show-current) && git switch -q main \
        && git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false merge -q --no-ff -m "merge A" "$B" ) \

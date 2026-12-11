@@ -220,6 +220,30 @@ def test_expired_lease_frees_the_story(root, epic):
     assert claims.active(root)[a.id]["claimant"] == "w2"
 
 
+def test_a_worker_that_lost_its_lease_is_fenced_off(root, epic):
+    from nu_sdlc import cli
+    a = story(root, epic, "A")
+    claims.add(root, [a.id], "w1", now=time.time() - 3 * 3600)      # w1's lease expired
+    assert _ids(loop.next_stories(root, 1, "w2")[1]) == [a.id]       # w2 took the story over
+    before = len(memory.read_events(root))
+    with pytest.raises(SystemExit, match="claimed by w2, not w1"):
+        cli.main(["--root", str(root), "log", "10-implementation", "nu-developer", a.id, "info", "--claimant", "w1"])
+    assert len(memory.read_events(root)) == before                    # nothing written
+    claims.release(root, a.id, "w2")
+    with pytest.raises(SystemExit, match="holds no live claim"):
+        cli.main(["--root", str(root), "log", "10-implementation", "nu-developer", a.id, "info", "--claimant", "w2"])
+
+
+def test_a_log_with_the_claimant_renews_its_lease(root, epic):
+    from nu_sdlc import cli
+    a = story(root, epic, "A")
+    claims.add(root, [a.id], "w1", now=time.time() - 3600)           # one hour left of two
+    old = claims.active(root)[a.id]["expires"]
+    assert cli.main(["--root", str(root), "log", "10-implementation", "nu-developer", a.id, "info",
+                     "--claimant", "w1"]) == 0
+    assert claims.active(root)[a.id]["expires"] > old
+
+
 def test_lease_length_comes_from_config(root, epic):
     a = story(root, epic, "A")
     cfg = artifacts.state_root(root) / "config.json"
