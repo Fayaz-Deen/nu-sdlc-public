@@ -78,6 +78,44 @@ def test_truncated_tail_is_not_detected_by_the_chain_alone(repo):
     assert memory.chain_problems(repo) == []
 
 
+# ---- one parse per read-only command (F-7 of the post-implementation audit) ----
+
+def test_one_read_parses_once_filters_and_hands_out_copies(repo, monkeypatch):
+    _log(repo)
+    parses = []
+    real = memory._parse
+    monkeypatch.setattr(memory, "_parse", lambda p: parses.append(p) or real(p))
+    with memory.one_read():
+        every = memory.read_events(repo)
+        mine = memory.read_events(repo, agent="nu-developer")
+        every[0]["note"] = "changed by a caller"
+        again = memory.read_events(repo)
+    assert len(parses) == 1 and len(mine) == 3 and again[0]["note"] != "changed by a caller"
+
+
+def test_a_write_inside_one_read_is_seen_and_outside_nothing_is_kept(repo, monkeypatch):
+    _log(repo, 1)
+    with memory.one_read():
+        before = len(memory.read_events(repo))
+        memory.log_event(repo, "loop", "nu-developer", "", "info", note="written inside")
+        assert len(memory.read_events(repo)) == before + 1
+    parses = []
+    real = memory._parse
+    monkeypatch.setattr(memory, "_parse", lambda p: parses.append(p) or real(p))
+    memory.read_events(repo)
+    memory.read_events(repo)
+    assert len(parses) == 2                                    # no copy outlives the block
+
+
+def test_status_prints_the_same_with_one_read(repo, capsys):
+    from nu_sdlc import cli, status
+    _log(repo)
+    cli.main(["--root", str(repo), "status"])
+    once = capsys.readouterr().out
+    assert cli._status(repo) == 0                              # the same body, every read parsing the file
+    assert capsys.readouterr().out == once and status.trust_lines(repo) is not None
+
+
 def test_partial_line_from_a_crash_is_reported_not_a_violation(repo):
     _log(repo)
     with _ledger(repo).open("ab") as f:
@@ -240,6 +278,23 @@ def test_first_enrollment_of_a_new_name_needs_a_vouch_from_the_machines_human(tm
         as_human.enroll(two, "intruder")
     assert human.enrolled(two) == {}
     assert any("auth-fail enroll" in e["note"] for e in memory.read_events(two))
+
+
+def test_known_limit_an_empty_store_named_by_the_environment_needs_no_vouch(tmp_path, as_human, monkeypatch):
+    """open. The vouch reads the store in use only: a process that points NU_SDLC_HUMAN_STORE at an empty
+    file (or writes config.json and the ledger itself) becomes the first human of a new repository. A
+    check of the account's own store was tried and dropped (security-hardening 12): it broke the
+    throwaway enrollments of validate.sh and the evals once a real human enrolled, and a script skips
+    it anyway. Enrolling a human right after `init` is what closes this."""
+    from nu_sdlc import cli as c, human
+    one, two = tmp_path / "one", tmp_path / "two"
+    for r in (one, two):
+        assert c.main(["--root", str(r), "init", "--product", "t", "--no-install"]) == 0
+    as_human.enroll(one, "nu")                                   # the machine's human, in the store in use
+    monkeypatch.setenv(human.STORE_ENV, str(tmp_path / "empty" / "humans.json"))
+    as_human.passphrases["intruder"] = "x" * 20
+    as_human.enroll(two, "intruder")
+    assert "intruder" in human.enrolled(two)
 
 
 def test_first_enrollment_with_a_correct_vouch_succeeds(tmp_path, as_human):

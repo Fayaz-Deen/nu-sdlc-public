@@ -20,6 +20,8 @@ events does not shift the result.
 from __future__ import annotations
 
 import calendar
+import contextlib
+import contextvars
 import hashlib
 import json
 import os
@@ -73,6 +75,8 @@ def log_event(
     }
     p = _events_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
+    if (scope := _ONE_READ.get()) is not None:
+        scope.pop(str(p.resolve()), None)            # a write: the one-read copy is stale now
     # the fresh-line check and the append are one step: two writers must not interleave
     with locks.locked(root, "events"), p.open("a+b") as f:
         # A crashed writer can leave a partial last line with no newline; gluing
@@ -171,16 +175,23 @@ def _well_formed(obj: Any) -> Event | None:
     return obj
 
 
-def read_events(
-    root: Path,
-    stage: str | None = None,
-    agent: str | None = None,
-    artifact_id: str | None = None,
-    limit: int | None = None,
-) -> list[Event]:
-    p = _events_path(root)
-    if not p.exists():
-        return []
+# One parse of a ledger for a read-only command (`status`), which asks it a dozen questions. Scoped to a
+# `with one_read():` block of one call and thrown away on exit: no state outlives the command or crosses
+# processes, and a write inside the block drops the copy.
+_ONE_READ: contextvars.ContextVar[dict[str, list[Event]] | None] = contextvars.ContextVar("nu_sdlc_one_read",
+                                                                                          default=None)
+
+
+@contextlib.contextmanager
+def one_read():
+    token = _ONE_READ.set({})
+    try:
+        yield
+    finally:
+        _ONE_READ.reset(token)
+
+
+def _parse(p: Path) -> list[Event]:
     out: list[Event] = []
     with p.open(encoding="utf-8") as f:
         for line in f:
@@ -191,15 +202,31 @@ def read_events(
                 e = _well_formed(json.loads(line))
             except json.JSONDecodeError:
                 continue
-            if e is None:
-                continue
-            if stage and e["stage"] != stage:
-                continue
-            if agent and e["agent"] != agent:
-                continue
-            if artifact_id and e["artifact_id"] != artifact_id:
-                continue
-            out.append(e)
+            if e is not None:
+                out.append(e)
+    return out
+
+
+def read_events(
+    root: Path,
+    stage: str | None = None,
+    agent: str | None = None,
+    artifact_id: str | None = None,
+    limit: int | None = None,
+) -> list[Event]:
+    p = _events_path(root)
+    if not p.exists():
+        return []
+    scope = _ONE_READ.get()
+    if scope is None:
+        events = _parse(p)
+    else:
+        key = str(p.resolve())
+        if key not in scope:
+            scope[key] = _parse(p)
+        events = [dict(e) for e in scope[key]]       # copies: a caller may change what it was given
+    out = [e for e in events if (not stage or e["stage"] == stage) and (not agent or e["agent"] == agent)
+           and (not artifact_id or e["artifact_id"] == artifact_id)]
     if limit:
         out = out[-limit:]
     return out

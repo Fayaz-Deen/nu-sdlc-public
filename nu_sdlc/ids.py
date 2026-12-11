@@ -22,10 +22,20 @@ def _b32(n: int, width: int) -> str:
     return "".join(reversed(out))
 
 
+_last_ms = 0      # the time part of the last id this process made
+
+
 def new_id(kind: str, *, now_ms: int | None = None) -> str:
+    """Two ids made in the same millisecond by one process keep their order: the second takes the next
+    millisecond. Ids sort by creation, and `next` hands stories out in that order; a random tail alone
+    would put the second first half of the time."""
+    global _last_ms
     if kind not in PREFIXES:
         raise ValueError(f"unknown artifact kind {kind!r}; known: {sorted(PREFIXES)}")
-    ts = int(time.time() * 1000) if now_ms is None else now_ms
+    if now_ms is None:
+        ts = _last_ms = max(int(time.time() * 1000), _last_ms + 1)
+    else:
+        ts = now_ms
     # 8 base32 chars of milliseconds since 2024-01-01 covers ~34 years
     rel = max(0, ts - 1_704_067_200_000)
     return f"{PREFIXES[kind]}-{_b32(rel, 8)}{_b32(secrets.randbits(20), 4)}"

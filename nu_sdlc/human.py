@@ -20,7 +20,11 @@ into a terminal, or writes state files cannot produce an authorization, because 
 the passphrase; an effect written without one fails the gate.
 
 What it does not give: until a human enrolls, the first enrollment is open to any process with a
-terminal, a pseudo-terminal included (nobody is there to ask). A process running as the user can edit this code before the human next runs
+terminal, a pseudo-terminal included (nobody is there to ask), and to a script that calls this
+module or writes the files: such an agent can enroll itself and make authorizations whose check values
+pass the audit. The gate and `status` hold no secret, so a release record that
+cites a forged authorization reads RELEASED until `audit` or the human's next action checks it
+(tests/test_forgery_boundary.py). A process running as the user can edit this code before the human next runs
 it, swap the stored check value, or append a forged authorization event. The gate has no secret, so
 it cannot check a check value; `nu-sdlc human audit` can, and finds a forged authorization or a
 ledger rewritten before an authorization. The last authorization in the ledger can be deleted
@@ -297,8 +301,68 @@ def _own_audit(root: Path, name: str, key: bytes) -> list[str]:
     p = memory._events_path(root)
     data = p.read_bytes() if p.exists() else b""
     failures, _ = _audit_ledger(data, {name: key}, set(enrolled(root)), {name})
+    if load_config(root).get("human_auth_required"):  # another human the acting one never authorized (S-1)
+        failures += _unauthorized_enrollments(memory.read_events(root))
     return (failures + _checkpoint_problems(root, data, {name: key})
             + [f"ledger hash chain: {x}" for x in memory.chain_problems(root)])
+
+
+def authorization_count(root: Path) -> int:
+    return sum(1 for e in memory.read_events(root, stage=STAGE, agent=AGENT) if _AUTH_NOTE.match(e["note"]))
+
+
+def last_keyed_check(root: Path) -> str | None:
+    """When a human last checked this repository's ledger with a passphrase (an audit or an authorized
+    action), as this machine's store says; None when it says nothing. The store's own check value needs
+    the passphrase too: this is what the store reads, not a proof."""
+    try:
+        cps = _store().get(_CHECKPOINTS)
+    except SystemExit:
+        return None
+    cp = cps.get(_repo_key(root)) if isinstance(cps, dict) else None
+    return cp.get("ts") if isinstance(cp, dict) and isinstance(cp.get("ts"), str) else None
+
+
+def keyed_checked(root: Path, nonce: str) -> bool:
+    """The authorization `nonce` is by a human the last keyed check on this machine verified (its
+    `checked` names: an audit's, or the authorizing human's), lies inside the ledger prefix that check
+    covered, and the ledger still starts with that prefix. A forged authorization appended later, or one
+    by a human that check did not verify, is not checked. The checkpoint's own check value needs the
+    passphrase: a process that rewrites the store as well is found only by the audit."""
+    try:
+        cps = _store().get(_CHECKPOINTS)
+    except SystemExit:
+        return False
+    cp = cps.get(_repo_key(root)) if isinstance(cps, dict) else None
+    if not isinstance(cp, dict) or type(cp.get("length")) is not int or not isinstance(cp.get("sha256"), str):
+        return False
+    p = memory._events_path(root)
+    data = p.read_bytes() if p.exists() else b""
+    if len(data) < cp["length"] or hashlib.sha256(data[:cp["length"]]).hexdigest() != cp["sha256"]:
+        return False
+    end = 0
+    for raw in data.splitlines(keepends=True):
+        end += len(raw)
+        try:
+            e = json.loads(raw)
+        except ValueError:
+            continue                                  # a crash's partial line
+        m = _AUTH_NOTE.match(str(e.get("note", ""))) if isinstance(e, dict) else None
+        if m and m["nonce"] == nonce:
+            checked = cp.get("checked") if isinstance(cp.get("checked"), list) else [cp.get("by")]
+            return end <= cp["length"] and m["by"] in checked
+    return False
+
+
+def not_checkable_here(root: Path) -> list[str]:
+    """Enrolled names whose check value is not in this machine's store, or does not match the
+    repository's fingerprint: their authorizations cannot be checked on this machine."""
+    try:
+        store = _store()
+    except SystemExit:
+        return sorted(enrolled(root))
+    return sorted(n for n, h in enrolled(root).items()
+                  if (rec := _record(store.get(n))) is None or fingerprint(rec) != h["fp"])
 
 
 def unchecked_by_others(root: Path, name: str) -> int:
@@ -312,7 +376,9 @@ def _ask(root: Path, tty, words: str, scope: str, detail: str, name: str, rec: d
     if (left := _locked_out(root, name)):
         raise SystemExit(f"{MAX_FAILS} wrong passphrases in a row for {name}: wait {left // 60 + 1} minute(s) and try "
                          "again; nothing was changed")
-    _say(tty, f"\nnu-sdlc asks {show(name)} to authorize: {words}\n  {show(detail or scope, 400)}\n")
+    # one line per line of the detail (a release lists what it releases), each made safe for the terminal
+    shown = "".join(f"  {show(line, 400)}\n" for line in (detail or scope).split("\n")[:15])
+    _say(tty, f"\nnu-sdlc asks {show(name)} to authorize: {words}\n{shown}")
     secret = _read_secret(tty, f"passphrase for {name}: ")
     verifier, key = _derive(secret, rec)
     if not hmac.compare_digest(verifier, bytes.fromhex(rec["verifier"])):
@@ -623,7 +689,24 @@ def _check(root: Path) -> tuple[list[str], list[str]]:
     elif p and (auths.get(p["auth"]) or {}).get("action") != "pause":
         errs.append(f"paused.json: cites authorization {p.get('auth')}, which is no pause authorization in the ledger")
     errs += _fingerprint_problems(root, events)
+    late = _unauthorized_enrollments(events)
+    (errs if strict else old).extend(late)       # an older repository may hold enrollments from before `by=`
     return errs, old
+
+
+def _unauthorized_enrollments(events: list[dict]) -> list[str]:
+    """Each enrollment after the repository's first that names no authorizing human. `enroll` asks an
+    enrolled human for every later one (`by=` and a cited authorization, checked as an effect), so one
+    without is a line no `nu-sdlc human enroll` wrote: an agent adding a human of its own (audit S-1)."""
+    out, first = [], True
+    for e in events:
+        if e["agent"] == AGENT and e["stage"] == STAGE and (m := _ENROLL_NOTE.match(e["note"])):
+            if first:
+                first = False
+            elif not m["by"]:
+                out.append(f"enroll {m['name']} ({e['ts']}): an enrollment after the first names no authorizing human; "
+                           "`nu-sdlc human enroll` asks an enrolled human for every later one, so this line is not its")
+    return out
 
 
 def _fingerprint_problems(root: Path, events: list[dict]) -> list[str]:
@@ -711,6 +794,8 @@ def audit(root: Path, name: str | None = None) -> tuple[list[str], int]:
     ledger_failures, checked = _audit_ledger(data, keys, set(humans), set(names))
     failures += ledger_failures + _checkpoint_problems(root, data, keys)
     failures += [f"ledger hash chain: {x}" for x in memory.chain_problems(root)]
+    if load_config(root).get("human_auth_required"):  # a human added without one, whoever is audited (S-1)
+        failures += _unauthorized_enrollments(events)
     if not failures and keys:
         _save_checkpoint(root, data, keys)
     return failures, checked
@@ -759,7 +844,9 @@ def _save_checkpoint(root: Path, data: bytes, keys: dict[str, bytes]) -> None:
     old = store.get(_CHECKPOINTS)
     repo = _repo_key(root)
     cps = {**(old if isinstance(old, dict) else {}),
-           repo: {"by": by, "length": len(data), "sha256": digest, "ts": now(),
+           # `checked`: the humans whose authorizations this keyed check verified (authorize: the one who
+           # typed the passphrase; audit: every name asked), so another human's are not read as checked
+           repo: {"by": by, "length": len(data), "sha256": digest, "ts": now(), "checked": sorted(keys),
                   "mac": _checkpoint_mac(keys[by], repo, len(data), digest)}}
     _save_store({**store, _CHECKPOINTS: cps})
 

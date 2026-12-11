@@ -271,6 +271,8 @@ def test_release_gate_scoped_to_one_story(root, epic, git):
     from nu_sdlc import branch, floor, gate
     git(root, "init", "-q", "-b", "main")
     git(root, "commit", "-q", "--allow-empty", "-m", "init")
+    with (root / ".git" / "info" / "exclude").open("a") as fh:
+        fh.write(".claude/\n")                   # the uncommitted install is not the story's work (audit R-2)
     config = root / "nu-sdlc" / "config.json"
     config.write_text(json.dumps({**json.loads(config.read_text()), "commands": {"test": "true"}}))
     a = story(root, epic, "A", tier="autonomous", fields={"Blast-Radius": "a.py"})

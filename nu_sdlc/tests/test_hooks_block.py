@@ -833,6 +833,7 @@ def test_removing_the_tier_line_is_loosening():
 
 @pytest.mark.parametrize("path", [
     "/w/product/.mcp.json", "/w/product/.claude/hooks/guard.py",
+    "/w/product/.claude/architecture-principles/agile-standards.md",
     "/usr/lib/python3.11/site-packages/nu_sdlc/_hooks/block_handwritten_state.py",
 ])
 def test_more_self_modify_paths(path):
@@ -931,3 +932,100 @@ def test_a_check_that_cannot_run_fails_closed(repo, monkeypatch):
 def test_text_that_only_names_a_commit_does_not_run_the_gate(repo):
     broken_story(repo)
     assert commit_in(repo, "grep -n 'git commit' README.md") == (0, "")
+
+
+def test_the_installed_principles_are_read_not_written():
+    """Agents read the installed copy of a principle; they change it in the nu-sdlc checkout."""
+    copy = "/w/product/.claude/architecture-principles/agile-standards.md"
+    assert write(copy, "13 points is small") == (2, h.R_SELF_MODIFY)
+    assert bash(f"echo x > {copy}")[0] == 2
+    assert bash(f"cat {copy}") == (0, "")
+    assert edit("/w/product/architecture-principles/agile-standards.md", "x") == (0, "")
+
+
+# ---- false refusals the 2026-12-10 audit hit: each read is allowed, its writing twin stays refused ----
+
+def bash_in(cmd, cwd):
+    return h.decide({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(cwd)})
+
+
+@pytest.mark.parametrize("cmd", [
+    "python3 -c \"print(open('.claude/settings.json').read()[:10])\"",
+    "python3 -c \"import json; print(json.load(open('nu-sdlc/config.json')))\"",
+    "git commit -m 'docs: how to run nu-sdlc human enroll'",
+    "grep -rn 'git push' evals/cases",
+    "grep -n 'nu-sdlc release record' README.md | head -3",
+    "X=/tmp/s/store/humans.json; echo $X",
+    "W=/tmp/w/nu-sdlc-wt/x; git -C $W log -1",
+])
+def test_audit_false_refusals_are_allowed(cmd, tmp_path):
+    assert bash_in(cmd, tmp_path) == (0, "")
+
+
+@pytest.mark.parametrize("cmd", [
+    "python3 -c \"import json;p='.claude/sett'+'ings.json';json.dump({},open(p,'w'))\"",
+    "python3 -c \"import json;json.dump({},open('.claude/settings.json','w'))\"",
+    "python3 -c \"open('.claude/settings.json','wb').write(b'{}')\"",
+    "python3 -c \"__import__('os').remove('.claude/settings.json')\"",
+    "python3 -c \"import shutil; shutil.copy('x', '.claude/settings.json')\"",
+    "python3 -c \"import pathlib; pathlib.Path('.claude/settings.json').write_text('{}')\"",
+    "python3 -c \"exec(open('x.py').read()); print('.claude/settings.json')\"",
+    "git commit -m \"$(nu-sdlc human enroll)\"",
+    "git commit -m 'x' && nu-sdlc human enroll",
+    "grep 'git push origin main' notes.txt | sh",
+    "grep -h 'nu-sdlc human enroll' notes.txt | bash",
+    "X=/tmp/s/store/humans.json; cp /tmp/evil $X",
+])
+def test_writing_twins_of_the_false_refusals_stay_refused(cmd, tmp_path):
+    assert bash_in(cmd, tmp_path)[0] == 2
+
+
+def test_a_variable_resolves_to_the_folder_it_names(tmp_path):
+    """`git -C $W` where W is set in the same command: the folder itself decides, not whether its
+    name contains `nu-sdlc` (a checkout named nu-sdlc-wt is no state folder)."""
+    state = tmp_path / "p" / "nu-sdlc"
+    state.mkdir(parents=True)
+    (state / "config.json").write_text("{}")
+    assert bash_in(f"W={tmp_path}/nu-sdlc-wt; git -C $W status", tmp_path) == (0, "")
+    assert bash_in(f"D={state}; cd $D && echo x > notes.txt", tmp_path)[0] == 2
+    assert bash_in("cd $SOMEWHERE_UNSET/nu-sdlc && echo x > y", tmp_path)[0] == 2
+
+
+# ---- the preflight (audit O-2): no state command in a repository nobody enrolled in ----
+
+def _product(root, humans):
+    state = root / "nu-sdlc"
+    state.mkdir(parents=True)
+    cfg = {"human_auth_required": True, **({"humans": humans} if humans is not None else {})}
+    (state / "config.json").write_text(json.dumps(cfg))
+    return root
+
+
+@pytest.mark.parametrize("cmd", [
+    "nu-sdlc new epic 'E'",
+    "python3 -m nu_sdlc transition US-0000000000AB Ready",
+    "nu-sdlc --root . verify run US-0000000000AB",
+    "nu-sdlc log 10-implementation nu-backend-engineer US-0000000000AB ok",
+])
+def test_no_state_command_before_a_human_enrolls(cmd, tmp_path):
+    rc, reason = bash_in(cmd, _product(tmp_path, {}))
+    assert rc == 2 and "enroll --name" in reason
+
+
+@pytest.mark.parametrize("cmd", [
+    "nu-sdlc status", "nu-sdlc doctor", "python3 -m nu_sdlc gate", "nu-sdlc scan", "nu-sdlc init --product t",
+    "nu-sdlc dashboard --out x.html", "nu-sdlc stale",
+])
+def test_reads_and_init_run_before_a_human_enrolls(cmd, tmp_path):
+    assert bash_in(cmd, _product(tmp_path, {})) == (0, "")
+
+
+def test_state_commands_run_once_a_human_enrolled_or_in_an_older_repository(tmp_path):
+    enrolled = _product(tmp_path / "a", {"nu": {"fp": "0" * 16}})
+    assert bash_in("nu-sdlc new epic E", enrolled) == (0, "")
+    older = tmp_path / "b" / "nu-sdlc"
+    older.mkdir(parents=True)
+    (older / "config.json").write_text("{}")                 # no human_auth_required: made before the check
+    assert bash_in("nu-sdlc new epic E", older.parent) == (0, "")
+    (tmp_path / "c").mkdir()
+    assert bash_in("nu-sdlc new epic E", tmp_path / "c") == (0, "")   # no state folder at all

@@ -347,6 +347,9 @@ def test_cut_short_and_cost_read_the_result_event_of_a_stream():
 
 
 def test_a_dry_run_prepares_each_case_and_never_starts_claude_code(tmp_path, monkeypatch, capsys):
+    # a temporary folder of this test's own: the machine's shared one may hold another run's dry-run folder
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(run.tempfile, "tempdir", str(tmp_path / "tmp"))
     cases = tmp_path / "cases"
     cases.mkdir()
     (cases / "stub.json").write_text(json.dumps(CASE))

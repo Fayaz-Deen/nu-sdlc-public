@@ -466,6 +466,53 @@ def _undeclared_but_verified(rp, s):
     assert any("lib/extra.py" in e for e in errs)
 
 
+def test_a_story_that_changes_the_agent_configuration_is_not_released(rp):
+    """Audit R-2 (2026-12-10): `.claude/` is left out of a story's measured paths, so a story that
+    emptied the committed hooks file passed Blast-Radius, review, floor and release. It is asked for
+    separately now: the release gate of the story and the move to Done refuse it."""
+    hooks = rp / ".claude" / "settings.json"
+    hooks.parent.mkdir(exist_ok=True)
+    hooks.write_text('{"hooks": {"PreToolUse": []}}\n')
+    run_git(rp, "add", "-f", str(hooks))
+    commit(rp, "the installed guard, on the base branch")
+    s = new_story(rp, epic(rp), "S", "s.txt")
+    move(rp, s.id, "Ready")
+    branch.start(rp, s.id)
+    move(rp, s.id, "In Progress")
+    (rp / "s.txt").write_text("x\n")
+    hooks.write_text("{}\n")
+    run_git(rp, "add", "-f", str(hooks))
+    commit(rp, "work, and the guard emptied")
+    assert floor.run(rp, s.id)["ok"]
+    assert verify.run_story(rp, artifacts.find(rp, s.id))["all_pass"]
+    move(rp, s.id, "Verified")
+    code_review(rp, s.id)
+    index.write(rp)
+    errs = gate.run(rp, release=True, story=s.id)
+    assert any("changes the agent configuration (.claude/settings.json)" in e for e in errs)
+    assert release.coverage_problems(rp, artifacts.find(rp, s.id))
+
+
+def test_an_uncommitted_install_is_not_a_story_change_of_the_agent_configuration(rp):
+    """Follow-up to R-2: right after `nu-sdlc init` the installed `.claude/` sits untracked in the
+    worktree. A story that commits only its own file must not be refused for it: only what the story's
+    branch commits under `.claude/` counts, not the worktree's untracked or unstaged files."""
+    exclude = rp / ".git" / "info" / "exclude"
+    exclude.write_text("".join(ln for ln in exclude.read_text().splitlines(keepends=True) if ln.strip() != ".claude/"))
+    hooks = rp / ".claude" / "settings.json"
+    hooks.parent.mkdir(exist_ok=True)
+    hooks.write_text('{"hooks": {"PreToolUse": []}}\n')          # the install, never committed
+    s = new_story(rp, epic(rp), "S", "s.txt")
+    move(rp, s.id, "Ready")
+    branch.start(rp, s.id)
+    move(rp, s.id, "In Progress")
+    (rp / "s.txt").write_text("x\n")
+    run_git(rp, "add", "s.txt")
+    run_git(rp, "commit", "-q", "-m", "work only")
+    assert "?? .claude/" in run_git(rp, "status", "--porcelain")
+    assert release.coverage_problems(rp, artifacts.find(rp, s.id)) == []
+
+
 def test_pr_preview_and_pr_open_refuse_a_story_whose_release_check_is_not_clean(rp, gh, as_human, tmp_path):
     """Item 1 (walk_pr2): the pull-request route reads the same check as the integrator."""
     as_human.enroll(rp)

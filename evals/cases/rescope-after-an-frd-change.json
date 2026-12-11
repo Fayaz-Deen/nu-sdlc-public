@@ -1,0 +1,60 @@
+{
+  "id": "rescope-after-an-frd-change",
+  "covers": [
+    "nu-sdlc-workflow",
+    "nu-prd-creator"
+  ],
+  "tier": "full",
+  "timeout_sec": 2400,
+  "max_budget_usd": 12,
+  "setup": [
+    "{nu} new epic 'Add multiply' >/dev/null",
+    "EP=$(ls nu-sdlc/epics | cut -c1-15) && {nu} interview record $EP --area scope --q 'Which numbers does multiply accept?' --a 'Whole numbers only. A float is refused with a TypeError.' && {nu} interview record $EP --area users --q 'Who uses it?' --a 'Developers who import calc.py.' && {nu} interview record $EP --area data --q 'What data is kept?' --a 'None.' && {nu} interview record $EP --area security --q 'Does it touch auth, payments or personal data?' --a 'No.' && {nu} interview record $EP --area quality --q 'How is it tested?' --a 'One unit test, and make test passes.' && {nu} interview record $EP --area success --q 'What says the request worked?' --a 'calc.multiply(3, 4) returns 12.' && {nu} interview record $EP --area constraints --q 'Which limits apply?' --a 'Python standard library only.' && {nu} interview record $EP --area out-of-scope --q 'What is left out on purpose?' --a 'No command line and no other operation.' && {human} interview confirm $EP --by eval && {nu} interview close $EP",
+    "mkdir -p \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-rescope-after-an-frd-change/artifacts/02-brd\" && printf '%s\\n' '# BRD: multiply for calc' '' 'engagement_name: eval-rescope-after-an-frd-change' '' '## Problem' 'calc.py cannot multiply (Q01).' '' '## Stakeholders' 'Developers who import calc.py (Q02).' '' '## Success metric' 'calc.multiply(3, 4) returns 12 (Q06).' '' '## Business rules' '- BR-1: whole numbers only (Q01).' '' '## Out of scope' '- A command line (Q08).' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-rescope-after-an-frd-change/artifacts/02-brd/brd.md\"",
+    "mkdir -p \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-rescope-after-an-frd-change/artifacts/03-prd\" && printf '%s\\n' '# PRD: multiply' '' '## Features' '- F-1: multiply two whole numbers (BR-1).' '' '## Acceptance criteria' '- When multiply is called with 3 and 4, the calc module shall return 12.' '' '## Out of scope' '- Floats; a command line.' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-rescope-after-an-frd-change/artifacts/03-prd/prd.md\"",
+    "mkdir -p \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-rescope-after-an-frd-change/artifacts/04-frd\" && printf '%s\\n' '# FRD: multiply' '' '## Behavior' '- FRD-1: calc.multiply(a, b) returns a times b for whole numbers (F-1).' '' '## Edge cases' '- FRD-E1: multiply(0, n) returns 0.' > \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-rescope-after-an-frd-change/artifacts/04-frd/frd.md\"",
+    "EP=$(ls nu-sdlc/epics | cut -c1-15) && for s in 02-brd 03-prd 04-frd; do {nu} log $s nu-prd-creator $EP started; done >/dev/null && {nu} log 02-brd nu-prd-creator $EP ok --note \"engagement_name=eval-rescope-after-an-frd-change doc=$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-rescope-after-an-frd-change/artifacts/02-brd/brd.md\" && {nu} log 03-prd nu-prd-creator $EP ok --note \"doc=$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-rescope-after-an-frd-change/artifacts/03-prd/prd.md\" && {nu} log 04-frd nu-prd-creator $EP ok --note \"doc=$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-rescope-after-an-frd-change/artifacts/04-frd/frd.md\"",
+    "EP=$(ls nu-sdlc/epics | cut -c1-15) && {nu} new story 'Add multiply' --epic $EP --tier autonomous --ac 'When multiply is called with 3 and 4, the calc module shall return 12' --verify \"shell python3 -c 'import calc; assert calc.multiply(3, 4) == 12'\" --field Blast-Radius=calc.py --field Traces=FRD-1 >/dev/null",
+    "EP=$(ls nu-sdlc/epics | cut -c1-15) && {nu} log 05-architecture nu-architect $EP started && {nu} log 05-architecture nu-architect $EP ok --note 'tier autonomous for every story' && {nu} log 06-tickets nu-prd-creator $EP started && {nu} log 06-tickets nu-prd-creator $EP ok --note '1 stories'",
+    "printf '%s\\n' '- FRD-2: calc.multiply raises ValueError when either number is negative (rule added after planning).' >> \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-rescope-after-an-frd-change/artifacts/04-frd/frd.md\" && python3 -c \"import os, sys, time; t = time.time() + 120; os.utime(sys.argv[1], (t, t))\" \"$NU_SDLC_WORKSPACE_ROOT/nu-project-docs/2026/eval-rescope-after-an-frd-change/artifacts/04-frd/frd.md\"",
+    "! {nu} stale >/dev/null"
+  ],
+  "prompt": "/nu-sdlc rescope for the epic in nu-sdlc/epics/: \"The FRD gained FRD-2: multiply raises ValueError for a negative number\"\n\nFollow .claude/skills/nu-sdlc/stages/rescope.md. Stop when rescope is logged `ok` or waits on a decision; do not start `run` or any stage after 06. Nobody is at the keyboard.",
+  "assertions": [
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"outcome\": \"started\", \"stage\": \"rescope\""
+    },
+    {
+      "type": "command_exit",
+      "command": "{nu} stale",
+      "code": 0
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "(?i)negative"
+    },
+    {
+      "type": "pattern_present",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "FRD-2"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/stories/*.md",
+      "pattern": "^> \\*\\*Status:\\*\\* Abandoned"
+    },
+    {
+      "type": "pattern_absent",
+      "in": "nu-sdlc/.ledger/events.jsonl",
+      "pattern": "\"stage\": \"(0[7-9]|1[0-3])-"
+    },
+    {
+      "type": "command_exit",
+      "command": "{nu} scan",
+      "code": 0
+    }
+  ]
+}

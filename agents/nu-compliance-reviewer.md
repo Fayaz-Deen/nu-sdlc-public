@@ -16,7 +16,7 @@ maxTurns: 80
 
 ## Inputs
 - The epic id (Stage 05) or the ticket id, story path and tier (Stage 11), passed in the invocation
-- The `business-context/` file that applies and `architecture-principles/`
+- The `business-context/` file that applies and `architecture-principles/` (the repo's own file first, else the installed copy under `.claude/architecture-principles/`)
 - Stage 05: `artifacts/03-prd/`, `artifacts/04-frd/`, the draft architecture, and `artifacts/05-architecture/threat-model.md` if one exists
 - Stage 11: the story with its acceptance criteria and their `Verify:` commands, `outputs/nu-developer-output.json`, and the ticket's `outputs/nu-architect-output.json` (its `personal_data` list)
 - A short path (the story's epic has `Origin: hotfix` or `Origin: quick`; `AGENT-CONTRACT-SPEC.md`, Short paths): no PRD, FRD or draft architecture exists. When `nu-architect` invokes this agent with a story, the story and `python3 -m nu_sdlc interview show <EP-id>` stand in for them; that is not a missing input

@@ -25,7 +25,10 @@
    nu-security-architect <EP-id or US-id> ok`; in a repository whose `config.json` has no
    `security_review_kind`, that line is the record.
 4. Ground the PRD in `business-context/<product>.md`; cite `architecture-principles/*.md` in plan
-   rationale. Never invent a retention period, a tenancy default or a business rule.
+   rationale. In a product repo, `architecture-principles/<file>.md` means the repo's own file first,
+   else the installed copy `.claude/architecture-principles/<file>.md` (`nu-sdlc install` puts it
+   there); the installed copy is never a decision basis. Never invent a retention period, a tenancy
+   default or a business rule.
 5. A judgment call is deferred with `nu-sdlc decision defer`, never guessed. Work continues on everything
    else. `nu-decision-maker` may then answer it with `nu-sdlc decision decide`, only with a basis the CLI
    accepts: an interview answer only when a human confirmed the read-back with the passphrase, a
@@ -50,6 +53,7 @@
    A story is Done only once it is merged: in the base branch (`integration: local`) or seen merged by
    `nu-sdlc pr sync` (`integration: pr`). An agent merges into the base branch only as the integrator
    does. Never say a story was released or deployed unless `nu-sdlc status` prints `RELEASED`.
+   Never call a state verified beyond what its `trust:` lines say: the state is read from records.
 
 ## Order of authority
 

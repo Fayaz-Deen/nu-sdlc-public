@@ -9,7 +9,7 @@ description: When to raise an Architecture Decision Record at Stage 05 and the o
 Auto-loads for `nu-architect`. Use it at Stage 05 when deciding whether a change needs an ADR, and when writing one.
 
 ## Method
-1. Read the rules in `architecture-principles/*.md` that touch the change.
+1. Read the rules in `architecture-principles/*.md` that touch the change (the repo's own file first, else the installed copy under `.claude/architecture-principles/`).
 2. Raise an ADR only in one of two cases:
    - The plan departs from a rule in `architecture-principles/`.
    - The plan picks between two workable options whose reach differs (one touches a shared module, data store or contract and the other does not).

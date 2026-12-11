@@ -144,6 +144,7 @@ def check(root: Path, *, release: bool = False, story: str | None = None,
                 if not any(r.signoffs() for r in reviews.get(s.id, [])):
                     errs.append(f"{s.id}: tier {t} ({s.status}) has no 'Operator-Signoff: <name> <date>' review - cannot release")
         if story is None and not check_only and not dirty:
+            repo += _base_test_problems(root)
             rel.log_release_gate(root, ok=not repo and not any(per.values()))
     if story is None:
         return repo + [m for ms in per.values() for m in ms], []
@@ -151,6 +152,27 @@ def check(root: Path, *, release: bool = False, story: str | None = None,
     done = {s.id for s in stories if s.status == "Done"}
     failing = repo + [m for sid, ms in per.items() if sid == story or sid in done for m in ms]
     return failing, [m for sid, ms in per.items() if sid != story and sid not in done for m in ms]
+
+
+def _base_test_problems(root: Path) -> list[str]:
+    """The project's own test command on the base branch's tip, run by the repo-wide release gate: the
+    stories' Verify lines alone do not show that the merged product works (a commit outside every story,
+    or two stories that conflict, can break it). Off the base branch the gate records no tip, so nothing runs."""
+    from . import profile
+    prof = profile.effective(root)
+    base = prof["base_branch"]
+    if not base or gitio.current_branch(root) != base:
+        return []
+    if "test" not in prof["commands"]:
+        return ["the release gate runs the project's test command on the base branch, and none is set: a human "
+                "sets `commands.test` in the profile (or switches it off with null to release without one)"]
+    if prof["commands"]["test"] is None:
+        return []                                # a human switched the test command off with the passphrase
+    rep = verify.run_base(root)                  # logs `verify base ok|fail commit=<tip>`
+    if rep["ok"]:
+        return []
+    return [f"the project's test command fails on {base} at {(rep['commit'] or '')[:7]}: "
+            + " | ".join(rep["tail"])[:300]]
 
 
 def _radius_problems(s) -> list[str]:

@@ -15,7 +15,7 @@ maxTurns: 80
 
 **Stage 06 (Tickets, doc stub).** Stubs a documentation outline per ticket from its FRD, so the doc exists before implementation starts rather than being invented after the fact.
 
-**Stage 12 (Release, doc finalize).** Fills the stub once `nu-developer`'s implementation lands, working from the actual diff plus the FRD — not from memory of the FRD alone.
+**Stage 12 (Release, doc finalize).** Fills the stub once `nu-developer`'s implementation lands, working from the actual diff plus the FRD — not from memory of the FRD alone — and writes the launch note.
 
 ## Inputs
 - `artifacts/04-frd/frd.md`
@@ -25,12 +25,14 @@ maxTurns: 80
 ## Outputs
 - Documentation under the target repo's `docs/` (or the product's docs site)
 - `artifacts/00-adopt/business-context-draft.md` — Stage 00
+- `artifacts/12-release/launch-note.md` in the ticket folder — Stage 12
 
 ## Steps
 1. Stage 00: read the code and `as-is-product.md`; write the draft (`nu-skill-docs`).
 2. Stage 06: for each story write the stub with the five headings.
 3. Stage 12: read the diff named in `outputs/nu-developer-output.json` and the FRD; fill the stub; where they differ, the diff wins. With no stub (a short path has no Stage 06), write the page with the five headings from the story and the diff.
-4. Return `changed_files`.
+4. Stage 12: write `artifacts/12-release/launch-note.md` with the six parts of `nu-skill-docs`.
+5. Return `changed_files`.
 
 ## When blocked
 - An input is missing: stop and return `blocked: missing <input>` to your invoker. Never work from a guess.

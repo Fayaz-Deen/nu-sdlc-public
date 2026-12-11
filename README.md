@@ -158,7 +158,7 @@ basis, the decision waits for a human.
 
 ```mermaid
 graph TD
-    A["One-line request<br/>/nu-sdlc start &quot;...&quot;"] --> S["skills/nu-sdlc-workflow<br/>19 stage prompts"]
+    A["One-line request<br/>/nu-sdlc start &quot;...&quot;"] --> S["skills/nu-sdlc-workflow<br/>22 stage prompts"]
     S -->|"stage-registry.json<br/>owner · specialist_routing · triggers.on_fail"| AG["agents/nu-*.md<br/>42 Claude Code subagents"]
     AG -->|"python3 -m nu_sdlc<br/>new · transition · verify · decision · log"| CORE[("nu_sdlc core, nu-sdlc/ state<br/>epics · stories · reviews<br/>.ledger/events.jsonl")]
     CORE -->|"nu-sdlc status"| H1["SessionStart hook"]
@@ -222,7 +222,7 @@ nu-sdlc/                        ← this repo: HOW agents think (Layer 1). No ap
 │   └── _docs/                     # audit + requirements, decision records
 ├── skills/enterprise-skills/
 │   ├── nu-sdlc-workflow/       # the orchestration skill: SKILL.md + stages/00..13, discover, hotfix, quick, maintain, run-parallel
-│   └── nu-skill-*/             # 40 knowledge modules (EARS, INVEST, TDD, STRIDE, …)
+│   └── nu-skill-*/             # 43 knowledge modules (EARS, INVEST, TDD, STRIDE, …)
 ├── evals/                         # eval cases, the sample app they run on, the runner (run by hand)
 ├── .github/workflows/ci.yml       # tests, scan, gate and validate.sh on every push and pull request
 ├── business-context/              # per-product / per-engagement rules agents ground in
@@ -240,6 +240,8 @@ your-product/                      ← any product repo (Layer 2). Delivery stat
 │   ├── decisions.jsonl · config.json · INDEX.md · stage-registry.json
 ├── .claude/settings.json          # hooks, installed by `nu-sdlc init`
 ├── .claude/agents/nu-*.md      # the 42 agents, copied by `nu-sdlc init`
+├── .claude/architecture-principles/  # the principles, copied by `nu-sdlc init`; the repo's own
+│                                     #   architecture-principles/<file>.md wins when it exists
 └── .claude/skills/                # nu-sdlc/ (the workflow) and nu-skill-*/, copied by `nu-sdlc init`
 ```
 
@@ -387,9 +389,14 @@ and checks.
   from a human's. The guard refuses an agent's `git merge`, or `git pull` of a local ref, onto the
   base branch unless it names a story's branch whose `gate --release --story <US-id> --check` is
   clean; a command that also switches branches, runs `cd`, a subshell or git elsewhere is judged as
-  if on the base branch. A seatbelt: `cherry-pick`, `rebase`, `reset`, `branch -f`, `update-ref`,
-  `fetch . a:b` or a script still move the base branch unread; `nu-sdlc verify base` and the repo-wide `gate --release`
-  still run on the result. `.claude/` and the state folder are never measured. Ignored files are
+  if on the base branch. It also refuses any other git command that rewrites the base branch:
+  `rebase`, `cherry-pick` or a moving `reset` where the base branch is checked out (judged at the
+  working folder, a leading `cd <path> &&`, or `-C <path>`; a place it cannot tell counts as the base),
+  and anywhere a `rebase` that names the base as its branch, `update-ref` of it (`--stdin` too),
+  `branch -f/-m/-M/-c/-C`, `checkout -B`, `switch -C` or a `fetch <src> <ref>:<base>` that writes it.
+  A story branch, in its worktree or by `-C`, is rebased and reset freely. A seatbelt: a plain commit
+  on the base branch, a git call inside `$(...)`, or a script still moves it unread;
+  `nu-sdlc verify base` and the repo-wide `gate --release` still run on the result. `.claude/` and the state folder are never measured. Ignored files are
   outside the measured set.
 - `nu-sdlc next --parallel N --claimant <name>` returns up to N stories that do not depend on each
   other and claims each for `<name>`. Exit 6 means every workable story is already claimed. The
@@ -484,7 +491,7 @@ NotebookEdit and MCP tools (matcher `Bash|Edit|Write|MultiEdit|NotebookEdit|mcp_
 | Never, by anyone through an agent | Why |
 |---|---|
 | Loosening `> **Tier:**` (an Edit whose old→new tier is looser) | AGENTS.md rule 2. Tightening is `nu-sdlc tier`, which refuses to loosen. |
-| Writing `.claude/settings*.json`, `.claude/agents/`, `.claude/skills/` | An agent may not change its own hooks, definitions or skills. They are edited in this repo and re-installed with `nu-sdlc install`. |
+| Writing `.claude/settings*.json`, `.claude/agents/`, `.claude/skills/`, `.claude/architecture-principles/` | An agent may not change its own hooks, definitions or skills. They are edited in this repo and re-installed with `nu-sdlc install`. |
 | Writing `.git/config` or `.git/hooks/`; `git -c alias.…` or `git config … alias.`; `gh api` writes to `pulls`, `merges`, `git/refs` or `contents` | A git alias, a hooks path or a hook runs outside the hook, the human's commits too; the API calls commit, merge or move a branch on the host without a push. |
 | `git push --force`, `git reset --hard`, `git checkout -- .`, `git restore .`, `git clean -f`, `git branch -D`, `rm -r` of `/` `~` `.` or anything under `nu-sdlc/`, `mv` of anything under `nu-sdlc/` | Irreversible. |
 | Editing `INDEX.md`, `config.json` (which holds `operator_signoff_for`), `decisions.jsonl`, `stage-registry.json`, `baseline.json`, `.ledger/`, `pr/` | CLI-owned. |
@@ -493,9 +500,10 @@ The hook is a seatbelt: it reads command text, which can never be checked comple
 a quoted verb, a variable); a command it does not recognise as protected goes on. When the guard
 cannot run at all, protected actions are blocked (above). The CLI is the authority (`nu_sdlc/human.py`). Every human-only command opens the
 terminal itself, shows what it is about to do (the story and its title, the decision and its
-question, the setting and its value) and reads the enrolled human's passphrase without echo. No
-environment variable, no `CLAUDECODE` cleared, no script and no pseudo-terminal stands in for it:
-the passphrase is the one thing an agent does not have. Without a terminal (the Bash tool has none)
+question, the setting and its value) and reads the enrolled human's passphrase without echo. Once
+you have enrolled, no environment variable, no `CLAUDECODE` cleared, no script and no pseudo-terminal
+stands in for it: your passphrase is the one thing an agent does not have. Before anyone enrolls, an
+agent can enroll itself and hold a passphrase of its own (below). Without a terminal (the Bash tool has none)
 the command refuses at once and tells an agent to defer. On success the CLI logs an authorization
 with a one-time code, writes the effect in the same process, and the effect cites the code; the gate
 fails any human-only effect that cites no matching, recent authorization, or one already used.
@@ -521,7 +529,15 @@ this machine) as a failure. Run it before a release.
 **A new repo is strict.** `nu-sdlc init` writes `"human_auth_required": true` into `config.json`.
 With it, every human-only record needs an authorization, also before anyone enrolled: a sign-off,
 a resolved decision or a manual mark written past the CLI fails the gate, and says a human must
-enroll.
+enroll. Until a human enrolls, the hook also refuses an agent's state commands there (`new`,
+`transition`, `verify`, `log` and the rest); `init`, `install`, `status`, `doctor`, `gate`, `scan` and
+the other reads still run. Like every hook rule this stops the agent's direct route, not a script.
+
+**A release shows what it releases.** Before the passphrase, `release record` lists the Done stories,
+the project's test command and its result on the tip (the release gate runs it again), and the
+commits since the last recorded release. The state is fixed before that gate runs, so a file changed
+while it runs refuses the record; the interviews, plans, pull request records, a pause and the
+baseline are part of that state.
 
 **A new repo holds state to its records.** `nu-sdlc init` also writes `"transition_records": true`.
 With it:
@@ -544,7 +560,12 @@ can still append records that read like the CLI's own (below).
 **What this does not do.**
 - Until a human enrolls, the first enrollment is open to anyone with a terminal, a pseudo-terminal
   included: enroll right after `init`. "First" means neither `config.json` nor the ledger names a
-  human; after that, an enrollment needs an enrolled human's passphrase.
+  human; after that, an enrollment needs an enrolled human's passphrase. Where the human store in use
+  already holds someone, a first enrollment needs that person to vouch; a process that names an empty
+  store, or a script that writes `config.json`, the ledger and a store record itself, needs no one.
+  Such a self-made human has a passphrase of its own: its authorizations pass the gate and the audit,
+  and `status` shows nothing unusual. `status` flags an enrolled name only when the script skipped
+  the store. Only enrolling before any agent runs closes this.
 - A process running as your user can still edit the nu-sdlc code you will run next, replace the
   check value in your store, or append a forged authorization to the ledger. The gate cannot check
   a forged authorization by an enrolled name (it has no secret); `human audit` can, and so does every
@@ -592,6 +613,45 @@ the first `enroll` event in the ledger (a date-only record such as an old decisi
 including that day) is old; one after it fails the gate. To opt in to the strict check, a human adds
 `"human_auth_required": true` to `nu-sdlc/config.json` after enrolling, when `nu-sdlc status` lists
 no old record: from then on an old record fails the gate too.
+
+### Verify lines
+
+A `Verify:` line is the author's, but a run binds to it. `nu-sdlc verify run` records which commit it
+ran on, which criteria passed and the exact Verify lines; a line changed afterwards voids the old pass
+until the next run. A changed or removed criterion after a recorded run opens one decision ("The
+Verify lines changed after a recorded verify run") that only a human answers, with
+`nu-sdlc decision resolve`, and Done waits for it: a corrected check cannot be told from a weakened one (`shell false`
+to `shell true` is both). A new criterion, a reorder or a renumbering opens nothing.
+
+### Trust boundary
+
+The agent runs as your operating-system user, and so do the CLI, the hook, the ledger, the state
+files and your human store. Anything one of them writes, a script the agent runs can write too.
+What each part gives under that deployment:
+
+| Part | Kind | What it gives | What it does not |
+|---|---|---|---|
+| The CLI's commands and their checks | prevention, for work done through the CLI | A move, a verify, a review, a release is refused when its evidence is missing or stale | Nothing against a script that writes the files and the ledger itself |
+| The `PreToolUse` hook | deterrence | Stops the agent's direct routes: hand edits of state, pushes, merges onto the base branch, human-only commands, writes to its own settings | A Python script or a library call that names no protected path; the hook's own files are yours to change |
+| The ledger's hash chain | detection | An edited, deleted, inserted or reordered line fails the gate | A line appended with a correct link; the tail cut off |
+| The gate, `status`, `release state` | detection of inconsistent records | Each status, verified line, review and Done story is held to the records behind it | A history forged consistently: every record, the story file and a real commit (`nu_sdlc/tests/test_forgery_boundary.py` shows it reach `RELEASE_READY`) |
+| `gate --release`, and `release record`, which runs it again | recomputation | Every Verify line runs again on the commit, and the repo-wide gate on the base branch runs the project's test command (`commands.test`) on its tip; a failure stops the release before the passphrase is asked | Records it cannot recompute: who reviewed, which agents worked, that a floor ran; tests that pass but test too little |
+| The human passphrase (`human audit`, every human-only command) | detection with a secret | An authorization not made with the passphrase, a ledger changed before one, a ledger cut back since the last keyed check; a later enrollment no enrolled human authorized (the gate and your next human-only command refuse it) | A first enrollment by a script while no human is enrolled (that human's authorizations then pass everything, the audit included); an authorization by another enrolled human (only an audit of every name: `nu-sdlc human audit` with no `--name`); **anything after the installed CLI or Python environment was changed by the agent: a changed CLI can read your passphrase or key while you type it, and forged authorizations then pass even the full audit**; a deleted checkpoint (a rollback then passes) |
+| Protected branches on the git host | prevention outside this machine | A push or merge to the base branch on the host without the required pull request and checks | Anything in your local checkout, including its delivery state |
+
+So under the same user: `RELEASE_READY` and even `RELEASED` can be written by a script. If you
+enrolled before any agent ran, and the CLI and its Python environment were never writable by the agent,
+a full `nu-sdlc human audit` (every name) tells a forged `RELEASED` apart; your next human-only command
+checks only your own authorizations and the enrollments. If an agent enrolled first, or changed the
+installed CLI even once before you typed your passphrase, nothing does: on one OS user the agent can
+write the CLI, so treat the audit as a check against mistakes and forgeries that did not touch the
+tool, not as proof. `nu-sdlc doctor` READY means the setup checks pass; it cannot show that a person
+enrolled. Two
+things move the line: state, code and human store owned by an operating-system user the agent is not
+(then the agent asks the CLI to act and cannot write the files), and protected branches with a
+required review on the git host (then nothing reaches the shared base branch without a person). The
+tool is built for supervised delivery: you review and record every release. It is not built for
+unattended runs. `docs/adaptive-orchestration/security-hardening/` holds the analysis and the choices.
 
 ### Scan — deterministic checks inside the gate
 
@@ -701,12 +761,12 @@ nu-sdlc init --product your-product
 ```
 
 Both numbers count the files copied, not the folders: 42 agent files, and 60 skill files (the
-workflow skill's `SKILL.md` and its 19 stage prompts, plus one file for each of the 40 knowledge
+workflow skill's `SKILL.md` and its 22 stage prompts, plus one file for each of the 43 knowledge
 modules). A re-run that changes nothing prints 0.
 
 That one command puts everything where Claude Code looks: the 42 agents in `.claude/agents/`, the
-`/nu-sdlc` skill and the 40 knowledge modules in `.claude/skills/`, the stage registry beside the
-state, and the hooks in `.claude/settings.json` (merged, idempotent). Re-run `nu-sdlc install` after
+`/nu-sdlc` skill and the 43 knowledge modules in `.claude/skills/`, the architecture principles in
+`.claude/architecture-principles/`, the stage registry beside the state, and the hooks in `.claude/settings.json` (merged, idempotent). Re-run `nu-sdlc install` after
 pulling a newer `nu-sdlc`.
 
 The progress display is optional and off by default. `nu-sdlc install --progress` turns it on: it
@@ -727,7 +787,9 @@ Design through Google Stitch is opt-in, because it sends prompts to an outside s
 `nu-sdlc install --mcp` merges the servers of `mcp/*.json` into the repo's `.mcp.json` and keeps
 what is already there. A human creates the Stitch API key and sets `STITCH_API_KEY` in the
 environment; the key never goes into a repo or a chat (`mcp/README.md`). Without it Stage 07 still
-runs and writes the spec from text.
+runs and writes the spec from text. The same command adds Figma's remote MCP server: when a story or the
+interview links a Figma design, the designer reads its frames and specs from them; the human signs in
+to Figma once with `/mcp` in Claude Code, and no key is stored.
 
 ### 4. Existing application? Adopt it first
 
@@ -809,6 +871,15 @@ and your `release record` for that commit) and `CANCELLED` (every story Abandone
 prints `RELEASED` without that record: a tag, local or on a remote, is not one, because anyone can
 make it. Never say a story was released or deployed unless `nu-sdlc status` prints `RELEASED`.
 
+Every state is read from records. Under it `status` prints `trust:` lines: that the records are
+evidence any process running as you can write, not proof; whether the release gate ran on the base
+tip and when; how many human authorizations are on record and when a passphrase last checked them;
+any enrolled name whose check value is not on this machine; and, for `RELEASED`, whether the release
+record's authorization lies inside the ledger the last keyed check on this machine covered. `release record` runs the release
+gate again itself before it asks for the passphrase, on the base branch at its tip only, and refuses
+when the tip moves while it asks. A `RELEASED` that a script wrote is found by `nu-sdlc human audit`
+and by your next human-only command, not by `status` (see "Trust boundary").
+
 **Upgrading an existing repository.** Nothing in the files changes, and no story that is already
 Done starts to fail the gate. What a repository notices:
 
@@ -863,7 +934,12 @@ With more than one human enrolled, add `--by <your name>` to each of them.
 | `profile detect` · `profile show` · `profile set <key> <value>` | The repo profile in `config.json`: `base_branch`, `branch_pattern`, `commands.test`, `commands.lint`, `commands.format`, `commands.typecheck`, `integration`. `detect` fills only the keys that are not set and never runs a command it finds; `init` and `adopt` call it. `set` is **Human.** The value `null` switches one check off. |
 | `new epic\|story\|review "title" [...]` | Create an artifact. Ids are allocated here, never by hand. Stories need `--epic`, `--tier`, ≥1 `--ac` (paired positionally with `--verify "shell <cmd>"` or `manual`); `--field Depends-On=US-…,US-…` orders them for `next`. A review (`--kind code`, the default, or `security`) needs an open `review request` of that kind on the story's current commit, `--story` (or `--epic` for a security review of the design), `--reviewer <agent>` and the findings (`--body`, or `--findings-file` inside the repo or the workspace root; a security review needs the file): a table `| Finding | Severity | Disposition |` or `No findings.`, and one `Checked:` line. The CLI stamps `Kind`, `Commit`, `Paths-SHA1`, `Request`, `Findings-SHA256` (and `Scope-Paths`), writes the author's seats from the ledger's Stage 10 work and sets the verdict from the table; `--verdict fail` may only make it stricter. The checks are consistent with the ledger, not proof of who called. `--field` takes only `Origin` (epic) or `Blast-Radius`, `Depends-On`, `Points` (story); a review takes none. Status, Tier, Verified, Branch, PR, ids, the review fields and the sign-off are the CLI's. A title, criterion, `--verify` or `--body` that would read back as a header field, a status, a `Verify:`/`Verified:` line or a sign-off is refused: a new artifact starts as Draft with every criterion pending. |
 | `status` | One-screen summary: epics, stories by status, AC pass counts, open decisions, stale runs, Done stories whose merge is not on record, and a computed state for the repo and each epic: `NO_WORK`, `IN_PROGRESS`, `WAITING_FOR_HUMAN`, `BLOCKED`, `FAILED`, `DELIVERY_COMPLETE`, `RELEASE_READY`, `RELEASED` or `CANCELLED` (see "What you do"). |
-| `release record --tag <v> [--by <who>]` | **Human** (passphrase). Records that the base branch's tip, on which the repo-wide `gate --release` passed, is released as `<v>`. Refused before `RELEASE_READY`. |
+| `doctor` | A read: is this machine and repo set up for supervised operation (the hooks' `python3`, the guard hook, the human store, an enrolled human, a passphrase check). Exit 0 only when every line is ok. It checks the setup; it is no boundary. `docs/security/SUPERVISED-OPERATING-MODE.md`. |
+| `dashboard [--out FILE] [--watch SECONDS]` | A read: writes the delivery state as one self-contained HTML page (default `nu-sdlc/dashboard.html`): what waits for a human (open decisions, Blocked stories, stale runs), each epic's Stages 01 to 06, a board by status, each story's Stages 07 to 12, reviews and the last 30 ledger events. It loads nothing and escapes every text. `--watch` renders again every SECONDS (5 or more) in the foreground until Ctrl-C, and the page reloads itself. It shows records, not proof. Do not commit the page. |
+| `export [--format csv\|json] [--out FILE]` | A read: every epic and story as one row (id, type, title, status, tier, epic, points, Depends-On, Blast-Radius, Traces, criteria passed and total, the criteria) for a tracker such as Jira or Linear to import. A spreadsheet formula at the start of a cell is kept as text. The tracker's copy is a copy: nothing is read back from it. |
+| `stale [<EP-id>]` | A read: names each BRD, PRD or FRD (the `doc=` of a `02/03/04 ok`) modified after a later Phase 1 stage logged `ok`, and the open stories of the epic when the change came after Stage 06. Exit 1 when any. It compares file times with the ledger, so it is a hint, not proof. What to do: `/nu-sdlc rescope`. The dashboard lists the same findings. |
+| `feedback add <id> "text" [--by NAME]` / `feedback list [<id>]` | A person's comment on an epic, story or review, kept in the ledger under `feedback`; the orchestrator passes it to the next agent that works on the item. It is not authenticated and authorizes nothing. |
+| `release record --tag <v> [--by <who>]` | **Human** (passphrase). Runs the repo-wide `gate --release` again on the base branch's tip, then records that tip as released as `<v>`. Refused off the base tip, when the gate fails, before `RELEASE_READY`, and when anything the release stands on changed while the passphrase was asked: the base tip, the checkout's commit, an epic, story or review file, `config.json`, the decisions, the stage registry, or the ledger beyond the authorization itself. |
 | `review restamp <RV-id> [--by <who>]` | **Human** (passphrase). A recorded review file that was changed (beyond line endings, trailing spaces and blank lines) blocks its story; this records the file as it is now. For a file that is gone it withdraws the review, which then counts as no review at all. The record cites the authorization. |
 | `transition <id> <status>` | Move a story (`Draft → Ready → In Progress → Verified → Done`, or `Blocked`; `Abandoned` from Draft, Ready or Blocked, final and a human's move), enforcing invariants and the transition map. Ready needs a security review on record at async-review or above when `security_review_required` is on (a new repo). A Blocked story with an open decision of its own leaves Blocked only once a human resolves it, or abandons the story. |
 | `tier <id> <tier> [--stage S --by A]` | Set a story's tier (Architect/QA seats). Refuses to loosen; logs itself as an `info` event, so it does not end the stage. |
@@ -959,7 +1035,7 @@ promises, or its conduct block drifts from the spec.
 1. State is decided by `python3 -m nu_sdlc`. Never hand-write an id, `Status:`, `Verified:` or `Operator-Signoff:`.
 2. Every story carries a tier set by the Architect seat. Tier only tightens.
 3. Async-review or above, or anything touching auth / payments / PII / a shared contract: the Security seat reviews first. The record is a `nu-security-architect` `ok` event; Ready is refused without it.
-4. Ground the PRD in `business-context/`; cite `architecture-principles/`. Never invent a business rule.
+4. Ground the PRD in `business-context/`; cite `architecture-principles/` (the repo's own file, else the installed copy in `.claude/architecture-principles/`). Never invent a business rule.
 5. A judgment call is deferred with `nu-sdlc decision defer`, not guessed. Work continues.
 6. A seat never reviews its own work. Done needs an independent review with `Verdict: pass`, and the latest one not a fail.
 7. Release is `nu-sdlc gate --release`. A hard-gate story ships only with a human-written `Operator-Signoff:`.

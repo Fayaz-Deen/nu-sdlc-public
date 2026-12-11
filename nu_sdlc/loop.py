@@ -116,7 +116,8 @@ def seat_key(seats: dict[str, list[str]], name: str) -> str:
 
 # keys the code itself logs under that are not registry stages: the session hooks, pause and
 # resume, `decision decide` and `resolve`, and `profile set`
-INTERNAL_STAGES = ("session", "loop", decisions.LEDGER_STAGE, "profile")
+FEEDBACK_STAGE = "feedback"
+INTERNAL_STAGES = ("session", "loop", decisions.LEDGER_STAGE, "profile", FEEDBACK_STAGE)
 
 
 def log_stage_problem(root: Path, stage: str) -> str | None:

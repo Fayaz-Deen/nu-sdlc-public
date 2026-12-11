@@ -8,7 +8,7 @@ the preview below.
 
 Otherwise `nu-release-agent` invokes `nu-technical-writer` (fills the Stage 06 documentation
 stub from the shipped diff; with no stub, as for a hotfix or quick story, it writes the page from
-the story and the diff), unless the story is hard-gate `nu-release-manager` (version
+the story and the diff, and writes the launch note `artifacts/12-release/launch-note.md`), unless the story is hard-gate `nu-release-manager` (version
 bump and changelog entry), and, when the ticket's `surface` has `infrastructure`,
 `nu-finops-engineer` (running cost; a `tier_tighten_to` it returns is applied), in one message. Stage 12 changes documentation and the changelog only:
 pipeline, infrastructure and instrumentation changes were made at Stage 10 and verified at

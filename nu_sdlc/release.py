@@ -23,6 +23,8 @@ merge rule is a seatbelt, and `verify base` and the repo-wide release gate still
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -202,6 +204,16 @@ def coverage_problems(root: Path, story: Artifact) -> list[str]:
     and `verify base` and the repo-wide release gate still run on the result."""
     if branch.recorded_start(root, story.id) is None:
         return []
+    config = []
+    if changed := gitio.agent_config_changes(root, story):   # audit R-2: unmeasured, so asked for here
+        shown = ", ".join(changed[:5]) + (" ..." if len(changed) > 5 else "")
+        config = [f"{story.id}: changes the agent configuration ({shown}) - hooks, agents, skills and the installed "
+                  "principles change only through `nu-sdlc install`, run by a human on the base branch, never in a "
+                  "story; the story's branch drops these changes"]
+    return config + _path_problems(root, story)
+
+
+def _path_problems(root: Path, story: Artifact) -> list[str]:
     found, why, _ = gitio.measure(root, story)
     try:
         if found is not None and _nothing_of_its_own(root, story, found):
@@ -399,6 +411,29 @@ def base_checks(root: Path, tip: str | None) -> dict[str, str]:
     return out
 
 
+def gate_record(root: Path, tip: str | None) -> tuple[str, str] | None:
+    """(ok | fail, time) of the latest repo-wide release gate logged on `tip`, or None: what RELEASE_READY
+    reads. A record, not a recomputation: `gate --release` and `release record` run the checks again."""
+    found = None
+    if tip:
+        for e in memory.read_events(root, stage=STAGE, agent=AGENT, artifact_id=""):
+            m = _BASE_CHECK.match(e["note"])
+            if m and m.group(1) == "release gate" and m.group(3) == tip:
+                found = (m.group(2), e["ts"])
+    return found
+
+
+def record_nonce(root: Path, tip: str | None) -> str | None:
+    """The authorization the latest release record of `tip` that `released` counts cites, or None."""
+    from . import human
+    found = None
+    for e in memory.read_events(root, stage=STAGE) if tip else []:
+        m = _RECORD.match(e["note"])
+        if m and m["commit"] == tip and human.cited_problem(root, m["nonce"], "release-record", f"{m['tag']}@{tip}") is None:
+            found = m["nonce"]
+    return found
+
+
 def released(root: Path, tip: str | None) -> bool:
     """A release of `tip` on record: a human's `release record` for that commit, whose authorization
     is in the ledger. Nothing else counts: a tag, local or on a remote, can be made by anyone."""
@@ -413,13 +448,123 @@ def released(root: Path, tip: str | None) -> bool:
     return False
 
 
+def _recheck_before_record(root: Path, base: str | None, tip: str | None) -> None:
+    """The release gate runs again here, on the base tip, before the human is asked: a `release gate ok`
+    already in the ledger is a record any process running as the user can write, and the human must
+    authorize what was just checked. Refuses unless the checkout is the clean base branch at its tip."""
+    from . import gate
+    if not base or not tip:
+        raise SystemExit("no base branch with a commit; a human sets `base_branch` in the profile; nothing was recorded")
+    if gitio.current_branch(root) != base or gitio.head(root) != tip:
+        raise SystemExit(f"release record checks the commit it records: run it on {base} at its tip "
+                         f"({tip[:7]}); nothing was recorded")
+    errs = gate.run(root, release=True)          # re-runs every Verify line, logs `release gate <ok|fail> commit=<tip>`
+    if errs:
+        raise SystemExit(f"the release gate, run again on {base} at {tip[:7]}, fails ({len(errs)} violation(s)): "
+                         + "; ".join(errs[:5]) + ("; ..." if len(errs) > 5 else "") + "; nothing was recorded")
+
+
+_SNAPSHOT_FILES = ("config.json", "decisions.jsonl", "stage-registry.json", "paused.json", "baseline.json")
+# the CLI's other state: a quick epic's fit and the interview answers, the accepted plans, the pull
+# request records (audit R-5); every file in them, at any depth
+_SNAPSHOT_TREES = ("interviews", "plans", "pr")
+
+
+def _snapshot(root: Path, tip: str | None) -> dict[str, str]:
+    """What a release record stands on, as hashes: the base tip and the checkout's commit, every epic,
+    story and review file, config.json (the profile, release paths, sign-off tiers), the decisions,
+    the stage registry, a pause, the baseline, the interviews, plans and pull request records. A file
+    outside the state folder is no part of it: the release is of a commit."""
+    from .artifacts import state_root
+    sr = state_root(root)
+    out = {"the base branch's tip": tip or "", "the checkout's commit": gitio.head(root) or ""}
+    for sub in ("epics", "stories", "reviews"):
+        for f in sorted((sr / sub).glob("*.md")) if (sr / sub).is_dir() else []:
+            out[f"{sub}/{f.name}"] = hashlib.sha256(f.read_bytes()).hexdigest()
+    for sub in _SNAPSHOT_TREES:
+        for f in sorted(p for p in (sr / sub).rglob("*") if p.is_file()) if (sr / sub).is_dir() else []:
+            out[f.relative_to(sr).as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
+    for name in _SNAPSHOT_FILES:
+        f = sr / name
+        out[name] = hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else "absent"
+    return out
+
+
+def _moved(before: dict[str, str], after: dict[str, str]) -> list[str]:
+    return sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+
+
+def _summary(root: Path, tag: str, base: str | None, tip: str) -> list[str]:
+    """What the human is asked to release, before the passphrase (audit R-4): the stories, the
+    project's test command and its result on the tip as the gate just logged it, and the commits since
+    the last recorded release of this branch."""
+    from . import profile
+    from .artifacts import load_all
+    done = [s for s in load_all(root, "story") if s.status == "Done"]
+    named = "; ".join(f"{s.id} {s.title}" for s in done[:5]) + (f"; and {len(done) - 5} more" if len(done) > 5 else "")
+    lines = [f"record release {tag} of {base or ''} at {tip[:7]}",
+             f"{len(done)} {'story' if len(done) == 1 else 'stories'} Done" + (f": {named}" if named else "")]
+    commands = profile.effective(root)["commands"]
+    if "test" not in commands:
+        lines.append("no test command is set")
+    elif commands["test"] is None:
+        lines.append("the test command is switched off (a human set it to null)")
+    else:
+        result = _base_check(root, tip, "verify base")
+        lines.append(f"test command `{commands['test']}`: {'passed' if result == 'ok' else 'FAILED' if result else 'not run'} on {tip[:7]}")
+    since = [(t, c) for t, c in _recorded_tags(root).items() if c != tip and gitio.is_ancestor(root, c, tip)]
+    if since:
+        last_tag, last = since[-1]
+        count = gitio.out(root, "rev-list", "--count", f"{last}..{tip}") or "?"
+        stat = gitio.out(root, "diff", "--shortstat", last, tip) or ""
+        lines.append(f"{count} commit(s) since {last_tag} ({last[:7]})" + (f": {stat.strip()}" if stat.strip() else ""))
+    else:
+        lines.append(f"{gitio.out(root, 'rev-list', '--count', tip) or '?'} commit(s) since the start of the history "
+                     "(no earlier release of this branch on record)")
+    return lines
+
+
+def _base_check(root: Path, tip: str | None, kind: str) -> str | None:
+    """ok | fail of the latest `verify base` or `release gate` (kind) logged on `tip`, or None."""
+    found = None
+    for e in memory.read_events(root, stage=STAGE, agent=AGENT, artifact_id="") if tip else []:
+        m = _BASE_CHECK.match(e["note"])
+        if m and m.group(1) == kind and m.group(3) == tip:
+            found = m.group(2)
+    return found
+
+
+def _ledger_grew_otherwise(before: bytes, after: bytes) -> bool:
+    """The ledger holds more than the authorization the prompt wrote: it was cut back or rewritten, or
+    another event (a verify run, a review, a move) landed while the passphrase was asked."""
+    if not after.startswith(before):
+        return True
+    for raw in after[len(before):].splitlines():
+        try:
+            e = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            return True
+        if e and not (e.get("agent") == "nu-sdlc" and e.get("stage") == "human"
+                      and str(e.get("note", "")).startswith("auth ")):
+            return True
+    return False
+
+
 def record(root: Path, tag: str, by: str | None = None) -> dict:
     """`nu-sdlc release record --tag <v>`: a human records that the gated base commit is released, after
-    the passphrase at a terminal; the event cites the authorization (human.problems checks it)."""
+    the passphrase at a terminal; the event cites the authorization (human.problems checks it). The
+    release gate runs again first, and the base tip must not move while the passphrase is asked."""
     from . import human, status
     if not _TAG.fullmatch(tag or ""):
         raise SystemExit("a tag is letters, digits, `.`, `_`, `+` or `-` (at most 64), and starts with a letter or digit")
     base, tip = base_tip(root)
+    # fixed before the gate runs again, so the gate judges this state and nothing changed meanwhile (R-5)
+    before_gate = _snapshot(root, tip)
+    _recheck_before_record(root, base, tip)
+    if (moved := _moved(before_gate, _snapshot(root, base_tip(root)[1]))):
+        raise SystemExit(f"changed while the release gate ran again: {', '.join(moved[:10])}"
+                         + (" ..." if len(moved) > 10 else "") + "; nothing was recorded. Run `nu-sdlc release "
+                         "record` again")
     state = status.completion(root)
     if state not in (status.RELEASE_READY, status.RELEASED):
         raise SystemExit(f"the repo is {state}, not RELEASE_READY: every story Done and merged, every hard-gate "
@@ -428,10 +573,21 @@ def record(root: Path, tag: str, by: str | None = None) -> dict:
     # `authorize` checks every authorization `by` made with the key (a forged one refuses the record);
     # those of other enrolled humans it cannot check: the human is told how many before typing
     others = human.unchecked_by_others(root, by) if by else 0
-    nonce = human.authorize(root, "release-record", f"{tag}@{tip}", by,
-                            detail=f"record release {human.show(tag, 64)} of {human.show(base or '', 64)} at {tip[:7]}"
-                                   + (f"; {others} authorization(s) by other humans are not checked by this "
-                                      "passphrase, their own audit checks them" if others else ""))
+    # what the human authorizes: this state exactly. Compared again after the prompt, which can wait 120 s
+    before, ledger = _snapshot(root, tip), memory._events_path(root)
+    ledger_before = ledger.read_bytes() if ledger.exists() else b""
+    shown = _summary(root, human.show(tag, 64), human.show(base or "", 64), tip)
+    if others:
+        shown.append(f"{others} authorization(s) by other humans are not checked by this passphrase, their own "
+                     "audit checks them")
+    nonce = human.authorize(root, "release-record", f"{tag}@{tip}", by, detail="\n".join(shown))
+    moved = _moved(before, _snapshot(root, base_tip(root)[1]))
+    if _ledger_grew_otherwise(ledger_before, ledger.read_bytes() if ledger.exists() else b""):
+        moved.append("the ledger (an event other than this authorization)")
+    if moved:
+        raise SystemExit(f"changed while the passphrase was asked: {', '.join(moved[:10])}"
+                         + (" ..." if len(moved) > 10 else "") + f"; nothing was recorded. Run `nu-sdlc release "
+                         "record` again: it checks everything again, on the base tip as it is now")
     memory.log_event(root, STAGE, by, "", "info", note=f"{RECORD_NOTE} {tag} commit={tip} {human.cite(nonce)}")
     return {"tag": tag, "branch": base, "commit": tip, "by": by, "unchecked_authorizations_by_others": others}
 
@@ -501,7 +657,13 @@ def lifecycle(root: Path) -> dict:
         word = "RELEASE_IN_PROGRESS" if deploys else "RELEASE_READY"
     else:
         word = "RELEASE_NOT_READY"
-    return {"lifecycle": word, "completion": state, "branch": base, "commit": tip}
+    ev = status.evidence(root)
+    return {"lifecycle": word, "completion": state, "branch": base, "commit": tip,
+            # where the word comes from: records on file; what was run again; what only a passphrase checks
+            "evidence": {"source": "records any process running as this user can write",
+                         "release_gate": ev["release_gate"], "authorizations": ev["authorizations"],
+                         "authorizations_checked_by": "nu-sdlc human audit (the passphrase); the gate cannot",
+                         "last_keyed_check": ev["last_keyed_check"], "not_checkable_here": ev["not_checkable_here"]}}
 
 
 def evidence_problem(root: Path, story: Artifact) -> str | None:

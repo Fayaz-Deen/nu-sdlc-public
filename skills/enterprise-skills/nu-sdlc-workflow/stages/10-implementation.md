@@ -46,7 +46,9 @@ review. A rebased or reworded copy of the reviewed work is not a fix.
 
 `nu-developer` writes `outputs/nu-developer-output.json` from the specialists' replies
 (files touched, tests added, whether the change is breaking, open questions) and runs every
-`Verify:` command. `nu-sdlc gate` before every commit. Everything the story changed is committed
+`Verify:` command. Fix the code, not the check: once `nu-sdlc verify run` has run, changing or
+removing a criterion's `Verify:` line opens a decision only a human answers, and the story waits for
+it; adding a criterion does not. `nu-sdlc gate` before every commit. Everything the story changed is committed
 before Stage 11. `nu-sdlc verify run` and `nu-sdlc verify floor` check a commit: they refuse a working
 tree with uncommitted changes.
 

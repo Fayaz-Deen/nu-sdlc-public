@@ -18,7 +18,7 @@ Auto-loads for `nu-architect`. Use it whenever you assign a tier, a blast radius
    | async-review | A shared module, or data read across a module or engagement boundary. |
    | hard-gate | Auth, payments, PII, a schema change, a shared contract, public client commerce logic, or data leaving the system of record. |
 
-3. Write the rationale: cite one rule from `architecture-principles/*.md` by file name and name the specific reach that set the tier (for example "writes the `orders` table schema").
+3. Write the rationale: cite one rule from `architecture-principles/*.md` (the repo's own file first, else the installed copy under `.claude/architecture-principles/`) by file name and name the specific reach that set the tier (for example "writes the `orders` table schema").
 4. A tier only tightens. If a later finding shows more reach, raise it. Never lower a tier already assigned.
 5. Pick the surface values that apply: `frontend`, `backend`, `fullstack-small`, `schema`, `mobile`, `pipeline`, `infrastructure`, `instrumentation`. It is a list. `fullstack-small` is used alone, never with another value.
 6. Set `ui_surface` to true when a user sees or uses something the change adds or alters.

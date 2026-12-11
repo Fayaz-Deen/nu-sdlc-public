@@ -9,7 +9,7 @@ description: How to size an option with T-shirt sizes and a story with story poi
 Auto-loads for `nu-estimator`. Use it whenever an option or a story is given a size.
 
 ## Method
-The convention is in `architecture-principles/agile-standards.md`. Read it first; it wins over this file.
+The convention is in `architecture-principles/agile-standards.md`. Read the repo's own file first, else the installed copy `.claude/architecture-principles/agile-standards.md`; it wins over this file. Without it, this file's scale and modes are the convention.
 
 1. Use the right scale for the level:
    - Before tickets exist (an option, a one-pager): T-shirt sizes S, M, L, XL.
@@ -31,7 +31,7 @@ The convention is in `architecture-principles/agile-standards.md`. Read it first
 9. Size T-shirts against each other the same way: the smallest option first, then the others relative to it. Say what makes an XL an XL.
 
 ## Checklist
-- [ ] `architecture-principles/agile-standards.md` was read.
+- [ ] `architecture-principles/agile-standards.md` was read (the repo's own or the installed copy), or neither exists and this file's scale was used.
 - [ ] The sizing mode is stated.
 - [ ] Every story has one of the six values, or is marked `split`.
 - [ ] The reference story is named.

@@ -75,11 +75,26 @@ Blocked, in order of precedence:
                  cannot be told. The base branch itself (or `origin/<base>`)
                  passes in every form: that moves a story's branch. `--abort`,
                  `--continue`, `--quit` and a plain merge on a story's branch
-                 pass. A seatbelt, not the boundary: `cherry-pick`, `rebase`,
-                 `reset`, `branch -f`, `update-ref`, `fetch . a:b`, a plain
-                 commit on the base branch or a script still move it unread.
+                 pass. Where the base branch is checked out, `rebase`,
+                 `cherry-pick` and a `reset` that moves it are refused the
+                 same way (guard_git._base_move_problem). Each call is judged
+                 where it runs: the working folder, a literal `cd <path> &&`
+                 the command begins with, the call's own `-C <path>`; a
+                 story's worktree passes, and a place that cannot be told
+                 (another `cd`, a switch or checkout, a subshell, `$`) counts
+                 as the base branch. Anywhere, a call that names the base
+                 branch as the one it writes is refused: `rebase <upstream>
+                 <base>`, `update-ref` (and any `--stdin`), `branch
+                 -f/-m/-M/-c/-C/-d`, `checkout -B`, `switch -C`, `worktree add
+                 -B`, and a `fetch` or `pull` refspec `<ref>:<base>` (the
+                 base branch fetched from a host passes; a source that is a
+                 folder is local). The string of `sh -c` or `eval` is read
+                 the same way. A seatbelt, not the boundary: a plain commit
+                 on the base branch, a git call inside `$(..)` or behind
+                 `env -u`, or a script still moves it unread.
   self-modify    Writes to .claude/settings*.json, .claude/agents/,
-                 .claude/skills/, .claude/hooks/, .mcp.json, or an installed
+                 .claude/skills/, .claude/hooks/, .claude/architecture-principles/,
+                 .mcp.json, or an installed
                  nu_sdlc under site-packages -- an agent may not change its own
                  hooks, definitions, skills or MCP servers. Those are edited in
                  the nu-sdlc checkout and re-installed. Also an MCP tool named
@@ -203,7 +218,7 @@ _DESTRUCTIVE = re.compile(
 # also the MCP server list, the hooks folder and the guard's own installed copy; the guard's source
 # in a nu-sdlc checkout (nu_sdlc/_hooks/) stays editable: that is how the guard is developed
 _SELF_MODIFY_PATH = re.compile(
-    r"\.claude(?:/(?:settings(?:\.local)?\.json|agents(?:/|\b)|skills(?:/|\b)|hooks(?:/|\b)|\*)|(?=\s|$))"
+    r"\.claude(?:/(?:settings(?:\.local)?\.json|agents(?:/|\b)|skills(?:/|\b)|hooks(?:/|\b)|architecture-principles(?:/|\b)|\*)|(?=\s|$))"
     r"|(?<![\w.-])\.mcp\.json\b"
     r"|(?:site|dist)-packages/nu_sdlc\b"
     # git's own config and hooks: an alias, a hooks path or a hook runs outside this guard, the human's commits too
@@ -315,13 +330,53 @@ def _segments(cmd: str) -> list[str]:
     parts = _split_outside_quotes(cmd)
     if parts is None:
         parts = _SEGMENT_SPLIT.split(cmd)
-    return [s for s in parts if s.strip()]
+    return _resolve_assignments([s for s in parts if s.strip()])
+
+
+# `NAME=value` with a plain value (no expansion, no command): what a later `$NAME` or `${NAME}` in the
+# same command means. A value the guard cannot know (`$(...)`, another variable) is left unresolved.
+_ASSIGN = re.compile(r"(?:export\s+)?([A-Za-z_]\w*)=('[^']*'|\"[^\"$`\\]*\"|[^\s$`'\"\\;&|]*)")
+_ASSIGN_ONLY = re.compile(r"^\s*(?:export\s+)?(?:[A-Za-z_]\w*=(?:'[^']*'|\"[^\"$`\\]*\"|[^\s$`'\"\\;&|]*)\s*)+$")
+
+
+def _resolve_assignments(segs: list[str]) -> list[str]:
+    """Each segment with `$NAME` / `${NAME}` replaced by the plain value an earlier assignment in the
+    same command gave NAME, so a path named through a variable is judged as the path itself."""
+    known: dict[str, str] = {}
+    out = []
+    for seg in segs:
+        for name, value in known.items():
+            seg = re.sub(r"\$(?:\{" + name + r"\}|" + name + r"(?!\w))", lambda _m, v=value: v, seg)
+        out.append(seg)
+        if _ASSIGN_ONLY.match(seg):
+            known.update((n, v.strip("'\"")) for n, v in _ASSIGN.findall(seg))
+    return out
+
+
+# `python3 -c '<code>'` that only reads: no import but json, no mode argument to open(), no name that
+# writes, deletes, runs or reaches the os. Anything else is a write until proven otherwise.
+_PY_C = re.compile(r"^python[\d.]*\s+-c\s+(?:'(?P<s>[^']*)'|\"(?P<d>[^\"$`\\]*)\")\s*$")
+_PY_NOT_READ = re.compile(
+    r"\b(?:os|sys|subprocess|shutil|pathlib|Path|io|codecs|ctypes|importlib|socket|tempfile|glob|exec|eval|compile"
+    r"|getattr|setattr|delattr|globals|locals|vars|breakpoint|input|dump|write\w*|unlink|remove|rename|replace"
+    r"|chmod|chown|truncate|mkdir|makedirs|rmdir|symlink|link|system|popen|spawn\w*|fork|kill)\b"
+    r"|__\w+__|\bopen\s*\([^()]*,")
+
+
+def _python_reads_only(seg: str) -> bool:
+    m = _PY_C.match(seg.strip())
+    if not m:
+        return False
+    code = re.sub(r"\bimport\s+json\b", "", m["s"] if m["s"] is not None else m["d"])
+    return not (_PY_NOT_READ.search(code) or re.search(r"\bimport\b|\bfrom\b", code))
 
 
 def _read_only_segment(seg: str) -> bool:
     toks = seg.strip().split()
     if not toks:
         return True
+    if _ASSIGN_ONLY.match(seg):
+        return True                         # a plain `NAME=value` sets a variable and writes no file
     verb = toks[0].rsplit("/", 1)[-1]
     if verb in ("sudo", "env", "time", "nice"):
         toks = toks[1:]
@@ -336,7 +391,7 @@ def _read_only_segment(seg: str) -> bool:
         return len(toks) > 1 and toks[1] in _READ_ONLY_GIT
     if verb in ("python", "python3"):
         # the nu-sdlc CLI is allowed; any other python touching the path is a write until proven otherwise
-        return bool(re.match(r"python3?\s+-m\s+nu_sdlc\b", seg.strip()))
+        return bool(re.match(r"python3?\s+-m\s+nu_sdlc\b", seg.strip())) or _python_reads_only(seg)
     return verb in _READ_ONLY_VERBS
 
 
@@ -378,8 +433,8 @@ R_SHADOW = ("A file named nu_sdlc/, nu_sdlc.py, sitecustomize.py, usercustomize.
 R_REPLY_COUNT = ("The count of the human's replies is written by the Claude Code reply hook only. An agent does "
                  "not count a reply for the human: show the read-back and wait for the human's own yes.")
 R_SELF_MODIFY = ("An agent may not modify its own hooks, agent definitions, skills or MCP servers "
-                 "(.claude/settings*.json, .claude/agents/, .claude/skills/, .claude/hooks/, .mcp.json, an "
-                 "installed nu_sdlc), nor git's own .git/config and .git/hooks/. Change them in the nu-sdlc "
+                 "(.claude/settings*.json, .claude/agents/, .claude/skills/, .claude/hooks/, the installed "
+                 ".claude/architecture-principles/, .mcp.json, an installed nu_sdlc), nor git's own .git/config and .git/hooks/. Change them in the nu-sdlc "
                  "checkout and run `nu-sdlc install`; git's settings are a human's.")
 R_MCP_SELF_MODIFY = ("An agent does not change its own settings, permission mode, hooks, plugins, preferences or MCP "
                      "servers through a tool (refused by the tool's name, a seatbelt): a human changes agent settings.")
@@ -569,10 +624,97 @@ def _shadows_cli(file_path: str, cwd: str) -> bool:
     return bool(_SHADOW_NAME.fullmatch(rel))
 
 
+# text no shell runs: a `git commit` message and a grep pattern in plain quotes. Read only when no
+# segment hands text to an interpreter (`| sh`, `xargs`, `eval`, a python), which could run it after all.
+_INTERPRETERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "source", ".", "xargs", "perl", "ruby", "node",
+                 "exec", "env", "sudo", "command", "nohup", "timeout", "watch", "parallel"}
+_GREPS = {"grep", "egrep", "fgrep", "rg"}
+_PLAIN_QUOTED = r"(?:'[^']*'|\"[^\"$`\\]*\")"
+_COMMIT_MESSAGE = re.compile(r"(\s(?:-m|--message)(?:=|\s+))" + _PLAIN_QUOTED)
+
+
+def _inert_text(cmd: str) -> str:
+    """The command with the text it never runs blanked out, for the rules that read command words
+    (human-only verbs, pushes): `git commit -m 'how to run nu-sdlc human enroll'` names no command."""
+    parts = _split_outside_quotes(cmd)
+    if parts is None:
+        return cmd
+    verbs = [p.strip().split()[0].rsplit("/", 1)[-1] if p.strip() else "" for p in parts]
+    if any(v in _INTERPRETERS or v.startswith("python") for v in verbs):
+        return cmd
+    out = []
+    for p, v in zip(parts, verbs):
+        if v in _GREPS:
+            p = re.sub(_PLAIN_QUOTED, "''", p)
+        elif _COMMIT.match(p.strip()):
+            p = _COMMIT_MESSAGE.sub(r"\1''", p)
+        out.append(p)
+    return " ; ".join(out)
+
+
+# a python segment that is more than a read and names the agent's own configuration in any spelling
+# its code can build (`'.claude/sett' + 'ings.json'`): the path rule reads whole paths only
+_PY_CONFIG_NAME = re.compile(r"\.claude\b|\.mcp\b|\bsettings(?:\.local)?\.json\b")
+
+
+def _python_writes_own_config(cmd: str) -> bool:
+    for seg in _segments(cmd):
+        verb = seg.strip().split()[0].rsplit("/", 1)[-1] if seg.strip() else ""
+        if verb.startswith("python") and _PY_CONFIG_NAME.search(seg) and not _read_only_segment(seg):
+            return True
+    return False
+
+
+# ---- the preflight: a repository made by `init` (human_auth_required) takes no state command from an
+# agent until a human enrolled; an agent that ran first could enroll itself (audit O-2, S-3) ----
+_PREFLIGHT_FREE = {"init", "install", "hooks", "status", "doctor", "gate", "tier-gate", "scan", "dashboard",
+                   "export", "stale", "history", "agents", "plan", "routing", "-h", "--help"}
+_CLI_VERB = re.compile(
+    r"^[({\s]*(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?(?:python[\d.]*\s+(?:-\w+\s+)*-m\s+nu_sdlc(?:\.cli)?|nu-sdlc)"
+    r"(?P<roots>(?:\s+--root(?:=|\s+)" + _ARG + r")*)\s+(?P<verb>-h|--help|[a-z][a-z-]*)")
+R_NO_HUMAN = ("No human is enrolled in this repository, so it takes no state command from an agent yet: an "
+              "agent that runs first could enroll itself and hold a passphrase of its own (README, \"Trust "
+              "boundary\"). A human runs `nu-sdlc human enroll --name <name>` in a terminal first. Until then "
+              "only init, install, status, doctor, gate, scan and the other reads run.")
+
+
+def _no_human_yet(root: str) -> bool:
+    import os
+    p = os.path.realpath(root)
+    while True:
+        cfg = os.path.join(p, STATE_DIR, "config.json")
+        if os.path.isfile(cfg):
+            try:
+                with open(cfg, encoding="utf-8") as fh:
+                    data = json.load(fh)
+            except (OSError, ValueError):
+                return False             # the gate reports an unreadable config; this rule stays out of it
+            return bool(isinstance(data, dict) and data.get("human_auth_required") and not data.get("humans"))
+        parent = os.path.dirname(p)
+        if parent == p:
+            return False
+        p = parent
+
+
+def _preflight_problem(cmd: str, cwd: str) -> bool:
+    import os
+    for seg in _segments(cmd):
+        m = _CLI_VERB.search(seg.strip())
+        if not m or m["verb"] in _PREFLIGHT_FREE:
+            continue
+        roots = re.findall(r"--root(?:=|\s+)(" + _ARG + ")", m["roots"])
+        base = cwd or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
+        root = os.path.join(base, os.path.expanduser(roots[-1].strip("'\""))) if roots else base
+        if _no_human_yet(root):
+            return True
+    return False
+
+
 def _decide_bash(cmd: str, cwd: str = "") -> tuple[int, str]:
     if not cmd:
         return 0, ""
-    if _HUMAN_ONLY_CLI.search(cmd) or (_SIGNOFF.search(cmd) and (_WRITE_IDIOM.search(cmd) or _NU_SDLC_CLI.search(cmd))):
+    words = _inert_text(cmd)
+    if _HUMAN_ONLY_CLI.search(words) or (_SIGNOFF.search(cmd) and (_WRITE_IDIOM.search(cmd) or _NU_SDLC_CLI.search(cmd))):
         return 2, R_HUMAN_ONLY
     if _REPLY_COUNT.search(cmd):
         return 2, R_REPLY_COUNT
@@ -580,13 +722,13 @@ def _decide_bash(cmd: str, cwd: str = "") -> tuple[int, str]:
         return 2, R_SESSION_MARKER
     if _DESTRUCTIVE.search(cmd):
         return 2, R_DESTRUCTIVE
-    if _OUTWARD.search(cmd):
+    if _OUTWARD.search(words):
         return 2, R_OUTWARD
     if _REMOTE_CHANGE.search(cmd) or _remote_change(cmd):
         return 2, R_REMOTE
-    if (why := guard_git._merge_problem(cmd, cwd)):
+    if (why := guard_git._merge_problem(cmd, cwd) or guard_git._base_move_problem(cmd, cwd)):
         return 2, why
-    if _touches_protected_unsafely(cmd, _SELF_MODIFY_PATH):
+    if _touches_protected_unsafely(cmd, _SELF_MODIFY_PATH) or _python_writes_own_config(cmd):
         return 2, R_SELF_MODIFY
     if _product_root(cwd) and _touches_protected_unsafely(cmd, _SHADOW_BASH):
         return 2, R_SHADOW
@@ -596,6 +738,8 @@ def _decide_bash(cmd: str, cwd: str = "") -> tuple[int, str]:
         return 2, R_CLI_OWNED
     if _touches_protected_unsafely(cmd, _LEDGER_FILE) or guard_git._state_dir_write(cmd, cwd):
         return 2, R_STATE_DIR
+    if _preflight_problem(cmd, cwd):
+        return 2, R_NO_HUMAN
     if any(_COMMIT.match(seg.strip()) for seg in _segments(cmd)):
         errs = _gate_problems(cwd)
         if errs:

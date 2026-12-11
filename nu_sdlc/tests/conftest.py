@@ -125,6 +125,10 @@ def repo(tmp_path, git, request):
     git(tmp_path, "add", "-A")
     git(tmp_path, "commit", "-q", "-m", "init")
     assert cli.main(["--root", str(tmp_path), "init", "--product", "t", "--no-install"]) == 0
+    # the installed hooks are the human's to commit on the base branch; a story's `git add -A` must not
+    # carry them, or the release check refuses the story for changing the agent configuration (audit R-2)
+    with (tmp_path / ".git" / "info" / "exclude").open("a") as fh:
+        fh.write(".claude/\n")
     return enroll_if_requested(request, tmp_path)
 
 

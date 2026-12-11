@@ -2,7 +2,7 @@
 
 `nu-sdlc log 05-architecture nu-architect <EP-id> started`.
 
-Invoke `nu-architect` against the FRD, `architecture-principles/*.md`, and — for an adopted codebase — `artifacts/00-adopt/as-is-architecture.md`, whose blast-radius map is the starting point. It assigns the
+Invoke `nu-architect` against the FRD, `architecture-principles/*.md` (the repo's own file first, else the installed copy under `.claude/architecture-principles/`), and — for an adopted codebase — `artifacts/00-adopt/as-is-architecture.md`, whose blast-radius map is the starting point. It assigns the
 engagement's autonomy tier — `autonomous`, `async-review` or `hard-gate` — and flags the blast
 radius, into `outputs/nu-architect-output.json`. If the provisional read is
 async-review/hard-gate, or the FRD touches auth, payments, PII or a shared contract,

@@ -73,6 +73,11 @@ def test_the_stitch_config_holds_no_key():
                                              "headers": {"X-Goog-Api-Key": "${STITCH_API_KEY}"}}}}
 
 
+def test_the_figma_config_holds_no_secret():
+    cfg = json.loads((REPO / "mcp" / "figma.json").read_text())
+    assert cfg == {"mcpServers": {"figma": {"type": "http", "url": "https://mcp.figma.com/mcp"}}}
+
+
 def test_install_without_mcp_never_touches_mcp_json(tmp_path):
     install.install(tmp_path, with_hooks=False)
     assert not (tmp_path / ".mcp.json").exists()
@@ -87,8 +92,9 @@ def test_install_mcp_merges_keeps_others_and_is_idempotent(root, capsys):
     assert cli.main(["--root", str(root), "install", "--no-hooks", "--mcp"]) == 0
     report = json.loads(capsys.readouterr().out)["mcp"]
     stitch = json.loads((REPO / "mcp" / "stitch.json").read_text())["mcpServers"]["stitch"]
-    assert _mcp(root) == {"mcpServers": {"jira": other, "stitch": stitch}, "note": "kept"}
-    assert report["added"] == ["stitch"] and report["changed"] is True
+    figma = json.loads((REPO / "mcp" / "figma.json").read_text())["mcpServers"]["figma"]
+    assert _mcp(root) == {"mcpServers": {"jira": other, "figma": figma, "stitch": stitch}, "note": "kept"}
+    assert report["added"] == ["figma", "stitch"] and report["changed"] is True
     before = (root / ".mcp.json").read_bytes()
     r = install.install(root, with_hooks=False, with_mcp=True)["mcp"]
     assert r["changed"] is False and r["added"] == [] and r["skipped"] == []
@@ -97,7 +103,7 @@ def test_install_mcp_merges_keeps_others_and_is_idempotent(root, capsys):
 
 def test_install_mcp_creates_the_file_when_absent(root):
     r = install.install(root, with_hooks=False, with_mcp=True)["mcp"]
-    assert r["added"] == ["stitch"] and "stitch" in _mcp(root)["mcpServers"]
+    assert r["added"] == ["figma", "stitch"] and {"figma", "stitch"} <= set(_mcp(root)["mcpServers"])
 
 
 def test_install_mcp_refuses_a_file_that_is_not_valid_json(root):
@@ -111,8 +117,8 @@ def test_install_mcp_leaves_a_different_server_of_the_same_name(root):
     mine = {"mcpServers": {"stitch": {"type": "http", "url": "https://example.test/mcp"}}}
     (root / ".mcp.json").write_text(json.dumps(mine))
     r = install.install(root, with_hooks=False, with_mcp=True)["mcp"]
-    assert r["skipped"] == ["stitch"] and r["changed"] is False
-    assert _mcp(root) == mine
+    assert r["skipped"] == ["stitch"] and r["added"] == ["figma"]
+    assert _mcp(root)["mcpServers"]["stitch"] == mine["mcpServers"]["stitch"]
 
 
 def test_install_mcp_is_for_a_product_repo_not_user_wide(tmp_path):
@@ -387,3 +393,64 @@ def test_install_into_the_checkout_itself_only_touches_hooks():
     r = install.install(REPO, with_hooks=False)
     assert r["agents"] == 0 and r["skills"] == 0 and "checkout itself" in r["warning"]
     assert not (REPO / ".claude" / "agents").exists()
+
+
+# ---------- architecture principles: installed under .claude/, a repo's own file wins ----------
+
+PRINCIPLES = sorted(p.name for p in (REPO / "architecture-principles").glob("*.md"))
+
+
+def test_init_installs_the_architecture_principles_under_claude(tmp_path, capsys):
+    assert cli.main(["--root", str(tmp_path), "init", "--product", "t"]) == 0
+    report = json.loads(capsys.readouterr().out.split("initialised", 1)[1].split("\n", 1)[1])
+    installed = tmp_path / ".claude" / "architecture-principles"
+    assert PRINCIPLES and sorted(p.name for p in installed.glob("*.md")) == PRINCIPLES
+    assert report["principles"] == len(PRINCIPLES)
+    assert (installed / "agile-standards.md").read_text() == (REPO / "architecture-principles" / "agile-standards.md").read_text()
+    assert not (tmp_path / "architecture-principles").exists()     # the repo's own folder is the product's
+
+
+def test_a_second_install_copies_no_principle_and_refreshes_a_drifted_one(tmp_path):
+    assert cli.main(["--root", str(tmp_path), "init", "--product", "t"]) == 0
+    assert install.install(tmp_path)["principles"] == 0
+    (tmp_path / ".claude" / "architecture-principles" / "agile-standards.md").write_text("drifted")
+    assert install.install(tmp_path)["principles"] == 1
+
+
+def test_a_repos_own_principle_is_left_as_it_is(tmp_path):
+    own = tmp_path / "architecture-principles" / "agile-standards.md"
+    own.parent.mkdir()
+    own.write_text("# Our sizing\nFibonacci up to 21.\n")
+    install.install(tmp_path)
+    assert own.read_text() == "# Our sizing\nFibonacci up to 21.\n"
+    assert sorted(p.name for p in own.parent.iterdir()) == ["agile-standards.md"]
+    assert (tmp_path / ".claude" / "architecture-principles" / "agile-standards.md").is_file()
+
+
+def test_review_and_floor_do_not_refuse_a_tree_after_init(repo, git):
+    """The installed copies are under .claude/, which the dirty check leaves out: a review and the
+    verify floor still run on a repo where `nu-sdlc init` installed everything and nothing was committed."""
+    from nu_sdlc import artifacts, branch, floor, gitio, index, reviews
+    install.install(repo)
+    assert (repo / ".claude" / "architecture-principles" / "agile-standards.md").is_file()
+    assert gitio.dirty(repo) == []
+    reviews._refuse_dirty(repo)
+    epic = artifacts.new_artifact(repo, "epic", "E")
+    story = artifacts.new_artifact(repo, "story", "Do thing", fields={"Epic": epic.id, "Tier": "autonomous"},
+                                   acs=[("G W T", "shell true")])
+    index.write(repo)
+    cfg = repo / "nu-sdlc" / "config.json"
+    cfg.write_text(json.dumps({**json.loads(cfg.read_text()), "commands": {"test": "true"}}))
+    branch.start(repo, story.id)
+    assert floor.run(repo, story.id)["ok"] is True
+
+
+def test_every_file_that_cites_a_principle_names_the_installed_copy():
+    """In a product repo `architecture-principles/` exists only when the product wrote its own, so
+    each agent, skill and stage prompt that cites it says where the installed copy is."""
+    cited = [p for p in sorted((REPO / "agents").glob("nu-*.md")) + sorted((REPO / "skills").rglob("*.md"))
+             if "architecture-principles/" in p.read_text(encoding="utf-8")]
+    assert cited
+    missing = [str(p.relative_to(REPO)) for p in cited
+               if ".claude/architecture-principles/" not in p.read_text(encoding="utf-8")]
+    assert missing == []

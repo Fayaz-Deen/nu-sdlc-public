@@ -17,7 +17,9 @@ Invoke the three agents one after the other; each reads what the one before it w
    an `## Options` section after them gives each option a name, what it delivers, what it leaves
    out and its risk. It recommends none as decided: it may say which it would pick and why.
 3. `nu-estimator` sizes each option (S/M/L/XL, with the sizing mode from
-   `architecture-principles/agile-standards.md`) and adds the size and its reason to that option.
+   `architecture-principles/agile-standards.md`; the repo's own file first, else the installed copy under `.claude/architecture-principles/`) and adds the size and its reason to that option.
+   Pass it the sizing mode in the invocation: `strict` when the idea is for a client engagement,
+   `relaxed` otherwise; without one it stops (`blocked: missing sizing mode`).
 
 The choice of option belongs to a human. Defer it; do not make it:
 

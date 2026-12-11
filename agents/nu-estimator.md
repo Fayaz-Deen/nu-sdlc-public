@@ -12,10 +12,10 @@ maxTurns: 80
 
 **Discovery workflow (`discover "<idea>"`), third step.** Gives each option in `artifacts/discover/one-pager.md` a T-shirt size (S, M, L or XL) and adds the size and its reason to that option.
 
-**Stage 06 (Tickets, specialist).** Invoked by `nu-prd-creator`. Gives each story of the epic a size in story points on the scale of `architecture-principles/agile-standards.md`: 1, 2, 3, 5, 8 or 13. A story that does not fit in 13 points is returned for splitting. It runs no `nu-sdlc` command and changes no state.
+**Stage 06 (Tickets, specialist).** Invoked by `nu-prd-creator`. Gives each story of the epic a size in story points on the scale 1, 2, 3, 5, 8 or 13 (`architecture-principles/agile-standards.md`: the repo's own file, else the installed copy `.claude/architecture-principles/agile-standards.md`, else `nu-skill-estimation`). A story that does not fit in 13 points is returned for splitting. It runs no `nu-sdlc` command and changes no state.
 
 ## Inputs
-- `architecture-principles/agile-standards.md`
+- `architecture-principles/agile-standards.md`: the repo's own file first, else the installed copy `.claude/architecture-principles/agile-standards.md`; without either, the scale and the two modes of `nu-skill-estimation` stand in, and it is not a missing input
 - The sizing mode, passed in the invocation: strict (client engagement) or relaxed (Nu Pulse internal)
 - Discovery: `artifacts/discover/one-pager.md`
 - Stage 06: the list of stories with their paths, `artifacts/04-frd/` and `outputs/nu-architect-output.json`
@@ -27,13 +27,13 @@ maxTurns: 80
 
 ## Steps
 Discovery:
-1. Read `architecture-principles/agile-standards.md` and `artifacts/discover/one-pager.md`.
+1. Read `architecture-principles/agile-standards.md` (when present) and `artifacts/discover/one-pager.md`.
 2. Size each option S, M, L or XL against the others (`nu-skill-estimation`).
 3. Add the size, its reason and the questions that would change it to each option in the one-pager, and fill the template's size and sizing-mode lines. Change nothing else in the file.
 4. Return the sizes.
 
 Stage 06:
-1. Read `architecture-principles/agile-standards.md`, the FRD, the architect output and each story.
+1. Read `architecture-principles/agile-standards.md` (when present), the FRD, the architect output and each story.
 2. Pick the reference story: the smallest clear story of the epic. Give it its points first.
 3. Size every other story against the reference, by work, complexity and uncertainty.
 4. Mark each story above 13 points as `split`, with the place where it divides.

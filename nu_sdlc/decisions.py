@@ -114,7 +114,7 @@ def defer(root: Path, story_id: str, question: str, options: list[str], *, asked
 
 LEDGER_STAGE = "decision"
 _ROUTE_RAISED = "nu-sdlc route"
-_HUMAN_ONLY_RAISERS = (_ROUTE_RAISED, "nu-sdlc observe")   # decisions `decide` never answers
+_HUMAN_ONLY_RAISERS = (_ROUTE_RAISED, "nu-sdlc observe", "nu-sdlc verify run")   # decisions `decide` never answers
 _INTERVIEW_BASIS = re.compile(r"(EP-[0-9A-Z]+)#(Q\d{2,})")
 _CONTEXT_KINDS = ("business-context", "architecture-principles")
 _AGENT_ANSWER = ("answer", "answered_by", "answered", "basis", "reason")
@@ -243,7 +243,8 @@ def decide(root: Path, decision_id: str, answer: str, *, basis: str, reason: str
             raise SystemExit(f"{decision_id} was raised by `nu-sdlc route` after a stage failed its retries; "
                              "it stays with a human")
         if str(r.get("asked_by") or "").startswith(_HUMAN_ONLY_RAISERS):
-            raise SystemExit(f"{decision_id} was raised by a 13-observe finding a human must judge; it stays with a human")
+            raise SystemExit(f"{decision_id} was raised by `{r.get('asked_by')}` for a human to judge (a 13-observe "
+                             "finding, or Verify lines changed after a run); it stays with a human")
         problem = _basis_problem(root, basis, r["story"])
         if problem:
             raise SystemExit(f"cannot decide {decision_id}: {problem}")
