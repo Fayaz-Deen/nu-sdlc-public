@@ -166,6 +166,21 @@ story returned with `"stale": true` was left at `started` by a run that died: re
 stage. The CLI counts the stories it hands out in a session and stops with exit 3 and reason
 `session-limit` at `max_stories_per_run`; you do not count them. An exit 3 entry may name an
 `epic`: an open decision on the epic holds every story of that epic.
+
+**When the human is needed, tell them at once.** Whenever `nu-sdlc next` exits 3, you defer a
+decision, a story reaches a hard-gate sign-off, or the hook refuses a human-only command, start
+`nu-sdlc attention wait --dialog` as a background process (Claude Code: `run_in_background`). It shows
+a desktop notification and a dialog per request (project, task, why a human, the exact command, the
+consequence, how to approve: in their own terminal, with Touch ID or the passphrase), reminds with
+backoff, and exits 0 only when every request is answered by an authorization written after it
+started, by an enrolled human, inside the keyed checkpoint, with a clean ledger. Exit 3 is a timeout,
+4 the human declined, 5 no notification could be delivered, 6 a request vanished without a verified
+authorization: in each case the request stays pending; report the line it printed and do not resume
+the dependent work (on 6, run `nu-sdlc gate` and tell the human to run `nu-sdlc human audit`). For a
+human-only command the state does not show (a `profile set`, `human audit`, `install --user`), run
+`nu-sdlc attention request "<command>" --why "<reason>"` first. Meanwhile keep working on stories
+that do not depend on it. The notification approves nothing; never click, type into or answer an
+authentication prompt, and never treat the dialog as an approval.
 **Preflight, once per session.** Before the first command that changes state, run `nu-sdlc doctor`. On
 `no human enrolled`, stop: tell the human to run `nu-sdlc human enroll --name <name>` in a terminal, and
 start no agent until they have (an agent that runs first can enroll itself; the hook refuses state

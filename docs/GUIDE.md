@@ -370,13 +370,26 @@ never answer an authentication dialog. They defer the step and continue with oth
 sequenceDiagram
     participant A as Agent
     participant CLI as nu-sdlc CLI
+    participant W as attention wait (background)
+    participant D as Desktop notification
     participant H as Human (own terminal)
     A->>CLI: decision defer US-12 "Which retention period?"
-    Note over A: keeps working on other stories
-    H->>CLI: nu-sdlc next / status (sees open decisions)
-    H->>CLI: decision list · decision resolve … (Touch ID / passphrase)
-    CLI-->>A: the story is unblocked on the next loop
+    A->>W: nu-sdlc attention wait --dialog
+    W->>D: project · task · why you · exact command · consequence
+    Note over A: keeps working on stories that do not depend on it
+    D-->>H: popup (reminders 5 min → 1 h)
+    H->>CLI: decision resolve … (Touch ID / passphrase)
+    W->>CLI: answered after the wait began? enrolled human? cited? inside the keyed checkpoint? ledger clean?
+    W-->>A: exit 0: verified → the dependent work resumes
+    Note over W: 3 timeout · 4 declined · 5 not delivered · 6 unverified → it stays pending
 ```
+
+**How you are told.** The moment an agent stops for you, it starts `nu-sdlc attention wait --dialog`.
+You get a desktop notification and a dialog naming the project, the task, why it needs a person,
+the exact command, what happens when you run it, and how to approve. The dialog cannot approve
+anything: you approve in your own terminal, after reading the Touch ID or passphrase prompt. The
+agent resumes only after the CLI has checked your authorization on record. `nu-sdlc attention list`
+shows everything waiting for you at any time.
 
 ---
 
@@ -477,6 +490,8 @@ nu-sdlc profile show                              # check the test/lint/security
 | Continue all ready work | `/nu-sdlc run` or `/nu-sdlc run --parallel 3` |
 | Work on one story | `/nu-sdlc ticket US-…` |
 | Review a pull request | `/nu-sdlc review-pr <PR or branch>` |
+| See everything waiting for me | `nu-sdlc attention list` |
+| Get a popup until I act | `nu-sdlc attention wait --dialog` |
 | Answer waiting decisions | `nu-sdlc decision list`, then `nu-sdlc decision resolve …` in your terminal |
 | Sign off a hard-gate story | `nu-sdlc signoff US-…` |
 | Pause or resume all agent work | `nu-sdlc pause` · `nu-sdlc resume` |
