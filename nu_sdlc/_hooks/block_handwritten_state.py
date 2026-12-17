@@ -904,6 +904,7 @@ def decide(payload: dict) -> tuple[int, str]:
 
 
 WATCHDOG_SEC = 15   # below the hook's 20 s timeout: past it the guard decides by the fallback, not Claude Code
+RECORD_SEC = 2      # then the refusal's evidence: a ledger lock held longer loses the record, never the refusal
 
 
 class _Overtime(Exception):
@@ -951,9 +952,15 @@ def main() -> int:
         try:                                       # IG2 evidence, after the decision; it never changes it
             from nu_sdlc._hooks import refusals
             cwd = payload.get("cwd") if isinstance(locals().get("payload"), dict) else None
+            if hasattr(signal, "SIGALRM"):
+                signal.signal(signal.SIGALRM, _on_alarm)
+                signal.alarm(RECORD_SEC)
             refusals.record(cwd if isinstance(cwd, str) else os.getcwd(), tool, reason)
         except Exception:
             pass
+        finally:
+            if hasattr(signal, "SIGALRM"):
+                signal.alarm(0)
     elif rc == 0 and (nonce := os.environ.get("NU_SDLC_GUARD_NONCE")):
         sys.stdout.write(f"nu-sdlc-guard-allow {nonce}\n")   # the hook wrapper allows only with this line
     return rc

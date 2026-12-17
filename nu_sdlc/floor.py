@@ -583,6 +583,8 @@ def run(root: Path, story_id: str, *, clean: bool | None = None) -> dict[str, An
     recorded = tier.load_ledger(root).get(story_id)
     if tier.ORDER.get(recorded, -1) > tier.ORDER.get(story_tier, -1):
         story_tier = recorded            # a tier written back by hand keeps the checks of the tier on record
+    if findings:
+        story_tier = "hard-gate"         # what the test guard raises it to below, after the manifest
     reasons += missing_security_checks(cfg, prof["commands"], story_tier)
     ok = not reasons
     man = evidence.manifest(root, kind="floor", story=story_id, commit=commit, base=fork or base,

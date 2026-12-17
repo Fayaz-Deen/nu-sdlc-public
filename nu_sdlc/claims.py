@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from . import locks, memory
-from .artifacts import load_config, state_root
+from .artifacts import load_all, load_config, state_root
 
 DEFAULT_CLAIM_TTL_MINUTES = 120
 MERGE_LOCK_TTL_MINUTES = 30
@@ -275,11 +275,21 @@ MERGE_RELEASED_NOTE = "merge lease released"
 _MERGE_HELD = re.compile(r"^merge lease held by=(?P<by>\S+) until=(?P<until>\S+)$")
 
 
+def _merged_story(root: Path, by: str) -> str:
+    """The story a merge lease is for: the id in its holder's name (`nu-integrator-<US-id>`), when it exists."""
+    m = re.search(r"US-[0-9A-Z]{12}(?![0-9A-Z])", by)
+    try:
+        return m.group(0) if m and any(s.id == m.group(0) for s in load_all(root, "story")) else ""
+    except (Exception, SystemExit):                             # an unreadable story must not cost the lease its record
+        return ""
+
+
 def record_merge_lease(root: Path, by: str, lease: Lease) -> None:
     """After a merge lease was taken: `merge lease held`, then the overlap check against the ledger's last
     merge lease record before it. A check that raises reads as an overlap (`holder=unchecked`)."""
     with contextlib.suppress(Exception, SystemExit):
-        mine = memory.log_event(root, STAGE, AGENT, None, "info",
+        story = _merged_story(root, by)
+        mine = memory.log_event(root, STAGE, AGENT, story, "info",
                                 note=f"{MERGE_HELD_NOTE} by={who(by)} until={lease['expires']}")
         try:
             holder = None

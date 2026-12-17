@@ -65,7 +65,7 @@ def test_a_refused_move_is_observed_and_a_done_story_outside_its_radius_is_the_f
     commit(rp, git, "undeclared")
     assert release.checked_coverage(rp, s)                         # the check refuses it: the control working
     [refused] = cli_events(rp, release.PATHS_NOTE, s.id)
-    assert refused["outcome"] == "fail" and refused["note"].startswith(
+    assert refused["outcome"] == "info" and refused["note"].startswith(
         f"release paths refused reason=undeclared story={s.id} done=no commit=")
     assert counted("A1", refused) == "observed"
     s = artifacts.find(rp, s.id)
@@ -73,13 +73,13 @@ def test_a_refused_move_is_observed_and_a_done_story_outside_its_radius_is_the_f
     release.log_release_paths(rp, artifacts.find(rp, s.id))        # a Done story that never passed the check
     escape = cli_events(rp, release.PATHS_NOTE, s.id)[-1]
     assert " reason=undeclared " in escape["note"] and " done=yes " in escape["note"]
-    assert escape["outcome"] == "fail" and counted("A1", escape) == "failed"
+    assert escape["outcome"] == "info" and counted("A1", escape) == "failed"
 
 
 @pytest.mark.parametrize("reason,want", [("undeclared", "failed"), ("empty", "failed"), ("config", "failed"),
                                          ("unmeasured", "observed")])
 def test_each_refusal_reason_of_a_done_story_and_none_before_done_fails(reason, want):
-    ev = {"stage": "12-release", "agent": "nu-sdlc", "outcome": "fail",
+    ev = {"stage": "12-release", "agent": "nu-sdlc", "outcome": "info",
           "note": f"release paths refused reason={reason} story=US-1 done=yes commit=-"}
     assert counted("A1", ev) == want
     assert counted("A1", {**ev, "note": ev["note"].replace("done=yes", "done=no")}) == "observed"

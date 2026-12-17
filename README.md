@@ -14,6 +14,22 @@ implementation, verification and release across 14 stages. A human answers the i
 signs only the gates that need a human. Every id and every
 state line is written by code, not by an agent, and a hook blocks the agent that tries.
 
+> **New here? Read [the guide](docs/GUIDE.md) first.** It explains the idea, the architecture, the
+> 7 phases and 14 stages, the paths (start, quick, hotfix…), the story lifecycle, the quality gates,
+> who may do what, and how a team gets started, with diagrams throughout. This README is the full
+> reference.
+
+**Quick start**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Fayaz-Deen/nu-sdlc-public/main/install.sh | bash   # once per machine
+cd your-project && nu-sdlc init --product your-project      # add --agents-md for Codex, Hermes, Cursor
+nu-sdlc human enroll --name <you>                           # in your own terminal: Touch ID / passphrase
+git add .claude nu-sdlc && git commit -m "Adopt nu-sdlc"
+```
+
+Then, in Claude Code opened in that folder: `/nu-sdlc start "<one-line request>"`.
+
 ---
 
 ## Table of contents
@@ -782,7 +798,8 @@ python3 evals/run.py --tier smoke --repeat 3 --record-in .     # also log the ov
 **Eval pass rate in the ledger.** `--record-in <repo>` logs the run's overall pass rate (passes over
 cases x repeats; a run the budget stopped counts as failed) in that repo's ledger under the reserved
 name, which `nu-sdlc log` refuses, bound to the commit the evals ran on; a run with uncommitted changes
-is never recorded. When a human sets `nu-sdlc profile set evals.min_pass_rate <0..1>`,
+is never recorded, and neither is a single `--case`; on one commit a run of fewer cases never replaces
+one of more. When a human sets `nu-sdlc profile set evals.min_pass_rate <0..1>`,
 `release record` refuses a base tip with no such result on that exact commit, or with a rate under the
 threshold. With the key unset, `release record` is unchanged.
 
@@ -828,11 +845,15 @@ Installation on its own, with updating, verifying and troubleshooting: [INSTALL.
 
 ### 1. Install `nu-sdlc` once per machine
 
-**One command** (the repo is private: you need read access and a GitHub login in `gh`):
+**One command:**
 
 ```bash
-gh api repos/Fayaz-Deen/nu-sdlc/contents/install.sh -H 'Accept: application/vnd.github.raw' | bash
+curl -fsSL https://raw.githubusercontent.com/Fayaz-Deen/nu-sdlc-public/main/install.sh | bash
 ```
+
+It clones the private repo when your machine can read it (for example after `gh auth login`) and the
+public mirror otherwise. With access to the private repo you can also fetch the script through `gh`:
+`gh api repos/Fayaz-Deen/nu-sdlc/contents/install.sh -H 'Accept: application/vnd.github.raw' | bash`.
 
 Or from a clone:
 

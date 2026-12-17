@@ -70,9 +70,10 @@ that whoever typed the passphrase knew it, nothing about who that was.
 - Run `nu-sdlc human audit` before every release and whenever `status` shows a caution line. A
   failure names the authorization the passphrase did not make: treat the repository's delivery state
   as untrusted, find who wrote it (`git log`, the ledger), and restore from a known-good commit.
-- A forgotten passphrase: a new enrollment needs an enrolled human's passphrase. With nobody left,
-  remove the `humans` entry and the store record by hand, enroll again, and note it in the project's
-  log; everything authorized before is no longer checkable.
+- A forgotten passphrase, or a lost human store: a new enrollment needs an enrolled human's passphrase.
+  Keep a private copy of the store. With no copy and nobody left to authorize, the ledger cannot take a
+  human again: start a new state folder, as "The human store" in `docs/platform/BACKUP-AND-RECOVERY.md`
+  says, and note it in the project's log; everything authorized before is no longer checkable.
 - A passphrase that may be known to someone else: enroll a new name with `--by <old name>`, release
   only with the new one, and audit.
 - A rolled-back release: `nu-sdlc release rollback --tag <v>`.

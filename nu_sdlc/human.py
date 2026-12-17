@@ -274,6 +274,11 @@ def at_terminal(root: Path) -> bool:
     return True
 
 
+_LOST_STORE = ("put back your backup of that file, or copy it from the machine you enrolled on. Enrolling again cannot "
+               "replace it in a repository that has a human: see \"The human store\" in "
+               "docs/platform/BACKUP-AND-RECOVERY.md")
+
+
 def _check_name(root: Path, by: str | None, words: str, humans: dict[str, dict] | None = None) -> tuple[str, dict]:
     humans = enrolled(root) if humans is None else humans
     if not humans:
@@ -285,8 +290,8 @@ def _check_name(root: Path, by: str | None, words: str, humans: dict[str, dict] 
         raise SystemExit(f"{by!r} is not enrolled in this repository; enrolled: {', '.join(sorted(humans))}")
     rec = _record(_store().get(by))
     if rec is None:
-        raise SystemExit(f"the human store {store_path()} holds no check value for {by}; run `nu-sdlc human enroll "
-                         f"--name {by}` on this machine first")
+        raise SystemExit(f"the human store {store_path()} holds no check value for {by}; {_LOST_STORE}; "
+                         "nothing was changed")
     if fingerprint(rec) != humans[by]["fp"]:
         raise SystemExit(f"the check value for {by} in {store_path()} does not match this repository's fingerprint "
                          "(nu-sdlc/config.json); nothing was changed. `nu-sdlc human audit` says more")
@@ -733,8 +738,8 @@ def keychain_enable(name: str) -> dict:
                              "nothing was changed")
         rec = _record(_store().get(name))
         if rec is None:
-            raise SystemExit(f"the human store {store_path()} holds no check value for {name!r}; run `nu-sdlc human "
-                             f"enroll --name {name}` first; nothing was changed")
+            raise SystemExit(f"the human store {store_path()} holds no check value for {name!r}: enroll that name "
+                             f"first. If it was enrolled before, {_LOST_STORE}; nothing was changed")
         _say(tty, f"\nnu-sdlc keeps {show(name)}'s authorization key in the login keychain, used behind Touch ID\n")
         verifier, key = _derive(_read_secret(tty, f"passphrase for {name}: "), rec)
     finally:

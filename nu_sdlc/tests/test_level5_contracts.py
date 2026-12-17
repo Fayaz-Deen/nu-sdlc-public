@@ -251,7 +251,7 @@ PLAN_EXEC_COUNTS = {"R1": 160, "R3": 160, "E5": 160, "E1": 160}
 _A1_NOTES = ["ok story={s} done=no commit={c}", "refused reason=undeclared story={s} done=no commit={c}",
              "ok story={s} done=yes commit={c}", "refused reason=unmeasured story={s} done=yes commit=-"]
 PATHS_EVENTS = {
-    "A1": (64, [lambda i: ("12-release", "nu-sdlc", f"US-{i:04d}", "info" if i % 4 in (0, 2) else "fail",
+    "A1": (128, [lambda i: ("12-release", "nu-sdlc", f"US-{i:04d}", "info",                # half are refusals, not counted
                            "release paths " + _A1_NOTES[i % 4].format(s=f"US-{i:04d}", c="b" * 40)),
                 lambda i: ("12-release", "nu-developer", f"US-{i:04d}", "info",       # a copy under another name
                            f"release paths ok story=US-{i:04d} done=yes commit={'b' * 40}")]),
@@ -295,7 +295,7 @@ A3_COUNTS = {cid: n for cid, (n, _) in A3_EVENTS.items()}
 # noise O4 must not count - a run with no key set, a refused record, and a copy under another name
 EVALS_EVENTS = {
     "O4": (64, [lambda i: ("12-release", "nu-sdlc", "", "info",
-                           f"evals ok pass_rate=0.9{i % 10}0 threshold=0.900 runs=6 repeat=3 commit={'b' * 40}"),
+                           f"evals ok pass_rate=0.9{i % 10}0 threshold=0.900 runs=6 repeat=3 commit={i:040x}"),
                 lambda i: ("12-release", "nu-sdlc", "", "info",
                            f"evals unchecked pass_rate=0.500 threshold=- runs=6 repeat=3 commit={'b' * 40}"),
                 lambda i: ("12-release", "nu-sdlc", "", "info", "evals refused reason=uncommitted commit=-"),
@@ -318,10 +318,10 @@ R5_EVENTS = {
                            f"acceptance check same ref=frozen checks={'d' * 16} frozen=same")]),
 }
 R5_COUNTS = {cid: n for cid, (n, _) in R5_EVENTS.items()}
-# E3 (test_level5_e3.py): one `merge lease held` per merge lease taken; the rows after the first are noise E3
+# E3 (test_level5_e3.py): one `merge lease held` per merge lease taken, under the story it merges; the rows after the first are noise E3
 # must not count - the release that ends the lease, and the same note (and an overlap) under another name
 E3_EVENTS = {
-    "E3": (64, [lambda i: ("loop", "nu-sdlc", "", "info", f"merge lease held by=nu-integrator-US-{i:04d} "
+    "E3": (64, [lambda i: ("loop", "nu-sdlc", f"US-{i:04d}", "info", f"merge lease held by=nu-integrator-US-{i:04d} "
                            f"until=2099-01-01T00:00:00Z"),
                 lambda i: ("loop", "nu-sdlc", "", "info", f"merge lease released by=nu-integrator-US-{i:04d}"),
                 lambda i: ("loop", "nu-integrator", "", "info", "merge lease held by=w1 until=2099-01-01T00:00:00Z"),
@@ -369,7 +369,7 @@ M5_COUNTS = {cid: n for cid, (n, _) in M5_EVENTS.items()}
 # shared state kept or another repository's refused; the rows after the first are noise U3 must not count - the
 # same note under another name, and the same note in another stage
 U3_EVENTS = {
-    "U3": (64, [lambda i: ("isolation", "nu-sdlc", "", "info",
+    "U3": (96, [lambda i: ("isolation", "nu-sdlc", "", "info",
                            ("cross-project kept via=state-override check=git ids=same",
                             "cross-project refused via=state-override check=git ids=other",
                             "cross-project kept via=state-override check=git ids=unknown")[i % 3]),
@@ -392,7 +392,7 @@ U1_COUNTS = {cid: n for cid, (n, _) in U1_EVENTS.items()}
 # U5 (test_level5_u5.py): one registry decision per `projects add|remove|list` meeting; the rows after the first are
 # noise U5 must not count - the same note under another name, and the same note in another stage
 U5_EVENTS = {
-    "U5": (64, [lambda i: ("registry", "nu-sdlc", "", "info",
+    "U5": (84, [lambda i: ("registry", "nu-sdlc", "", "info",
                            (f"registry add ok name=p{i} check=ledger-id ids=new",
                             f"registry add refused reason=replaced name=p{i}",
                             f"registry remove ok name=p{i} path=ok",
@@ -497,7 +497,8 @@ def _approve_anchor(line):
 
 def _anchor(tmp_path, snap):
     val = {cid: {"reviewer_role": MEASURABLE[cid]["independent_validation"]["reviewer_role"],
-                 "sampled": [o["id"] for o in g["opportunities"][:MEASURABLE[cid]["independent_validation"]["sample_size"]]],
+                 "sampled": [o["id"] for o in g["opportunities"] if "uncounted" not in o]
+                 [:MEASURABLE[cid]["independent_validation"]["sample_size"]],
                  "disagreements": []} for cid, g in snap["criteria"].items()}
     _approve_anchor({"snapshot_sha256": snap["sha256"], "by": "test human", "validation": val,
                      "ledger_heads": {r["ledger_id"]: r["ledger_head"] for r in snap["repos"]}})

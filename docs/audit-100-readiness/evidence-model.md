@@ -62,8 +62,16 @@ awards level 5.
 - `source` must be an allowed kind. Today the only allowed kind is `ledger`; `manual`, `attestation` and
   anything else are refused.
 - The window runs from `window_start` to the snapshot's `end`; it must be at least `min_period_days`.
-- At least `min_opportunities` opportunities (excluded ones not counted, and never fewer than 1); failed
-  divided by that number must not exceed `max_failure_rate`.
+- At least `min_opportunities` counted opportunities (never fewer than the evaluator's own minimum); failed
+  divided by that number must not exceed `max_failure_rate`. Counted are every failure and each independent
+  observation once (`evidence_snapshot._units`): one verdict about one story or epic counts once, whatever
+  commit it ran on; any other event counts once a day for what its note says without its commit and its free
+  fields (`evidence_snapshot._FREE_FIELDS`: who, when, under which name), and once ever when it names a
+  commit or a session log. So a contract whose events name no story (D1, O4, U3) can need more days than its
+  `min_period_days` to fill its sample. A
+  refusal (`evidence_snapshot._refusal`) is never counted: it shows the control held, and anyone can cause one
+  at no cost. Repeats and refusals stay in the snapshot, marked `uncounted`; they neither fill a sample nor
+  lower a failure rate, and a reviewer's sample is taken from the counted ones.
 - `independent_validation`: the anchor line must carry, for this criterion, a `reviewer_role` equal to
   the contract's, at least `sample_size` sampled opportunity ids that are in the snapshot, and no
   `disagreements`.
