@@ -11,6 +11,11 @@ from nu_sdlc import cli, hooks, memory, scan  # noqa: E402
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
     assert cli.main(["--root", str(tmp_path), "init", "--product", "t"]) == 0
+    # init logs exactly two events: the policy baseline, then its own U1 register verdict
+    assert [(e["stage"], e["agent"], e["note"].split(" ")[0] + " " + e["note"].split(" ")[1])
+            for e in memory.read_events(tmp_path)] == [("profile", "nu-sdlc", "policy baseline"),
+                                                       ("register", "nu-sdlc", "register verdict")]
+    assert memory.read_events(tmp_path)[1]["note"] == "register verdict ok cmd=init step=install"
     return tmp_path
 
 
@@ -19,7 +24,7 @@ def root(tmp_path: Path) -> Path:
 def test_log_event_appends_and_reads_back(root):
     memory.log_event(root, "10-implementation", "nu-developer", "US-1", "started")
     memory.log_event(root, "10-implementation", "nu-developer", "US-1", "ok", note="done")
-    events = memory.read_events(root)
+    events = memory.read_events(root)[2:]                          # [0], [1]: what `init` logs (fixture)
     assert [e["outcome"] for e in events] == ["started", "ok"]
     assert events[-1]["note"] == "done"
 
@@ -56,7 +61,7 @@ def test_read_events_skips_bad_json_and_malformed_events(root):
         f.write(json.dumps({"ts": "2026-01-01T00:00:00Z", "stage": "s", "agent": "a", "outcome": "weird"}) + "\n")
         f.write("[1,2,3]\n")
     memory.log_event(root, "05-architecture", "nu-architect", "US-2", "ok")
-    assert len(memory.read_events(root)) == 2
+    assert len(memory.read_events(root)) == 4                      # with the two events `init` logs (fixture)
     assert cli.main(["--root", str(root), "history"]) == 0            # must not KeyError
 
 
@@ -86,7 +91,7 @@ def test_summary_reads_once_and_reports_count(root):
     memory.log_event(root, "05-architecture", "nu-architect", "US-1", "started")
     memory.log_event(root, "05-architecture", "nu-architect", "US-1", "ok")
     s = memory.summary(root)
-    assert s["events"] == 2
+    assert s["events"] == 4                                        # with the two events `init` logs (fixture)
     assert "05-architecture" in s["cycle_time_seconds_by_stage"]
 
 
@@ -94,9 +99,9 @@ def test_cli_log_three_and_four_positional_forms(root, capsys):
     assert cli.main(["--root", str(root), "log", "05-architecture", "nu-architect", "ok"]) == 0
     assert cli.main(["--root", str(root), "log", "05-architecture", "nu-architect", "US-1", "ok", "--note", "n"]) == 0
     events = memory.read_events(root)
-    assert [e["artifact_id"] for e in events] == ["", "US-1"]
+    assert [e["artifact_id"] for e in events[2:]] == ["", "US-1"]  # [0], [1]: what `init` logs (fixture)
     assert cli.main(["--root", str(root), "history", "--summary"]) == 0
-    assert '"events": 2' in capsys.readouterr().out
+    assert '"events": 4' in capsys.readouterr().out
 
 
 # ---------- scan ----------

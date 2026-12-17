@@ -410,7 +410,8 @@ def test_log_refuses_an_unknown_stage_and_names_the_stages(repo):
     with pytest.raises(SystemExit) as e:
         cli.main(["--root", str(repo), "log", "11-verificaton", "nu-qa-reviewer", "", "ok"])
     assert "unknown stage" in str(e.value) and "11-verification" in str(e.value)
-    assert memory.read_events(repo) == []
+    # only init's own records: its policy baseline and its U1 register verdict; the refused log wrote nothing
+    assert [(e["stage"], e["agent"]) for e in memory.read_events(repo)] == [("profile", "nu-sdlc"), ("register", "nu-sdlc")]
 
 
 def test_without_a_registry_log_takes_only_the_internal_keys(repo, monkeypatch):

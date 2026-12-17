@@ -23,7 +23,12 @@
   6. requires the security commands (`sast`, `deps`) config `security_checks` names for the story's
      tier: an absent one fails the floor, a null one is off (human). A failed test command runs once
      more; a pass then is `flaky`, which raises an autonomous story to async-review.
-  7. logs the result with the commit id.
+  7. with config `architecture_rules` (a human's policy), fails on an import a changed file makes
+     that a rule forbids, or an import cycle through a changed file among the files a `no_cycle`
+     rule names (codemap.boundary_problems: Python and JS/TS imports read from the code); with a
+     `new_dependency: "review"` rule, a dependency a changed manifest adds raises the story to
+     async-review (codemap.new_dependencies).
+  8. logs the result with the commit id.
 
 The diff of steps 2 to 4 starts at the merge base of the base branch and the story's commit, the
 point gitio.measure measures from, so after a rebase other stories' merged work is not counted.
@@ -94,12 +99,18 @@ def skip_marker(lines: list[str]) -> str | None:
     return None
 
 
-def _run_one(root: Path, cmd: str, timeout: int) -> tuple[bool, list[str]]:
+def _run_coded(root: Path, cmd: str, timeout: int) -> tuple[int | None, list[str]]:
+    """The command's exit status (None on a timeout) and the last lines of its output."""
     try:
         proc = subprocess.run(cmd, shell=True, cwd=root, capture_output=True, text=True, timeout=timeout)
-        return proc.returncode == 0, (proc.stdout + proc.stderr).strip().splitlines()[-3:]
+        return proc.returncode, (proc.stdout + proc.stderr).strip().splitlines()[-3:]
     except subprocess.TimeoutExpired:
-        return False, [f"timeout after {timeout}s"]
+        return None, [f"timeout after {timeout}s"]
+
+
+def _run_one(root: Path, cmd: str, timeout: int) -> tuple[bool, list[str]]:
+    code, tail = _run_coded(root, cmd, timeout)
+    return code == 0, tail
 
 
 def _run_checks(root: Path, commands: dict[str, Any], timeout: int) -> list[dict[str, Any]]:
@@ -114,11 +125,13 @@ def _run_checks(root: Path, commands: dict[str, Any], timeout: int) -> list[dict
         if cmd is None:
             rows.append({"check": name, "state": "off (human)"})
             continue
-        ok, tail = _run_one(root, cmd, timeout)
+        code, tail = _run_coded(root, cmd, timeout)
+        ok = code == 0
         state = "pass" if ok else "fail"
         if not ok and name == "test" and _run_one(root, cmd, timeout)[0]:
             state = "flaky"
-        rows.append({"check": name, "state": state, "cmd": cmd, "tail": [] if ok else tail})
+        # `code`: the first run's exit status, which U2/U4 read for a command the shell cannot find (126, 127)
+        rows.append({"check": name, "state": state, "cmd": cmd, "tail": [] if ok else tail, "code": code})
     return rows
 
 
@@ -131,6 +144,90 @@ def missing_security_checks(cfg: dict[str, Any], commands: dict[str, Any], story
     return [f"no {name} command; a {story_tier} story needs one: a human sets `commands.{name}` in the "
             f"profile to a command, or to null to switch the check off"
             for name in sc.get("commands") or [] if name not in commands]
+
+
+# Evidence for the level-5 contracts (docs/audit-100-readiness/level5-contracts.proposed.json), one event of
+# each per floor run under the reserved name; `nu-sdlc log` refuses notes that start like them.
+GUARD_NOTE = "test guard "             # V2: `test guard ran findings=<n>` or `test guard not-run`
+TIER_CHECK_NOTE = "tier check "        # A2: `_log_tier_check`
+SECURITY_NOTE = "security checks "     # S4: `security_note`
+CHECK_STATES_NOTE = "check states "   # V4: `check_states_note`
+_SECURITY_STATE = {"pass": "pass", "fail": "fail", "flaky": "flaky", "not configured": "missing", "off (human)": "off"}
+
+
+def security_note(cfg: dict[str, Any], checks: list[dict[str, Any]], story_tier: str, *, scanned: bool) -> str | None:
+    """S4: what the floor ran of the security checks at a tier config `security_checks` covers, else None.
+    `complete=yes` when the secrets scan ran (the diff could be read) and every command the config requires
+    ran, whatever it answered; `complete=no` when one is absent (`missing`), switched off by a human (`off`),
+    or not a command the floor runs (`not-run`): the check did not happen on this run."""
+    sc = cfg.get("security_checks") or {}
+    if tier.ORDER.get(story_tier, 0) < tier.ORDER.get(sc.get("from_tier") or "hard-gate", 2):
+        return None
+    states = {c["check"]: c["state"] for c in checks}
+    names = [re.sub(r"[\s=,]", "_", str(n)) for n in sc.get("commands") or []]
+    shown = {n: _SECURITY_STATE.get(states.get(n, ""), "not-run") for n in names}
+    complete = scanned and all(s in ("pass", "fail", "flaky") for s in shown.values())
+    return (f"{SECURITY_NOTE}complete={'yes' if complete else 'no'} tier={story_tier} "
+            f"secrets={'ran' if scanned else 'not-run'} required={','.join(names) or '-'}"
+            + "".join(f" {n}={s}" for n, s in shown.items()))
+
+
+ARCH_NOTE = "architecture rules "     # A4: `architecture_note`
+
+
+def architecture_note(rules: Any, kept: list[str] | None, hits: int, *, ok: bool) -> str:
+    """A4: what this floor run checked of config `architecture_rules` (written only when the key is set).
+    `rules=` counts the rules, `checked=` the changed files the check read, `matched=` those a forbidden-import
+    or no-cycle rule's glob selects, `hits=` the problems it found (forbidden imports, import cycles, a
+    malformed rule list), each of which fails the floor. `escaped` when the floor passed with a hit, or
+    passed without reading the diff (`ran=no`); `held` otherwise. Both stay held by construction today, so
+    an `escaped` record means the floor's own wiring broke."""
+    from fnmatch import fnmatch
+    from . import codemap                    # codemap imports this module
+    ran = kept is not None
+    listed = rules if isinstance(rules, list) else []
+    globs = [r.get("from") if codemap._rule_kind(r) == "forbidden" else r.get("no_cycle")
+             for r in listed if codemap._rule_kind(r) in ("forbidden", "cycle")]
+    matched = sum(1 for f in set(kept or []) if any(fnmatch(f, g) for g in globs))
+    word = "escaped" if ok and (hits or not ran) else "held"
+    return (f"{ARCH_NOTE}{word} ran={'yes' if ran else 'no'} rules={len(listed)} checked={len(set(kept or []))} "
+            f"matched={matched} hits={hits} floor={'ok' if ok else 'fail'}")
+
+
+def check_states_note(checks: list[dict[str, Any]], story_tier: str) -> str:
+    """V4: the state of every profile command on this floor run (`pass`, `fail`, `flaky`, `missing`, `off`;
+    `unknown` for anything else), the checks that failed and then passed on the second run `_run_checks`
+    gives the test command, and whether the tier the floor applied after any raise is at least async-review
+    when one did (`held=yes|no`; `-` with no flaky check). A flaky check is never `pass`; an unknown tier
+    is below async-review, so it reads `held=no`."""
+    flaky = [c["check"] for c in checks if c["state"] == "flaky"]
+    held = "-" if not flaky else ("yes" if tier.ORDER.get(story_tier, -1) >= tier.ORDER["async-review"] else "no")
+    states = "".join(f"{c['check']}={_SECURITY_STATE.get(c['state'], 'unknown')} " for c in checks)
+    shown_tier = re.sub(r"[\s=]", "_", story_tier) or "-"
+    return f"{CHECK_STATES_NOTE}{states}flaky={','.join(flaky) or '-'} tier={shown_tier} held={held}"
+
+
+def _log_tier_check(root: Path, story_id: str, cfg: dict[str, Any], epic: artifacts.Artifact | None,
+                    raised: dict[str, bool]) -> None:
+    """A2: the tier the story must have after this floor run against the one its file holds.
+    Required is the tightest of: the tier on record (tier-ledger.json and the chained events, which a
+    hand edit cannot lower), async-review for a sensitive path, a flaky test or a new dependency,
+    hard-gate for a test-guard finding, async-review for a quick or hotfix epic's story. `held` when
+    the file's tier is at least that; `lowered` when it is looser (a hand edit, or a raise that did not
+    land). `from=` names what asks for the required tier."""
+    wants: list[tuple[str, str]] = []
+    rec = [t for t in (tier.load_ledger(root).get(story_id), tier._chained_tiers(root).get(story_id)) if t in tier.ORDER]
+    if rec:
+        wants.append((max(rec, key=tier.ORDER.__getitem__), "record"))
+    wants += [("hard-gate" if why == "guard" else "async-review", why) for why, on in raised.items() if on]
+    if epic is not None and epic.fields.get("Origin") in artifacts.SHORT_PATH_ORIGINS:
+        wants.append(("async-review", "lane"))
+    required = max((t for t, _ in wants), key=tier.ORDER.__getitem__, default=artifacts.TIERS[0])
+    actual = re.sub(r"\s", "_", artifacts.find(root, story_id).tier or cfg["tier_default"])
+    held = tier.ORDER.get(actual, -1) >= tier.ORDER[required]
+    memory.log_event(root, STAGE, AGENT, story_id, "info",
+                     note=f"{TIER_CHECK_NOTE}{'held' if held else 'lowered'} required={required} actual={actual} "
+                          f"from={','.join(sorted({w for t, w in wants if t == required})) or '-'}")
 
 
 def _raise_tier(root: Path, story: artifacts.Artifact, to: str, default_tier: str, why: str) -> None:
@@ -164,6 +261,44 @@ def _check_sources(root: Path, base: str, paths: set[str], commands: dict[str, A
         if before != _scripts(gitio.out(root, "show", "HEAD:package.json")):
             found.append("package.json")
     return [f"check command source changed: {path}" for path in found]
+
+
+_HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+
+
+def history_secrets(root: Path, fork: str) -> list[str]:
+    """Secret patterns in the lines the story's commits added, every file read as text: a secret a later
+    commit removed is still in the branch's history, and a NUL byte does not make a file unreadable here.
+    shortcut: a file's added lines are searched as one text, so a key split across two lines is missed;
+    upgrade to a dedicated scanner when the profile names one."""
+    try:
+        raw = subprocess.run(["git", "-C", str(root), "log", "-p", "--text", "--no-color", "--no-ext-diff",
+                              "--no-textconv", "--format=", f"{fork}..HEAD"], capture_output=True, timeout=120).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ["the story's commits cannot be read to scan them for secrets"]
+    added: dict[str, list[str]] = {}
+    path, old, new = None, 0, 0
+    # a line is content while its hunk header's counts last, so an added `++ x` (shown as `+++ x`) is never
+    # read as a file header; split on "\n" only, as git does, so a form feed in content keeps the count
+    for line in raw.decode("utf-8", "replace").split("\n"):
+        if old > 0 or new > 0:
+            tag = line[:1]
+            if tag == "+":
+                new -= 1
+                if path is not None:
+                    added.setdefault(path, []).append(line[1:])
+            elif tag == "-":
+                old -= 1
+            elif tag == " ":
+                old, new = old - 1, new - 1
+            continue                         # `\ No newline at end of file` counts for neither side
+        if line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") else None
+        elif m := _HUNK.match(line):
+            old = int(m[1]) if m[1] is not None else 1
+            new = int(m[2]) if m[2] is not None else 1
+    return [f"{p}: matches secret pattern ({label})" for p, lines in sorted(added.items())
+            if (label := scan.secret_label("\n".join(lines)))]
 
 
 def guard(root: Path, base: str, changed: list[tuple[str, str]], commands: dict[str, Any] | None = None) -> list[str]:
@@ -287,6 +422,68 @@ def _path_problems(root: Path, story: artifacts.Artifact, base_branch: str | Non
     return reasons
 
 
+DETECT_JUDGED_NOTE = "detect judged "   # U2/U4: `detect_judgement`
+NOT_FOUND = (126, 127)                  # the shell's exit status for a command it cannot find or cannot execute
+_VERDICT = re.compile(r"^detect verdict (?P<ecos>(?:ecosystem=[a-z]+ )+)filled=(?P<filled>-|[a-z]+:[a-z]+:[0-9a-f]{8}"
+                      r"(?:,[a-z]+:[a-z]+:[0-9a-f]{8})*) empty=(?P<empty>-|[a-z]+(?:,[a-z]+)*)$")
+
+
+def detect_judgement(root: Path, checks: list[dict[str, Any]], commands: dict[str, Any]) -> str | None:
+    """U2/U4: judge the last detection on record (`profile.detect_verdict_note`) at the first floor run after
+    it, once: None when there is none, or this floor or an earlier one judged it. Each command key the
+    detection filled and that is still the value it wrote is `ok`, or `notfound` when the shell could not find
+    or execute it on this run (exit 126/127: a missing command is not a pass); a key changed or removed since
+    is `changed` and not judged. An ecosystem whose manifest gave no command is wrong too (`empty`). `wrong`
+    with any notfound or empty, `held` with at least one ok key and neither, `none` with nothing to judge.
+    `ext_held=yes|no` judges the same for the extended ecosystems (U4), `-` when none of them was judged.
+    Fail-closed: a verdict that cannot be read, or a judgement that raises, reads `wrong` (`why=`)."""
+    verdicts = [e for e in memory.read_events(root, stage="profile", agent=AGENT)
+                if str(e.get("note", "")).startswith(profile.DETECT_VERDICT_NOTE)]
+    if not verdicts:
+        return None
+    v = verdicts[-1]
+    of = re.sub(r"[^0-9a-f]", "", str(v.get("prev") or ""))[:12] or "-"
+    if any(f" of={of} " in str(e.get("note", "")) + " " and str(e.get("note", "")).startswith(DETECT_JUDGED_NOTE)
+           for e in memory.read_events(root, stage=STAGE, agent=AGENT)):
+        return None
+    m = _VERDICT.match(str(v.get("note", "")))
+    if not m:
+        return f"{DETECT_JUDGED_NOTE}wrong of={of} why=unreadable"
+    ecos = [t.split("=", 1)[1] for t in m["ecos"].split()]
+    empty = [] if m["empty"] == "-" else m["empty"].split(",")
+    codes = {c["check"]: c.get("code") for c in checks}
+    judged: dict[str, list[str]] = {"ok": [], "notfound": [], "changed": []}
+    eco_ok: set[str] = set()
+    eco_wrong: set[str] = set(empty)
+    for item in ([] if m["filled"] == "-" else m["filled"].split(",")):
+        name, eco, fp = item.split(":")
+        cmd = commands.get(name)
+        if cmd is None or profile._short(cmd) != fp:
+            judged["changed"].append(name)
+        elif codes.get(name) in NOT_FOUND:
+            judged["notfound"].append(name)
+            eco_wrong.add(eco)
+        else:
+            judged["ok"].append(name)
+            eco_ok.add(eco)
+    word = "wrong" if judged["notfound"] or empty else ("held" if judged["ok"] else "none")
+    ext = sorted(e for e in eco_ok | eco_wrong if e in profile.EXTENDED)
+    ext_held = "-" if not ext else ("no" if any(e in eco_wrong for e in ext) else "yes")
+    return (f"{DETECT_JUDGED_NOTE}{word} of={of} " + "".join(f"ecosystem={e} " for e in ecos)
+            + " ".join(f"{k}={','.join(judged[k]) or '-'}" for k in ("ok", "notfound", "changed"))
+            + f" empty={','.join(empty) or '-'} ext={','.join(ext) or '-'} ext_held={ext_held}")
+
+
+def _log_detect_judgement(root: Path, story_id: str, checks: list[dict[str, Any]], commands: dict[str, Any]) -> None:
+    """Best effort, after the floor decided: the judgement never changes the floor's answer."""
+    try:
+        note = detect_judgement(root, checks, commands)
+    except Exception:
+        note = f"{DETECT_JUDGED_NOTE}wrong of=- why=unchecked"
+    if note:
+        memory.log_refusal(root, STAGE, story_id, note)
+
+
 def run(root: Path, story_id: str, *, clean: bool | None = None) -> dict[str, Any]:
     root = Path(root)
     story = artifacts.find(root, story_id)
@@ -318,10 +515,15 @@ def run(root: Path, story_id: str, *, clean: bool | None = None) -> dict[str, An
     findings: list[str] = []
     sensitive: list[str] = []
     not_quick: list[str] = []
+    arch: list[str] = []
+    kept: list[str] | None = None            # the changed files the architecture rules read (A4)
+    index_note: str | None = None            # the freshness of the codebase index the check read (A3)
+    index_problem: list[str] = []
     cfg = artifacts.load_config(root)
     epic = next((e for e in artifacts.load_all(root, "epic") if e.id == story.fields.get("Epic")), None)
     quick = epic is not None and epic.fields.get("Origin") == "quick"
     fork = None
+    dependency = False
     changed_paths: list[str] | None = None
     if base and gitio.is_ancestor(root, base):
         # the story's own changes: from the merge base with the base branch, so a rebase or a merge of
@@ -333,9 +535,26 @@ def run(root: Path, story_id: str, *, clean: bool | None = None) -> dict[str, An
             problem = problem or f"cannot read the diff from start commit {base[:7]}"
         else:
             secrets = scan.secrets_in(root, [root / path for status, path in changed if status != "D"])
+            seen = {s.split(": ", 1)[0] for s in secrets}
+            secrets += [s for s in history_secrets(root, fork) if s.split(": ", 1)[0] not in seen]
             findings = (guard(root, fork, changed, prof["commands"]) + weakened_tests(root, fork, changed)
                         + passing_without_change(root, story, fork, timeout))
             changed_paths = [path for _, path in changed]
+            if "architecture_rules" in cfg:
+                from . import codemap                # codemap imports this module
+                kept = [p for s, p in changed if s != "D"]
+                stored = codemap.stored_head(root)
+                arch, used = codemap.check_rules(root, cfg["architecture_rules"], kept)
+                if used is not None:             # the check consumed the index: its freshness is evidence
+                    index_note = codemap.index_note(root, used, stored, commit, decision="floor")
+                    if index_note.startswith(codemap.INDEX_NOTE + "stale "):
+                        index_problem = [codemap.STALE]          # fail-closed: never a verdict on a stale index
+                if not arch and any(codemap._rule_kind(r) == "dependency" for r in cfg["architecture_rules"]):
+                    if (added := codemap.new_dependencies(root, fork, kept)):
+                        dependency = True
+                        # a new dependency is a supply-chain choice: a human reviews it, it does not fail
+                        _raise_tier(root, story, "async-review", cfg["tier_default"],
+                                    "new dependency: " + ", ".join(added))
             sensitive = matching(changed_paths, cfg["sensitive_paths"])
             if quick:
                 # sign-in, payments, personal data and the like are not quick either (the audit's A-6)
@@ -344,7 +563,7 @@ def run(root: Path, story_id: str, *, clean: bool | None = None) -> dict[str, An
     reasons = [f"{c['check']} failed" for c in checks if c["state"] == "fail"]
     if "test" not in prof["commands"]:
         reasons.append("no test command; a human sets `commands.test` in the profile to a command, or to null to switch the check off")
-    reasons += secrets + ([problem] if problem else [])
+    reasons += secrets + arch + index_problem + ([problem] if problem else [])
     if start:
         reasons += _path_problems(root, story, prof["base_branch"])
     if quick and start and (unmeasured := gitio.measure(root, story))[0] is None:
@@ -361,6 +580,9 @@ def run(root: Path, story_id: str, *, clean: bool | None = None) -> dict[str, An
         _raise_tier(root, story, "async-review", cfg["tier_default"],
                     "flaky: " + ", ".join(flaky) + " failed, then passed on a second run")
     story_tier = artifacts.find(root, story_id).tier or cfg["tier_default"]    # after any raise above
+    recorded = tier.load_ledger(root).get(story_id)
+    if tier.ORDER.get(recorded, -1) > tier.ORDER.get(story_tier, -1):
+        story_tier = recorded            # a tier written back by hand keeps the checks of the tier on record
     reasons += missing_security_checks(cfg, prof["commands"], story_tier)
     ok = not reasons
     man = evidence.manifest(root, kind="floor", story=story_id, commit=commit, base=fork or base,
@@ -372,6 +594,21 @@ def run(root: Path, story_id: str, *, clean: bool | None = None) -> dict[str, An
         tier.record(root, story_id, "hard-gate")
         index.write(root)
         memory.log_event(root, STAGE, AGENT, story_id, "info", note="tier=hard-gate: test guard: " + "; ".join(findings))
+    # evidence for the level-5 contracts, before the result line so that line stays the story's last floor event
+    memory.log_event(root, STAGE, AGENT, story_id, "info",
+                     note=f"{GUARD_NOTE}ran findings={len(findings)}" if changed_paths is not None
+                     else f"{GUARD_NOTE}not-run")
+    _log_tier_check(root, story_id, cfg, epic, {"sensitive": bool(sensitive), "flaky": bool(flaky),
+                                                "dependency": dependency, "guard": bool(findings)})
+    if (sec := security_note(cfg, checks, str(story_tier), scanned=changed_paths is not None)):
+        memory.log_event(root, STAGE, AGENT, story_id, "info", note=sec)
+    if index_note:
+        memory.log_event(root, STAGE, AGENT, story_id, "info", note=index_note)
+    if "architecture_rules" in cfg:
+        memory.log_event(root, STAGE, AGENT, story_id, "info",
+                         note=architecture_note(cfg["architecture_rules"], kept, len(arch), ok=ok))
+    _log_detect_judgement(root, story_id, checks, prof["commands"])
+    memory.log_event(root, STAGE, AGENT, story_id, "info", note=check_states_note(checks, str(story_tier)))
     note = f"floor ok commit={commit}" if ok else f"floor fail commit={commit}: " + "; ".join(reasons)
     memory.log_event(root, STAGE, AGENT, story_id, "info", note=note)
     return {"story": story_id, "commit": commit, "base": base, "ok": ok, "checks": checks,

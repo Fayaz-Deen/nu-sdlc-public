@@ -131,7 +131,8 @@ def test_unknown_tool_and_bad_payload_fail_open():
     assert h.decide({}) == (0, "")
 
 
-def test_main_exit_codes(monkeypatch, capsys):
+def test_main_exit_codes(monkeypatch, capsys, tmp_path):
+    monkeypatch.chdir(tmp_path)          # the hook records its refusal in the current project: never this checkout
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"tool_name": "Edit", "tool_input": {"file_path": STORY, "new_string": "> **Status:** Done"}})))
     assert h.main() == 2
     assert "rule 1" in capsys.readouterr().err
@@ -212,8 +213,9 @@ def test_destructive_blocked(cmd):
     "git restore --staged app.py", "git clean -n", "git branch -d merged-branch",
     "rm -rf build/", "rm tmp.txt", "mv src/old.py src/new.py",
 ])
-def test_ordinary_git_and_fs_allowed(cmd):
-    assert bash(cmd) == (0, "")
+def test_ordinary_git_and_fs_allowed(cmd, repo, git):
+    git(repo, "switch", "-q", "-c", "feature/y")      # on the base branch a reset is refused, whoever's checkout runs this
+    assert bash_in(cmd, repo) == (0, "")
 
 
 # ---- an agent may not modify its own hooks, definitions or skills ----
@@ -863,7 +865,12 @@ def test_the_warning_prints_only_when_the_import_fails(tmp_path):
     broken = tmp_path / "broken" / "nu_sdlc"
     broken.mkdir(parents=True)
     (broken / "__init__.py").write_text("raise ImportError('broken on purpose')\n")
-    env = {**os.environ, "PYTHONPATH": str(broken.parent)}
+    # `python3` here is the interpreter under test: a wrapper on PATH (install-global.sh's
+    # ~/.nu-sdlc/bin/python3 puts the checkout first) would import the real package
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "python3").symlink_to(sys.executable)
+    env = {**os.environ, "PYTHONPATH": str(broken.parent), "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"}
     out = subprocess.run(["sh", "-c", cmd], cwd=tmp_path, env=env, capture_output=True, text=True)
     assert out.returncode == 0 and "NOT active" in out.stdout
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])

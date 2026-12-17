@@ -1,5 +1,22 @@
 # Installing nu-sdlc
 
+**New user, quick start** (macOS or Linux, Python 3.10+ and git):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Fayaz-Deen/nu-sdlc-public/main/install.sh | bash
+exec $SHELL -l                                    # pick up PATH
+cd your-product && nu-sdlc init --product your-product --agents-md
+nu-sdlc human enroll --name <you>                 # once per repo, in your own terminal (not an agent's)
+git add AGENTS.md .claude nu-sdlc && git commit -m "Adopt nu-sdlc"
+nu-sdlc next
+```
+
+The installer clones the private repo when your machine can read it (for example after `gh auth login`)
+and the public mirror otherwise; the mirror can trail the private `main` by a few days.
+`--agents-md` adds a managed block to `AGENTS.md` so that Codex, Hermes, Cursor and other agents use the
+same CLI. Claude Code needs no extra step. Read `docs/security/AGENT-ENFORCEMENT.md` before trusting any
+agent other than Claude Code: those agents are only bound by the gate and by their OS identity.
+
 Three steps: install the `nu-sdlc` command once per machine, make the skill and agents visible in
 Claude Code, then initialise each product repo. The README's "Getting started" section continues
 from step 3 into running the pipeline.
@@ -13,22 +30,35 @@ from step 3 into running the pipeline.
 
 ## 1. Install the command (once per machine)
 
-```bash
-git clone https://github.com/Fayaz-Deen/nu-sdlc.git ~/nu-sdlc
-```
+**One command** (the repo is private: you need read access and a GitHub login in `gh`):
 
 ```bash
-~/nu-sdlc/scripts/install-global.sh
+gh api repos/Fayaz-Deen/nu-sdlc/contents/install.sh -H 'Accept: application/vnd.github.raw' | bash
 ```
 
-The script:
+Or from a clone:
+
+```bash
+git clone https://github.com/Fayaz-Deen/nu-sdlc.git ~/nu-sdlc && ~/nu-sdlc/install.sh
+```
+
+`install.sh` checks git and Python 3.10+, clones into `~/nu-sdlc` (`--dir` for another folder, `--ref` for
+a branch or tag) or reuses the checkout it runs from, then runs `scripts/install-global.sh`. It never uses
+sudo, never asks for a password and never enrolls anyone. `--update` pulls the checkout's branch
+(fast-forward only) and reinstalls; `--uninstall` removes the command and the shell lines the installer
+added (your checkout, `~/.claude` copies and every repo's `nu-sdlc/` state are kept); `--dry-run` shows
+what it would do.
+
+The two-step form still works: clone, then `~/nu-sdlc/scripts/install-global.sh`. That script:
 
 - picks the first Python on PATH that is 3.10 or newer;
 - does an editable install, so the checkout stays the source of truth;
 - puts `nu-sdlc` on PATH and adds `NU_SDLC_ASSETS` to your shell rc file, so `nu-sdlc init` finds the
   agents and skills from any directory;
 - runs a smoke `nu-sdlc init` in a temp directory;
-- runs `nu-sdlc install --user` (step 2).
+- tries `nu-sdlc install --user` (step 2). That copy into `~/.claude` is a human's action: it needs a
+  human enrolled in the current repo and a terminal. On a new machine nobody is enrolled yet, so it is
+  skipped with a note; each product repo still gets the agents and skills from `nu-sdlc init`.
 
 Open a new terminal afterwards, or `source ~/.zshrc`.
 
@@ -38,7 +68,8 @@ yourself (`agents/_docs/decision-0001-packaging.md`).
 ## 2. Make it visible in Claude Code
 
 `nu-sdlc install --user` copies the `/nu-sdlc` skill, the knowledge skills and the `nu-*`
-subagents into `~/.claude/`, where Claude Code looks in every repo. The installer already ran it.
+subagents into `~/.claude/`, where Claude Code looks in every repo. The installer runs it when you are
+already enrolled; otherwise run it yourself once you are, in a repo where you enrolled.
 
 Hooks are not installed user-wide, because they would guard every repo on the machine. They go
 into each product repo in step 3. To have them everywhere anyway: `nu-sdlc install --user --hooks`.
@@ -60,6 +91,21 @@ the release check refuses a story whose branch changes anything under `.claude/`
 skills, principles), so a story commit made with `git add -A` must not sweep up an uncommitted install.
 
 For a repo that already has code, run `nu-sdlc adopt --product your-product` next (README, step 4).
+
+**Other agents (Codex, Hermes, Cursor, Copilot, terminal agents).** They read `AGENTS.md`, not
+`.claude/`. `nu-sdlc init --agents-md` (or later `nu-sdlc install --agents-md`) adds a managed block
+between `<!-- nu-sdlc:begin -->` and `<!-- nu-sdlc:end -->` markers. It points them at the CLI and the
+workflow file and tells them never to run human-only commands. Your own text in `AGENTS.md` is kept
+byte for byte; running it again changes nothing; `nu-sdlc install --remove-agents-md` takes the block
+out. It is opt-in because `AGENTS.md` lies outside `nu-sdlc/` and `.claude/`, so it must be committed
+before `review` or `verify floor`. The block is guidance, not enforcement: see
+`docs/security/AGENT-ENFORCEMENT.md`.
+
+Optional, off by default, and each a human's install (it asks for your passphrase):
+`nu-sdlc install --progress` (a progress bar and agents panel) and `nu-sdlc install --flow` (tiered
+implementation workers for Stage 10 that only `nu-developer` starts; never reviewers). Both enable a `claude-kit` plugin pinned to a
+reviewed commit in `.claude/settings.json`; then install it once with the command the report prints,
+for example `claude plugin install savvy-flow@claude-kit --scope project`.
 
 ## Updating
 

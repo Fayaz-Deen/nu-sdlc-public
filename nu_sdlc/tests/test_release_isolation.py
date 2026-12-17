@@ -130,7 +130,7 @@ def test_a_done_story_that_later_fails_the_recheck_is_reported_not_rewritten(rp,
     assert text_of(rp, d.id) == before                           # B3: the Done story keeps its lines
     assert gate.run(rp) == []                                    # and the plain gate does not fail for it
     ev = reverify_events(rp, d.id)[-1]
-    assert ev["outcome"] == "fail" and ev["note"] == f"release re-verify failed AC 1 commit={tip}"
+    assert ev["outcome"] == "fail" and ev["note"] == f"release re-verify failed AC 1 commit={tip} floor=ok same=no"
 
 
 def test_a_passing_recheck_logs_one_info_event_with_the_commit(rp, git):
@@ -139,7 +139,26 @@ def test_a_passing_recheck_logs_one_info_event_with_the_commit(rp, git):
     tip = git(rp, "rev-parse", "HEAD")
     assert gate.run(rp, release=True, story=s.id) == []
     ev = reverify_events(rp, s.id)
-    assert [(e["outcome"], e["note"]) for e in ev] == [("info", f"release re-verify ok commit={tip}")]
+    same = "yes" if floor.last_result(rp, s.id)[1] == tip else "no"
+    assert [(e["outcome"], e["note"]) for e in ev] == [("info", f"release re-verify ok commit={tip} floor=ok same={same}")]
+
+
+def test_a_reverify_carries_the_floor_verdict_and_whether_it_ran_on_the_same_commit(rp, git):
+    """IG3: Verified evidence that did not hold (floor ok, re-verify failed on that same commit) is one event."""
+    s = new_story(rp, epic(rp), "S", "shell test -f s.txt", "s.txt")
+    report = {"all_pass": False, "results": [{"ac": 1, "pass": False}]}
+    release.log_reverify(rp, s.id, report)                       # no floor on record yet
+    assert reverify_events(rp, s.id)[-1]["note"].endswith(" floor=none same=no")
+    to_verified(rp, git, s, "s.txt")
+    floor.run(rp, s.id)
+    tip = git(rp, "rev-parse", "HEAD")
+    assert floor.last_result(rp, s.id) == ("ok", tip)
+    release.log_reverify(rp, s.id, report)
+    ev = reverify_events(rp, s.id)[-1]
+    assert ev["note"] == f"release re-verify failed AC 1 commit={tip} floor=ok same=yes"
+    assert release.last_reverify(rp, s.id) == (False, tip)       # the reader takes the new form
+    memory.log_event(rp, "12-release", "nu-sdlc", s.id, "info", note=f"release re-verify ok commit={tip}")
+    assert release.last_reverify(rp, s.id) == (True, tip)        # and still the form written before IG3
 
 
 # ---------- 2. the re-check runs only where the story's code is ----------

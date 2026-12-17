@@ -30,6 +30,18 @@ AREAS = ("users", "scope", "data", "security", "quality", "success", "constraint
 CAP = 40
 STAGE = "01-clarify"
 AGENT = "nu-interviewer"
+# IG5: what the CLI itself writes about an interview (the read-back's yes, the depth, the close) goes under
+# the reserved name, which `nu-sdlc log` refuses, so a hand-logged copy cannot pass for it. The agent
+# `nu-interviewer` still logs its own `started`, `fail` and `deferred` under its own name.
+RECORD_AGENT = "nu-sdlc"
+# the notes those records start with; `nu-sdlc log` refuses a note that starts the same way, under any name
+# R1 (level-5 evidence): every close the CLI decides is on record. `interview closed: ...` (a close),
+# `interview close refused reason=<open|unconfirmed> open=<n>` (a close refused, IG2, bounded by
+# memory.log_refusal) and `interview close unconfirmed by=ledger` (a close the ledger shows no
+# `read-back confirmed` for: the interview file's confirm row came from another route than `confirm`)
+CLOSE_REFUSED_NOTE = "interview close refused"
+CLOSE_UNCONFIRMED_NOTE = "interview close unconfirmed"
+RECORD_NOTES = ("interview closed", "interview depth", "read-back confirmed", CLOSE_REFUSED_NOTE, CLOSE_UNCONFIRMED_NOTE)
 EXEMPT_ORIGINS = SHORT_PATH_ORIGINS   # a few recorded questions in place of the interview
 NEXT_STAGE = "02-brd"
 # the stages no hotfix or quick epic enters
@@ -88,7 +100,7 @@ def _rows(root: Path, epic_id: str) -> list[dict]:
     if not p.exists():
         return []
     rows: list[dict] = []
-    for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+    for n, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
         if not line.strip():
             continue
         try:
@@ -185,6 +197,25 @@ def log_problem(root: Path, stage: str, artifact_id: str, outcome: str) -> str |
     return None
 
 
+def note_problem(note: str) -> str | None:
+    """Why `nu-sdlc log` must refuse this note, or None: it starts like a record the interview commands
+    write (IG5). Refused under any stage and any name, so no look-alike reaches the ledger."""
+    if note.startswith(RECORD_NOTES):
+        return (f"a note starting {note.split(':')[0][:40]!r} is written by `nu-sdlc interview` only "
+                "(confirm, depth, close); nothing was logged")
+    return None
+
+
+def credited_agent(event: dict) -> str:
+    """The agent an outcome counts for in the agent statistics. The close is written under the reserved
+    name (IG5) but closes the interviewer's stage, so it counts for `nu-interviewer`, as it did when it
+    was written under that name."""
+    if (event.get("stage") == STAGE and event.get("agent") == RECORD_AGENT and event.get("outcome") == "ok"
+            and (event.get("note") or "").startswith("interview closed")):
+        return AGENT
+    return event.get("agent", "")
+
+
 def answer(root: Path, epic_id: str, answer_id: str) -> dict | None:
     """The answer with this id, unless a later answer replaced it."""
     st = state(root, epic_id)
@@ -270,7 +301,7 @@ def confirm(root: Path, epic_id: str, *, by: str, date: str | None = None) -> di
         if nonce:
             row.update(auth=nonce, ts=human.now())
         row = _append(root, epic_id, row)
-    memory.log_event(root, STAGE, AGENT, epic_id, "info",
+    memory.log_event(root, STAGE, RECORD_AGENT, epic_id, "info",
                      note=f"read-back confirmed by {by}" + (f" {human.cite(nonce)}" if nonce else ""))
     return row
 
@@ -298,7 +329,7 @@ def set_depth(root: Path, epic_id: str, depth: str) -> dict:
         elif depth == "integration":
             row["answered"] = list(_ANSWERED_AT_INTEGRATION)
         _append(root, epic_id, row)
-    memory.log_event(root, STAGE, AGENT, epic_id, "info",
+    memory.log_event(root, STAGE, RECORD_AGENT, epic_id, "info",
                      note=f"interview depth {depth}: areas {', '.join(row.get('areas') or AREAS)}")
     return state(root, epic_id)
 
@@ -314,14 +345,29 @@ def close(root: Path, epic_id: str, *, date: str | None = None) -> dict:
         if st["closed"]:
             return st
         if st["open"]:
-            raise SystemExit(f"cannot close the interview of {epic_id}: open: {', '.join(st['open'])}")
+            memory.refuse(root, STAGE, epic_id, f"{CLOSE_REFUSED_NOTE} reason=open open={len(st['open'])}",
+                          f"cannot close the interview of {epic_id}: open: {', '.join(st['open'])}")
         if not st["confirmed"]:
-            raise SystemExit(f"cannot close the interview of {epic_id}: the answers are not confirmed. Show them "
-                             "to the human (`nu-sdlc interview show`), then `nu-sdlc interview confirm`")
+            memory.refuse(root, STAGE, epic_id, f"{CLOSE_REFUSED_NOTE} reason=unconfirmed open=0",
+                          f"cannot close the interview of {epic_id}: the answers are not confirmed. Show them "
+                          "to the human (`nu-sdlc interview show`), then `nu-sdlc interview confirm`")
         _append(root, epic_id, {"kind": "closed", "date": date or today()})
     live = len(st["answers"]) - len(st["superseded"])
-    memory.log_event(root, STAGE, AGENT, epic_id, "ok", note=f"interview closed: {live} answer(s), depth {st['depth']}")
+    memory.log_event(root, STAGE, RECORD_AGENT, epic_id, "ok", note=f"interview closed: {live} answer(s), depth {st['depth']}")
+    _check_readback_on_record(root, epic_id)
     return {**st, "closed": True}
+
+
+def _check_readback_on_record(root: Path, epic_id: str) -> None:
+    """R1: the close is held to the ledger, not only to the interview file: a close with no `read-back
+    confirmed` under the reserved name for the epic (a confirm row written to the file by hand) is the
+    control failing, on record as `interview close unconfirmed by=ledger`. Best effort: never stops a close."""
+    try:
+        if not any(e["agent"] == RECORD_AGENT and e["note"].startswith("read-back confirmed")
+                   for e in memory.read_events(root, stage=STAGE, artifact_id=epic_id)):
+            memory.log_event(root, STAGE, RECORD_AGENT, epic_id, "info", note=f"{CLOSE_UNCONFIRMED_NOTE} by=ledger")
+    except (Exception, SystemExit):
+        pass
 
 
 # ---------- the quick lane's fit check ----------

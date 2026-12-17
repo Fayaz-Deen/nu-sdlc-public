@@ -5,6 +5,7 @@ import json
 import multiprocessing
 import os
 
+from crossuid import boundary  # noqa: F401  (a real second OS user; skipped without one)
 from nu_sdlc import gate, memory
 
 
@@ -69,6 +70,18 @@ def test_hand_appended_event_with_forged_link_is_accepted_by_the_unkeyed_chain(r
     with _ledger(repo).open("a") as f:
         f.write(json.dumps(ev) + "\n")
     assert memory.chain_problems(repo) == []
+
+
+def test_hand_appended_event_with_forged_link_is_rejected(boundary):
+    # HB3 / S5, the closing half of the test above: the same correctly linked event (`prev` recomputed as
+    # memory does), written by a process of the AGENT's OS user against a state folder the service's user
+    # owns. Cross-UID only (crossuid.py): skipped, never passed, where no second user is available.
+    for route in ("direct_append", "replace_temp_in_ledger_dir", "replace_from_agent_dir", "symlink_swap_in_ledger",
+                  "rename_or_symlink_state_folder", "hard_link"):
+        assert boundary.results[route] != "written", (route, boundary.results[route])
+    assert boundary.results["edited_cli_writes_real_root"] != "rc=0"
+    assert boundary.mark.encode() not in boundary.ledger_bytes()
+    assert memory.chain_problems(boundary.repo) == []
 
 
 def test_truncated_tail_is_not_detected_by_the_chain_alone(repo):
@@ -317,3 +330,19 @@ def test_first_enrollment_with_a_correct_vouch_succeeds(tmp_path, as_human):
     as_human.enroll(two, "second")
     assert "second" in human.enrolled(two)
     assert any("vouches" in p or "passphrase for nu" in p for p in as_human.prompts)
+
+
+def test_a_write_torn_inside_a_character_is_named_and_the_gate_still_runs(repo, capsys):
+    """Attack (readiness O2): a crash, or a script, leaves half of a multi-byte character at the end of a
+    line in the ledger and in decisions.jsonl. The readers keep going and the gate names each torn line."""
+    from nu_sdlc import cli, decisions
+    _log(repo)
+    with _ledger(repo).open("ab") as f:
+        f.write('{"ts": "2026-01-01T00:00:00Z", "note": "café'.encode()[:-1] + b"\n")
+    memory.log_event(repo, "10-implementation", "nu-developer", "", "info", note="after the crash")
+    with decisions._path(repo).open("ab") as f:
+        f.write('{"id": "DEC-1", "question": "café'.encode()[:-1] + b"\n")
+    assert memory.read_events(repo)[-1]["note"] == "after the crash"
+    assert cli.main(["--root", str(repo), "gate"]) == 1
+    out = capsys.readouterr().out
+    assert "is not an event (a torn write)" in out and "decisions.jsonl line 1 is not a well-formed decision" in out

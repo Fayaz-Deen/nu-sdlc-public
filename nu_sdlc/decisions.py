@@ -27,21 +27,10 @@ def _path(root: Path) -> Path:
 @contextlib.contextmanager
 def _locked(root: Path):
     """Serialises read-modify-write of decisions.jsonl. Two agents (or a
-    hook and an agent) deferring at once would otherwise lose a row.
-    fcntl is POSIX-only; on platforms without it the lock is a no-op."""
-    lock = state_root(root) / ".ledger" / "decisions.lock"
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        import fcntl
-    except ImportError:  # pragma: no cover
+    hook and an agent) deferring at once would otherwise lose a row (locks.file_lock)."""
+    from .locks import file_lock
+    with file_lock(state_root(root) / ".ledger" / "decisions.lock"):
         yield
-        return
-    with lock.open("a") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
 
 
 _REQUIRED = ("id", "story", "question", "status")
@@ -58,7 +47,7 @@ def load(root: Path, *, strict: bool = False) -> list[dict]:
     if not p.exists():
         return []
     rows: list[dict] = []
-    for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+    for n, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
         if not line.strip():
             continue
         try:

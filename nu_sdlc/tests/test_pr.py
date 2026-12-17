@@ -61,14 +61,35 @@ def origin(repo, git, tmp_path_factory):
 
 @pytest.fixture
 def gh(monkeypatch):
-    """Replace `gh`: records each call, answers from `gh.answers` (a list of (rc, stdout, stderr))."""
+    """Replace `gh`: records each `gh pr` call in `calls` and answers it from `gh.answers` (a list of
+    (rc, stdout, stderr)). A `gh api` call goes to `api_calls` and is answered from `gh.api` (path
+    fragment -> answer); with no entry, the check-runs API answers with the CheckRun items of the last
+    `pr view` as `github-actions` runs at its head, and the branch-protection reads find no protection."""
     class Stub:
         calls = []
         answers = []
+        api_calls = []
+        api = {}
+        last_view = None
 
         def __call__(self, root, *args):
+            if args[:1] == ("api",):
+                self.api_calls.append(args)
+                return self.api_answer(args[-1])
             self.calls.append(args)
-            return self.answers.pop(0)
+            answer = self.answers.pop(0)
+            self.last_view = answer
+            return answer
+
+        def api_answer(self, path):
+            for fragment, answer in self.api.items():
+                if fragment in path:
+                    return answer
+            if "/check-runs" in path:
+                return check_runs_from(self.last_view)
+            if "/rules/branches/" in path:
+                return 0, "[]", ""
+            return 1, json.dumps({"message": "Branch not protected"}), "gh: Branch not protected (HTTP 404)"
     stub = Stub()
     monkeypatch.setattr(pr, "_gh", stub)
     monkeypatch.setattr(pr, "has_gh", lambda: True)
@@ -89,10 +110,13 @@ def test_pr_preview_writes_the_file_and_nothing_else(repo, git):
     assert artifacts.find(repo, s.id).status == "Verified"
     assert git(repo, "rev-parse", "--abbrev-ref", "HEAD") == s.fields["Branch"]
     events = memory.read_events(repo, stage="12-release", artifact_id=s.id)
-    # the preview is written on a pass of the release gate (C3), whose one event comes first
+    # the preview is written on a pass of the release gate (C3): its re-verify event, then that gate's A1 path
+    # verdict for the story (not Done yet, so done=no), then the preview
     tip = git(repo, "rev-parse", "HEAD")
     assert [(e["agent"], e["outcome"], e["note"]) for e in events] == [
-        ("nu-sdlc", "info", f"release re-verify ok commit={tip}"), ("nu-sdlc", "info", "pr preview written")]
+        ("nu-sdlc", "info", f"release re-verify ok commit={tip} floor=ok same=yes"),
+        ("nu-sdlc", "info", f"release paths ok story={s.id} done=no commit={tip}"),
+        ("nu-sdlc", "info", "pr preview written")]
 
 
 def test_with_pull_requests_the_loop_holds_the_story_after_the_preview(repo, origin):
@@ -266,6 +290,17 @@ def opened(repo, gh):
 GREEN = [{"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}]
 
 
+def check_runs_from(view_answer, app="github-actions"):
+    """What the check-runs API answers for the CheckRun items of a `gh pr view` answer: the same runs,
+    made by `app`, at the pull request's head."""
+    data = json.loads(view_answer[1]) if view_answer and view_answer[0] == 0 else {}
+    runs = [{"id": 1000 + i, "name": c["name"], "head_sha": data.get("headRefOid"),
+             "status": str(c.get("status") or "").lower(), "conclusion": str(c.get("conclusion") or "").lower() or None,
+             "completed_at": "2026-12-01T10:00:00Z", "app": {"slug": app}}
+            for i, c in enumerate(data.get("statusCheckRollup") or []) if "name" in c]
+    return 0, json.dumps({"total_count": len(runs), "check_runs": runs}), ""
+
+
 def view(state, decision="", reviews=(), comments=(), head=None, checks=GREEN):
     """What `gh pr view` answers; `gh` names the head commit of every pull request and its checks."""
     answer = {"state": state, "url": PR_URL, "reviewDecision": decision,
@@ -283,7 +318,8 @@ def test_pr_sync_moves_a_merged_story_to_done(repo, origin, gh):
     assert "pr sync" in loop.next_story(repo)[1]["stories"][0]["why"]
     gh.answers = [merged_view(repo, s)]
     assert cli.main(["--root", str(repo), "pr", "sync", s.id]) == 0
-    assert gh.calls[-1] == ("pr", "view", PR_URL, "--json", "state,url,reviewDecision,reviews,comments,headRefOid,statusCheckRollup")
+    assert gh.calls[-1] == ("pr", "view", PR_URL, "--json", "state,url,reviewDecision,reviews,comments,headRefOid,"
+                                                     "baseRefName,statusCheckRollup")
     assert artifacts.find(repo, s.id).status == "Done"
     assert memory.read_events(repo, artifact_id=s.id)[-1]["note"] == f"merged {PR_URL}"
     assert loop.next_story(repo)[0] == loop.EXIT_ALL_DONE
@@ -298,8 +334,9 @@ def test_pr_sync_records_the_ci_at_the_head_once(repo, origin, gh):
     pr.sync(repo, s.id)
     pr.sync(repo, s.id)
     notes = [e["note"] for e in memory.read_events(repo, artifact_id=s.id) if e["note"].startswith("ci=")]
-    assert notes == [f"ci=green commit={head}: test=success"]
-    assert pr.latest_ci(repo, s.id) == ("green", head, [("test", "success")])
+    # D4: the record names the check's kind, app, completion time and run id (it was `ci=green ...: test=success`)
+    assert notes == [f"ci=passing commit={head}: run:test@github-actions=success,2026-12-01T10:00:00Z,1000,trusted"]
+    assert pr.latest_ci(repo, s.id) == ("passing", head, [("test", "success")])
 
 
 def test_green_ci_lets_the_merged_story_be_done(repo, origin, gh):
@@ -408,6 +445,10 @@ def test_pr_sync_sends_requested_changes_back_to_stage_10(repo, origin, gh):
                        comments=[{"author": {"login": "raj"}, "body": "Rename it."}])]
     out = pr.sync(repo, s.id)
     assert out["action"] == "changes-requested" and out["route"]["action"] == "retry"
+    assert out["route"]["category"] == "implementation"           # classified, so C1 reads the route as held
+    [verdict] = [e["note"] for e in memory.read_events(repo, stage="loop", artifact_id=s.id)
+                 if e["agent"] == "nu-sdlc" and e["note"].startswith(loop.ROUTE_VERDICT_NOTE)]
+    assert verdict.startswith("route verdict ok ") and "category=implementation" in verdict.split()
     assert out["comments"] == ["ana [CHANGES_REQUESTED]: Handle zero.", "raj: Rename it."]
     assert artifacts.find(repo, s.id).status == "In Progress"
     rc, nxt = loop.next_story(repo)
@@ -427,7 +468,10 @@ def test_one_review_sends_the_story_back_one_time(repo, origin, gh):
     assert out["action"] == "none" and "already" in out["note"]
     assert artifacts.find(repo, s.id).status == "Verified"
     gh.answers = [view("OPEN", "CHANGES_REQUESTED", reviews=[first, asks_for_changes("2026-12-02T09:00:00Z", "Still wrong.")])]
-    assert pr.sync(repo, s.id)["route"]["attempt"] == 2            # a new review is new work
+    again = pr.sync(repo, s.id)["route"]
+    assert again["attempt"] == 2                                   # a new review is new work
+    # the same kind of failure twice in a row: the same fix again is not a strategy (C1)
+    assert again["action"] in ("reassess", "exhausted") and again.get("category") == "implementation"
 
 
 def test_the_hold_asks_for_a_push_when_the_branch_has_new_commits(repo, origin, gh, git):

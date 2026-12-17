@@ -23,8 +23,8 @@ PROTECTED = (
     r"git[^;&|]*[[:space:]](push|merge|rebase|reset|update-ref|remote|commit|filter-branch|replace)([^[:alnum:]-]|$)"
     r"|gh[[:space:]]+(pr|api|release|repo)[[:space:]]"
     r"|Operator-Signoff"
-    r"|(decision[[:space:]]+resolve|verify[[:space:]]+mark|signoff|human[[:space:]]+(enroll|audit)|release[[:space:]]+record"
-    r"|review[[:space:]]+restamp|profile[[:space:]]+set|pr[[:space:]]+open)"
+    r"|(decision[[:space:]]+resolve|verify[[:space:]]+mark|signoff|human[[:space:]]+(enroll|audit|keychain)|release[[:space:]]+record"
+    r"|review[[:space:]]+restamp|profile[[:space:]]+(set|accept)|pr[[:space:]]+open|readiness[[:space:]]+approve)"
     r"|nu-sdlc/(epics|stories|reviews|pr|interviews|\.ledger|INDEX\.md|config\.json|decisions\.jsonl|stage-registry\.json)"
     r"|\.claude/(settings|agents|skills|hooks)|\.mcp\.json|NU_SDLC_STATE|NU_SDLC_HUMAN_STORE|CLAUDECODE"
 )

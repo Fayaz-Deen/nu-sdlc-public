@@ -6,7 +6,7 @@ bad(){ echo "  FINDING: $1"; F=$((F+1)); }
 echo "== tests, both environments =="
 # -rfE: a failure prints its test id, so a run on CI names the test that failed
 # the exit status too: a missing pytest or a run that collects nothing prints no "failed" (CI runs no other test step)
-for e in "env -u CLAUDECODE" "env CLAUDECODE=1"; do o=$($e python3 -m pytest nu_sdlc/tests -q -rfE -p no:cacheprovider 2>&1); rc=$?; r=$(echo "$o" | tail -1); echo "  $e: $r"; echo "$o" | grep -E "^(FAILED|ERROR) " | sed 's/^/    /'; { [ $rc -ne 0 ] || echo "$r" | grep -qE "failed|error"; } && bad "tests ($e, exit $rc)"; done
+for e in "env -u CLAUDECODE" "env CLAUDECODE=1"; do o=$($e python3 -m pytest nu_sdlc/tests -q -rfE -p no:cacheprovider 2>&1); rc=$?; r=$(echo "$o" | tail -1); echo "  $e: $r"; echo "$o" | grep -E "^(FAILED|ERROR) " | sed 's/^/    /'; { [ $rc -ne 0 ] || echo "$r" | grep -qE "(^| )[0-9]+ (failed|errors?)([ ,]|$)"; } && bad "tests ($e, exit $rc)"; done
 echo "== scan + gate =="; python3 -m nu_sdlc scan | tail -1 | sed 's/^/  /'; python3 -m nu_sdlc gate | tail -1 | sed 's/^/  /'
 python3 -m nu_sdlc scan >/dev/null && python3 -m nu_sdlc gate >/dev/null || bad "scan/gate"
 echo "== prompts and agents only name CLI verbs that exist; human-only verbs block, others allow =="
@@ -20,7 +20,7 @@ for p in files:
         if m.group(2) not in verbs: problems.append(f"{p.name}: unknown verb {m.group(2)}")
         c = m.group(1); c = c if c.startswith("python3") else "python3 -m " + c
         rc, _ = h.decide({"tool_name": "Bash", "tool_input": {"command": c}})
-        if (rc == 2) != bool(re.search(r"nu[-_]sdlc (decision resolve|verify mark|signoff|pause|resume|profile set|pr open|human (enroll|audit)|release (record|rollback)|review restamp)\b|nu[-_]sdlc install\b.*--(assets|mcp|user|progress)\b", c)): problems.append(f"{p.name}: hook mismatch on {c[:50]}")
+        if (rc == 2) != bool(re.search(r"nu[-_]sdlc (decision resolve|verify mark|signoff|pause|resume|profile (set|accept)|pr open|human (enroll|audit)|release (record|rollback)|review restamp)\b|nu[-_]sdlc install\b.*--(assets|mcp|user|progress)\b", c)): problems.append(f"{p.name}: hook mismatch on {c[:50]}")
 print("  " + ("; ".join(problems) if problems else "consistent")); sys.exit(1 if problems else 0)
 PYEOF
 echo "== stale text (excluding the Status section's history) =="

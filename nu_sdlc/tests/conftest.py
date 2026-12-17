@@ -28,11 +28,19 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "enrollment_gate: `next` refuses work until a human is enrolled, for real")
     config.addinivalue_line("markers", "reviewer_runs: `new review` needs a recorded run of the reviewer, for real")
     config.addinivalue_line("markers", "security_checks: the floor requires the tier's security commands, for real")
+    config.addinivalue_line("markers", "signed_policy: the gate holds config.json to the policy last recorded, for real")
 
 
 @pytest.fixture(autouse=True)
 def _hermetic(monkeypatch, tmp_path_factory, request):
-    from nu_sdlc import cli, floor, human, reviews
+    from nu_sdlc import cli, floor, human, keychain, profile, reviews
+    # never the real keychain: no compiler, no helper of the user's (test_human_keychain.py brings a fake)
+    monkeypatch.setattr(keychain, "SWIFTC", "/nonexistent/swiftc")
+    kcbin = tmp_path_factory.mktemp("kcbin")
+    monkeypatch.setattr(keychain, "helper_dir", lambda: kcbin)
+    if request.node.get_closest_marker("signed_policy") is None:
+        # many tests set a config key by writing the file; the check has its own tests
+        monkeypatch.setattr(profile, "policy_problems", lambda root: [])
     if request.node.get_closest_marker("enrollment_gate") is None:
         # most tests hand out work in a repository nobody enrolled in; the gate has its own tests
         monkeypatch.setattr(cli, "no_human_yet", lambda root: None)
@@ -53,7 +61,42 @@ def _hermetic(monkeypatch, tmp_path_factory, request):
     monkeypatch.setenv(human.STORE_ENV, str(tmp_path_factory.mktemp("store") / "humans.json"))
     monkeypatch.setattr(human, "_open_tty", _no_terminal)
     monkeypatch.setattr(human, "_interactive", lambda: False)
+    # This checkout's own nu-sdlc/ state is a real ledger (and, in an operating clone, real evidence).
+    # A test writes to temporary repositories only; an event aimed at this checkout fails the test.
+    from nu_sdlc import artifacts, memory
+    real_log = memory.log_event
 
+    def _guarded_log(root, *args, **kwargs):
+        try:
+            target = artifacts.state_root(Path(root)).resolve()
+        except (OSError, SystemExit):
+            target = None
+        if target == _OWN_STATE:
+            pytest.fail(f"a test wrote an event to this checkout's own ledger ({_OWN_STATE}); "
+                        "give it a temporary repository")
+        return real_log(root, *args, **kwargs)
+
+    monkeypatch.setattr(memory, "log_event", _guarded_log)
+
+
+_OWN_STATE = (Path(__file__).resolve().parents[2] / "nu-sdlc").resolve()
+_OWN_LEDGER = _OWN_STATE / ".ledger" / "events.jsonl"
+_LEDGER_AT_START: list[int] = []
+
+
+def pytest_sessionstart(session):
+    _LEDGER_AT_START.append(_OWN_LEDGER.stat().st_size if _OWN_LEDGER.is_file() else -1)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """The in-process guard above cannot see a subprocess (a hook started with `sh -c`) that records in its
+    working folder's project. Whatever wrote it, this checkout's ledger must be the same size at the end."""
+    now = _OWN_LEDGER.stat().st_size if _OWN_LEDGER.is_file() else -1
+    if _LEDGER_AT_START and now != _LEDGER_AT_START[0]:
+        session.config.get_terminal_writer().line(
+            f"FAILED: this checkout's own ledger changed during the run ({_LEDGER_AT_START[0]} -> {now} bytes); "
+            "a test (or a subprocess it started) wrote to it. Give it a temporary repository.", red=True)
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 class _Screen(io.BytesIO):
     def close(self):        # keep what was shown for the test to read
@@ -99,6 +142,17 @@ class FakeHuman:
 @pytest.fixture
 def as_human(monkeypatch):
     return FakeHuman(monkeypatch)
+
+
+@pytest.fixture
+def approver(tmp_path_factory, as_human):
+    """An initialised state root with the test human `nu` enrolled: where `nu-sdlc readiness approve`
+    records readiness approvals (approvals.py), outside every other test folder."""
+    from nu_sdlc import cli
+    root = tmp_path_factory.mktemp("approver")
+    assert cli.main(["--root", str(root), "init", "--product", "t", "--no-install", "--no-hooks"]) == 0
+    as_human.enroll(root)
+    return root
 
 
 def enroll_if_requested(request, root):

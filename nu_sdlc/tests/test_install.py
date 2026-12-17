@@ -454,3 +454,90 @@ def test_every_file_that_cites_a_principle_names_the_installed_copy():
     missing = [str(p.relative_to(REPO)) for p in cited
                if ".claude/architecture-principles/" not in p.read_text(encoding="utf-8")]
     assert missing == []
+
+
+# ---------- the savvy-flow plugin: opt-in with --flow, same marketplace pinned to the same commit ----------
+
+FLOW = "savvy-flow@claude-kit"
+FLOW_INSTALL_CMD = f"claude plugin install {FLOW} --scope project"
+
+
+def test_install_flow_writes_the_pinned_marketplace_and_enables_the_plugin(root, capsys):
+    # Act
+    assert cli.main(["--root", str(root), "install", "--flow"]) == 0
+    # Assert
+    s = _settings(root)
+    assert s["extraKnownMarketplaces"] == {MARKET: PINNED}
+    assert s["enabledPlugins"] == {FLOW: True}
+    flow = json.loads(capsys.readouterr().out)["flow"]
+    assert flow == {"plugin": FLOW, "enabled": True, "ref": REF, "pinned": True,
+                    "install": FLOW_INSTALL_CMD, "note": None, "changed": True}
+
+
+def test_install_flow_alone_reports_no_progress_entry(root):
+    # the two plugins share a marketplace; each report appears only for its own plugin key
+    r = install.install(root, with_flow=True)
+    assert "progress" not in r and r["flow"]["enabled"] is True
+    assert "progress" not in install.install(root)
+
+
+def test_install_flow_and_progress_share_one_pinned_marketplace(root):
+    install.install(root, with_progress=True, with_flow=True)
+    s = _settings(root)
+    assert s["extraKnownMarketplaces"] == {MARKET: PINNED}
+    assert s["enabledPlugins"] == {PLUGIN: True, FLOW: True}
+
+
+def test_second_install_flow_leaves_the_settings_file_unchanged(root):
+    install.install(root, with_flow=True)
+    before = _settings_path(root).read_bytes()
+    r = install.install(root, with_flow=True)
+    assert r["hooks"]["changed"] is False and r["flow"]["changed"] is False
+    assert _settings_path(root).read_bytes() == before
+
+
+def test_install_flow_keeps_a_plugin_switched_off_by_the_owner(root):
+    _write_settings(root, {"enabledPlugins": {FLOW: False}})
+    r = install.install(root, with_flow=True)
+    assert _settings(root)["enabledPlugins"] == {FLOW: False}
+    assert r["flow"]["enabled"] is False and "false" in r["flow"]["note"]
+
+
+def test_install_flow_keeps_a_claude_kit_marketplace_with_another_source(root):
+    other = {"source": {"source": "directory", "path": "/somewhere"}}
+    _write_settings(root, {"extraKnownMarketplaces": {MARKET: other}})
+    r = install.install(root, with_flow=True)
+    assert _settings(root)["extraKnownMarketplaces"] == {MARKET: other}
+    assert r["flow"]["pinned"] is False and MARKET in r["flow"]["note"]
+
+
+def test_plain_install_writes_no_flow_plugin(tmp_path):
+    r = install.install(tmp_path)
+    s = _settings(tmp_path)
+    assert "enabledPlugins" not in s and "extraKnownMarketplaces" not in s and "flow" not in r
+
+
+def test_install_without_flow_reports_an_unpinned_flow_entry(tmp_path):
+    _write_settings(tmp_path, {"enabledPlugins": {FLOW: True}})
+    r = install.install(tmp_path)
+    assert r["flow"]["pinned"] is False and "--flow" in r["flow"]["note"]
+    assert _settings(tmp_path)["enabledPlugins"] == {FLOW: True}
+
+
+def test_install_flow_is_for_a_product_repo_not_user_wide(tmp_path):
+    with pytest.raises(SystemExit, match="--flow"):
+        cli.main(["--root", str(tmp_path), "install", "--user", "--flow"])
+
+
+def test_install_flow_needs_a_human_like_progress(tmp_path):
+    assert cli.main(["--root", str(tmp_path), "init", "--product", "t", "--no-install", "--no-hooks"]) == 0
+    with pytest.raises(SystemExit, match="human-only"):
+        install.install(tmp_path, with_hooks=False, with_flow=True)
+    assert not (tmp_path / ".claude").exists()
+
+
+def test_an_authorized_flow_install_cites_its_authorization(root, as_human):
+    install.install(root, with_hooks=False, with_flow=True)
+    (event,) = [e for e in memory.read_events(root, stage="human") if e["note"].startswith("install ")]
+    assert "flow=yes" in event["note"] and "auth=" in event["note"]
+    assert "with the savvy-flow plugin" in as_human.shown

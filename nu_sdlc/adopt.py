@@ -149,7 +149,78 @@ def baseline_path(root: Path) -> Path:
     return artifacts.state_root(root) / BASELINE
 
 
+# U1: one verdict per `init` and `adopt` run under the reserved name, read again from what the run left
+REGISTER_VERDICT_STAGE = "register"           # not a numbered stage: init runs before any stage starts
+REGISTER_VERDICT_NOTE = "register verdict "
+REGISTER_VERDICT_OK = REGISTER_VERDICT_NOTE + "ok "
+REGISTER_VERDICT_FAILED = REGISTER_VERDICT_NOTE + "failed "
+_INIT_DIRS = ("epics", "stories", "reviews", ".ledger")
+_BASELINE_KEYS = ("stack", "test_command_guess", "docs_present", "ci_present", "git")
+
+
+def init_problems(root: Path) -> list[str]:
+    """What `init` must leave, read again from disk: the state folders and a config.json with this
+    project's own `ledger_id` (the chain's genesis)."""
+    sr = artifacts.state_root(root)
+    why = []
+    if not all((sr / d).is_dir() for d in _INIT_DIRS):
+        why.append("no-dirs")
+    try:
+        cfg = json.loads((sr / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return [*why, "no-config"]
+    if not (isinstance(cfg, dict) and isinstance(cfg.get("ledger_id"), str) and cfg["ledger_id"]):
+        why.append("no-ledger-id")
+    return why
+
+
+def adopt_problems(root: Path) -> list[str]:
+    """What `adopt` must leave, read again from disk: a baseline.json naming the stack, the test command
+    guess, the docs and the CI it found, and the git state."""
+    try:
+        inv = json.loads(baseline_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ["no-baseline"]
+    if not (isinstance(inv, dict) and all(k in inv for k in _BASELINE_KEYS)):
+        return ["incomplete-baseline"]
+    return []
+
+
+def log_register_verdict(root: Path, cmd: str, step: str, raised: bool) -> str | None:
+    """U1: the verdict on one `init` or `adopt` run. Best effort and bounded (memory.log_refusal): it never
+    changes the run, and a run that left no config.json has no ledger to take it. The note written, or None."""
+    try:
+        try:
+            why = (["raised"] if raised else []) + (init_problems(root) if cmd == "init" else adopt_problems(root))
+        except (Exception, SystemExit):
+            why = ["unchecked"]
+        if why:
+            note = f"{REGISTER_VERDICT_FAILED}cmd={cmd} why={','.join(why)} step={step}"
+        elif cmd == "init":
+            note = f"{REGISTER_VERDICT_OK}cmd=init step={step}"
+        else:
+            inv = json.loads(baseline_path(root).read_text(encoding="utf-8"))
+            note = (f"{REGISTER_VERDICT_OK}cmd=adopt stack={len(inv['stack'])} "
+                    f"tests={'yes' if inv['test_command_guess'] else 'no'} docs={len(inv['docs_present'])} "
+                    f"ci={len(inv['ci_present'])} git={'yes' if (inv['git'] or {}).get('is_repo') else 'no'} step={step}")
+        return note if memory.log_refusal(root, REGISTER_VERDICT_STAGE, "", note) else None
+    except (Exception, SystemExit):
+        return None
+
+
 def adopt(root: Path, product: str | None = None) -> dict[str, Any]:
+    """`_adopt`, then its U1 verdict: ok, or failed with the reason, whether it returned or raised."""
+    root = Path(root)
+    try:
+        out = _adopt(root, product)
+    except (Exception, SystemExit):
+        log_register_verdict(root, "adopt", "adopt", raised=True)
+        raise
+    log_register_verdict(root, "adopt", "adopt", raised=False)
+    return out
+
+
+def _adopt(root: Path, product: str | None = None) -> dict[str, Any]:
     root = Path(root)
     if not (artifacts.state_root(root) / "config.json").is_file():
         raise SystemExit("run `nu-sdlc init` first")
@@ -183,6 +254,7 @@ def adopt(root: Path, product: str | None = None) -> dict[str, Any]:
             candidates.append((g["current_branch"], f"In-flight: branch {g['current_branch']} ({g['ahead_of_default']} commit(s) ahead of {g['default_branch']})"))
         for b in g.get("unmerged_branches", []):
             candidates.append((b["branch"], f"In-flight: branch {b['branch']} ({b['commits_ahead']} commit(s) ahead of {g['default_branch']})"))
+    from . import gate                           # gate imports this module through profile
     for branch, title in candidates:
         if branch in existing:
             continue
@@ -196,9 +268,13 @@ def adopt(root: Path, product: str | None = None) -> dict[str, Any]:
                  f"re-scopes it per the human's decision on AC1.",
         )
         memory.log_event(root, ADOPT_STAGE, "nu-sdlc", s.id, "started", note=f"in-flight: {branch}")
+        gate.record_created(root, s)
         created.append(s.id)
     index.write(root)
+    from . import codemap                        # codemap imports this module
+    cm = codemap.write(root)
     return {"baseline": str(bp), "first_time": first_time, "epic": epic.id, "in_flight_stories": created,
+            "codemap": {"files": cm["files"], "importing_files": len(cm["imports"])},
             "stack": inv["stack"], "test_command_guess": inv["test_command_guess"],
             "git": {k: g.get(k) for k in ("current_branch", "default_branch", "ahead_of_default", "uncommitted")} if g.get("is_repo") else None,
             "unmerged_branches": [b["branch"] for b in g.get("unmerged_branches", [])]}

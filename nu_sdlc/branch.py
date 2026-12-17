@@ -116,6 +116,8 @@ def start(root: Path, story_id: str) -> dict[str, Any]:
     artifacts.set_field(story, "Branch", name)
     artifacts.set_field(story, "Base-SHA", base_sha)
     memory.log_event(root, STAGE, AGENT, story_id, "info", note=f"branch {name} from {base}@{base_sha}")
+    from . import verify
+    verify.freeze(root, artifacts.find(root, story_id))      # the acceptance the planning stages wrote
     if not any(INTEGRATION_NOTE.match(e["note"]) for e in memory.read_events(root, stage=STAGE, agent=AGENT,
                                                                              artifact_id=story_id)):
         # the first start only: a later start must not rewrite the route the story began on

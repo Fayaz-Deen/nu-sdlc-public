@@ -9,22 +9,33 @@ and gives each criterion a maturity level:
     0  missing                       1  designed, not built
     2  built, no named test passes   3  every named test passes
     4  level 3, and adversarial tests are named and pass
-    5  level 4, and `sustained` names evidence of measured operations over time
+    5  level 4, and the criterion's active `evidence_contract` is met by an evidence snapshot the
+       evaluator recomputes from ledgers and git and finds anchored outside the repository
+       (scripts/evidence_snapshot.py; docs/audit-100-readiness/evidence-model.md)
 
 `partial` caps a criterion at 2. A named test that does not exist or fails gives at most 2: an
 unknown is never full credit. A dimension's points are 10 x the mean level / 5. `na` criteria are
 left out of the mean only when they carry `na_reason` and `na_approved_by`; otherwise they count 0.
 
 Hard blockers: each names tests. If any blocker test fails or is missing, 100/100 is denied whatever
-the sum. The score cannot reach 100 without level 5 everywhere, which needs sustained evidence.
+the sum. The score cannot reach 100 without level 5 everywhere, which needs verified evidence.
 
-Usage: python3 scripts/readiness.py [--json out.json]     (a python with pytest; exit 0 always,
-the score is the result)
+Version 1 is kept reproducible: its formula, rounding and printed lines are unchanged for every input,
+with one exception. Up to matrix 1.3.0 level 5 was given when a criterion's `sustained` field was
+non-empty, so typed text would earn it. That was a scorer hole, now closed: `sustained` is ignored.
+No criterion ever carried the field, so no historical score changes.
+
+Version 2 (scripts/readiness_v2.py) is printed after it: a whole-number score with equal criterion
+weights, per-dimension distributions, and a non-compensable qualification per scope.
+
+Usage: python3 scripts/readiness.py [--json out.json] [--evidence snapshot.json] [--sensitivity]
+(a python with pytest; exit 0 always, the score is the result)
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import subprocess
 import sys
@@ -33,6 +44,10 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import evidence_snapshot  # noqa: E402
+import readiness_v2  # noqa: E402
+
 MATRIX = ROOT / "docs" / "platform" / "readiness.json"
 LEVEL_OF_STATE = {"missing": 0, "designed": 1, "partial": 2, "implemented": 2}
 
@@ -82,12 +97,15 @@ def run_tests(ids: list[str]) -> dict[str, str]:
 def _env() -> dict[str, str]:
     import os
     env = dict(os.environ)
-    env.pop("NU_SDLC_ASSETS", None)
+    # options and plugins from the environment would steer outcomes from outside the governance digest
+    for k in ("NU_SDLC_ASSETS", "PYTEST_ADDOPTS", "PYTEST_PLUGINS"):
+        env.pop(k, None)
     return env
 
 
-def level(c: dict, results: dict[str, str]) -> tuple[int, str]:
-    state = c["state"]
+def level(c: dict, results: dict[str, str], verified: frozenset[str] = frozenset()) -> tuple[int, str]:
+    """`verified`: ids whose evidence contract evidence_snapshot.verify found met. Nothing else gives 5."""
+    state = c.get("state")             # a missing state is malformed (readiness_v2.malformed) and counts 0
     if state == "na":
         return -1, "n/a"
     base = LEVEL_OF_STATE.get(state, 0)
@@ -103,20 +121,20 @@ def level(c: dict, results: dict[str, str]) -> tuple[int, str]:
         return 3, "tested"
     if any(results.get(t) != "passed" for t in adv):
         return 3, "an adversarial test fails or is missing"
-    if not c.get("sustained"):
+    if c.get("id") not in verified:
         return 4, "adversarial tests pass; no sustained-operations evidence"
-    return 5, "sustained evidence named"
+    return 5, "evidence contract met by an anchored snapshot"
 
 
-def score(matrix: dict, results: dict[str, str]) -> dict:
+def score(matrix: dict, results: dict[str, str], verified: frozenset[str] = frozenset()) -> dict:
     dims = []
     for d in matrix["dimensions"]:
         rows, levels = [], []
         for c in d["criteria"]:
-            lv, why = level(c, results)
+            lv, why = level(c, results, verified)
             if lv == -1 and not (c.get("na_reason") and c.get("na_approved_by")):
                 lv, why = 0, "n/a without an approved reason counts 0"
-            rows.append({"id": c["id"], "level": lv, "why": why})
+            rows.append({"id": c.get("id"), "level": lv, "why": why})
             if lv >= 0:
                 levels.append(lv)
         mean = sum(levels) / len(levels) if levels else 0.0
@@ -139,9 +157,16 @@ def score(matrix: dict, results: dict[str, str]) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", help="also write the result here")
+    ap.add_argument("--evidence", help="an evidence snapshot (scripts/evidence_snapshot.py) for level 5")
+    ap.add_argument("--sensitivity", action="store_true", help="print the v2 sensitivity analysis")
     a = ap.parse_args()
     matrix = json.loads(MATRIX.read_text())
-    out = score(matrix, run_tests(_node_ids(matrix)))
+    results = run_tests(_node_ids(matrix))
+    l5 = evidence_snapshot.verify(matrix, json.loads(Path(a.evidence).read_text()) if a.evidence else None)
+    out = score(matrix, results, frozenset(cid for cid, why in l5.items() if not why))
+    # a human approves the digest with `nu-sdlc readiness approve`; a line in the anchor file approves nothing
+    gov = readiness_v2.governance(matrix, evidence_snapshot.anchors_path(), ROOT)
+    v2 = readiness_v2.model(matrix, out, results, l5, dt.date.today().isoformat(), gov, readiness_v2.deployment(ROOT))
     for d in out["dimensions"]:
         print(f"{d['points']:>5}  L{d['mean_level']:<5} {d['dimension']}")
     print(f"total {out['total']} / 100 (matrix v{out['matrix_version']})")
@@ -150,8 +175,9 @@ def main() -> int:
     print(f"tests: {out['tests']['passed']} passed, {len(out['tests']['failed'])} failed, {len(out['tests']['missing'])} missing")
     for t in out["tests"]["failed"] + out["tests"]["missing"]:
         print(f"  not passing: {t}")
+    print("\n".join(readiness_v2.report(v2, a.sensitivity)))
     if a.json:
-        Path(a.json).write_text(json.dumps(out, indent=2) + "\n")
+        Path(a.json).write_text(json.dumps({**out, "v2": v2}, indent=2) + "\n")
     return 0
 
 

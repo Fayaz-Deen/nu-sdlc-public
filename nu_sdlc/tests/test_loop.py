@@ -451,12 +451,44 @@ def test_coordinators_agent_specifier_equals_registry_routing():
     They must be the same list, or the registry is fiction again (REQ-3)."""
     reg = json.loads((REPO / "agents" / "_contracts" / "stage-registry.json").read_text())
     routed = lambda s: [n.split(" ")[0] for n in reg["specialist_routing"][s]]
-    assert _specifier("nu-developer") == routed("10-implementation")
+    from nu_sdlc.hooks import FLOW_WORKERS
+    assert [n for n in _specifier("nu-developer") if n not in FLOW_WORKERS] == routed("10-implementation")
     assert _specifier("nu-qa-reviewer") == routed("11-verification")
     assert _specifier("nu-release-agent") == routed("12-release") + ["nu-technical-writer"]
     assert _specifier("nu-release-agent")[-1] == "nu-technical-writer"
     assert set(_specifier("nu-architect")) == {"nu-security-architect", "nu-tech-lead", "nu-compliance-reviewer"}
     assert set(_specifier("nu-prd-creator")) == {"nu-business-analyst", "nu-tech-lead", "nu-technical-writer", "nu-product-manager", "nu-estimator"}
+
+
+def test_only_nu_developer_may_start_the_flow_workers():
+    """The opt-in plugin's workers are implementation help for the Stage 10 author seat only: no
+    reviewer, QA, release or other coordinator lists them, and nu-developer lists exactly them."""
+    from nu_sdlc.hooks import FLOW_COORDINATOR, FLOW_WORKERS
+    assert FLOW_COORDINATOR == "nu-developer"
+    for p in (REPO / "agents").glob("nu-*.md"):
+        plugin = [n for n in _specifier(p.stem) if ":" in n]
+        if p.stem == FLOW_COORDINATOR:
+            assert plugin == list(FLOW_WORKERS), plugin
+        else:
+            assert plugin == [], f"{p.name} lists plugin agents {plugin}"
+
+
+def test_scan_accepts_the_flow_workers_on_nu_developer_only(tmp_path):
+    from nu_sdlc.hooks import FLOW_WORKERS
+    from nu_sdlc.scan import check_agent_allowlists
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    def agent(name, spawn):
+        (agents / f"{name}.md").write_text(f"---\nname: {name}\ntools:\n  - Read\n  - Agent({', '.join(spawn)})\n---\nbody\n")
+    agent("nu-backend-engineer", ["nu-developer"])
+    agent("nu-developer", ["nu-backend-engineer", *FLOW_WORKERS])
+    assert check_agent_allowlists(tmp_path) == []
+    agent("nu-developer", ["nu-backend-engineer", *FLOW_WORKERS, "savvy-flow:savvy-other"])
+    agent("nu-qa-reviewer", ["nu-backend-engineer", FLOW_WORKERS[0]])
+    errs = check_agent_allowlists(tmp_path)
+    assert any("nu-developer.md" in e and "savvy-other" in e for e in errs), errs
+    assert any("nu-qa-reviewer.md" in e and FLOW_WORKERS[0] in e for e in errs), errs
+    assert len(errs) == 2, errs
 
 
 def test_leaf_agents_cannot_delegate():
@@ -570,8 +602,13 @@ def test_ledger_write_after_truncated_line_is_not_lost(root, epic):
     with p.open("a") as f:
         f.write('{"ts":"2026-01-01T00:00:00Z","stage":"10-implementation","agent":"x","outcome":"started"')   # crashed writer, no newline
     memory.log_event(root, "10-implementation", "nu-developer", s.id, "ok")
-    ev = memory.read_events(root)
-    assert len(ev) == 1 and ev[0]["outcome"] == "ok"
+    # init's own two events (policy baseline, U1 register verdict), then what this test wrote
+    ev = [e for e in memory.read_events(root) if e["stage"] not in ("profile", "register")]
+    assert [(e["stage"], e["agent"]) for e in memory.read_events(root)][:2] == [("profile", "nu-sdlc"), ("register", "nu-sdlc")]
+    # the write first records the resumed crash (C2), then the caller's own event, which is not lost
+    assert [(e["stage"], e["agent"], e["outcome"]) for e in ev] == [
+        (memory.CRASH_STAGE, "nu-sdlc", "info"), ("10-implementation", "nu-developer", "ok")]
+    assert ev[0]["note"].startswith("resumed after crash chain=ok torn=partial ")
 
 
 def test_garbage_decision_line_does_not_crash_next_but_fails_gate(root, epic):
@@ -691,3 +728,35 @@ def test_a_repository_from_before_the_key_hands_out_work_as_before(root, epic):
     cfg.write_text(json.dumps({k: v for k, v in json.loads(cfg.read_text()).items() if k != "human_before_work"}))
     story(root, epic, "S")
     assert cli.main(["--root", str(root), "next"]) == 0
+
+
+# ---------- attacks (readiness E1) ----------
+
+def test_a_pause_is_not_lifted_by_editing_or_deleting_its_file_or_by_a_forged_resume(root, epic, as_human, monkeypatch):
+    story(root, epic)
+    loop.pause(root, "nu")
+    p = root / "nu-sdlc" / ".ledger" / "paused.json"
+    p.write_text(json.dumps({"paused": False}))                    # edited by a route outside the CLI
+    assert nxt(root)[0] == loop.EXIT_PAUSED
+    p.unlink()                                                     # or deleted
+    assert nxt(root)[0] == loop.EXIT_PAUSED
+    memory.log_event(root, "loop", "nu", "", "ok", note="resumed auth=0123456789abcdef")   # a resume with a made-up cite
+    assert nxt(root)[0] == loop.EXIT_PAUSED
+    monkeypatch.setenv("CLAUDECODE", "1")
+    with pytest.raises(SystemExit):
+        loop.resume(root, "nu")                                    # the agent asks for it
+    assert nxt(root)[0] == loop.EXIT_PAUSED
+    monkeypatch.delenv("CLAUDECODE")
+    loop.resume(root, "nu")                                        # the human, at the terminal
+    assert nxt(root)[0] == loop.EXIT_WORK
+
+
+def test_a_verification_ok_without_the_move_to_verified_does_not_send_the_story_to_release(root, epic):
+    s = story(root, epic)
+    status.transition(root, s.id, "Ready")
+    status.transition(root, s.id, "In Progress")
+    assert cli.main(["--root", str(root), "log", "11-verification", "nu-qa-reviewer", s.id, "ok"]) == 0
+    assert nxt(root)[1]["resume_at"] == "11-verification"
+    with pytest.raises(SystemExit, match="not Done"):
+        cli.main(["--root", str(root), "log", "12-release", "nu-release-agent", s.id, "ok"])
+    assert nxt(root)[1]["resume_at"] == "11-verification"

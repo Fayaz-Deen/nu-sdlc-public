@@ -48,6 +48,12 @@ that whoever typed the passphrase knew it, nothing about who that was.
   changed Verify line opens (README "Verify lines").
 - Merge through pull requests on the git host when the repository has protected branches; otherwise
   review the diff before every merge to the base branch.
+- If you run `scripts/run.sh`, set `NU_SDLC_NOTIFY` in the shell you start it from, so you hear when it
+  stops, sleeps at a usage limit, waits for you or gives up (README "Unattended supervisor"). Set it
+  there, not in a file in the repository: the environment of a running supervisor is out of an
+  agent's reach, a repository file is not. The notifier gets the event and message as arguments,
+  never through a shell, and a broken or hanging notifier never stops the run; check the supervisor
+  log if a notification you expected did not come.
 
 ## 4. Releasing
 

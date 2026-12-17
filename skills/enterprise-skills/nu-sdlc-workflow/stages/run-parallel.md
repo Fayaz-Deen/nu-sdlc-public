@@ -59,6 +59,12 @@ path and `<main>`. It works that one story from `resume_at` through Stage 12, re
 never touches another story's worktree or branch, and stops at the first of: Stage 12 finished, a
 stage logged `deferred`, or `nu-sdlc route` returned `exhausted`.
 
+At Stage 10 `nu-developer` (not the specialists) may hand sub-tasks to the optional savvy-flow
+workers exactly as `stages/10-implementation.md` says (implementation only, plugin installed with
+`nu-sdlc install --flow`): the worker works in the same worktree and never runs a `nu-sdlc` command
+that writes state, `nu-developer` reviews the diff, the commit stays with the Stage 10 seats, and no
+one may delegate a review verdict to a savvy worker. Without the plugin, skip this silently.
+
 **Stage 12 by `integration`.**
 
 - **`integration: pr`** — as in `stages/12-release.md`: each story ends at its own

@@ -28,7 +28,7 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NoReturn
 
 from . import artifacts, locks
 
@@ -55,12 +55,16 @@ def log_event(
     outcome: str,
     note: str = "",
     seal: Callable[[str, str], str] | None = None,
-) -> Event:
+    skip: Callable[[bytes], bool] | None = None,
+) -> Event | None:
     """Appends one event. Refuses if `nu-sdlc init` has not created the state
     root: logging is never allowed to create delivery state on its own.
 
     `seal(ts, prefix)` builds the note from the event's time and the sha256 of the ledger file
-    before this event, read under the same lock as the append (human.authorize uses it)."""
+    before this event, read under the same lock as the append (human.authorize uses it).
+    `skip(ledger bytes)`, also under that lock: True writes nothing and returns None. A bounded writer
+    (log_refusal, the guard's refusal record) decides "already written recently" here, so two
+    processes refusing the same thing at once cannot both see no record and both write one."""
     if outcome not in OUTCOMES:
         raise SystemExit(f"outcome {outcome!r} not in {OUTCOMES}")
     if not (artifacts.state_root(root) / "config.json").is_file():
@@ -82,12 +86,18 @@ def log_event(
         # A crashed writer can leave a partial last line with no newline; gluing
         # this event onto it would lose both. Start on a fresh line.
         f.seek(0, 2)
+        torn = False
         if f.tell() > 0:
             f.seek(-1, 2)
             if f.read(1) != b"\n":
                 f.write(b"\n")
+                torn = True
         f.seek(0)
         data = f.read()
+        if torn:                      # C2: the crash and its resumption go on record before this event
+            data += _resumed_after_crash(f, data, event["ts"], _genesis(root))
+        if skip is not None and skip(data):
+            return None
         if seal is not None:
             event["note"] = seal(event["ts"], hashlib.sha256(data).hexdigest())
         # the link goes last, after the sorted fields, so a reader matching `"outcome": ..., "stage": ...`
@@ -98,6 +108,58 @@ def log_event(
         f.flush()
         os.fsync(f.fileno())
     return event
+
+
+RESERVED_AGENT = "nu-sdlc"           # the CLI's own records; `nu-sdlc log` refuses the name (cli._refuse_reserved_agent)
+CLI_AGENT = RESERVED_AGENT          # the same name, as the trust instrumentation calls it
+CRASH_STAGE = "ledger"              # C2: the ledger's own record of a crash it survived
+REFUSAL_DEDUPE_SEC = 60
+
+
+def refuse(root: Path, stage: str, artifact_id: str | None, note: str, message: str) -> NoReturn:
+    """IG2: a CLI refusal that leaves a record, then exits with `message`. The record goes through
+    `log_refusal`: best effort (a failed write never turns a refusal into a pass) and bounded (the same
+    note at most once a minute), so an agent retrying a refused command in a loop cannot grow the ledger."""
+    log_refusal(root, stage, artifact_id, note)
+    raise SystemExit(message)
+
+
+def log_refusal(root: Path, stage: str, artifact_id: str | None, note: str, *, key: str | None = None,
+                outcome: str = "info", within: int = REFUSAL_DEDUPE_SEC) -> bool:
+    """Evidence of a refusal the CLI made, under the reserved name. Best effort, after the decision: it
+    never raises, so a refusal that cannot be recorded (no state folder, a read-only ledger, a lock that
+    cannot be taken) still refuses. Bounded: an event whose `key` (the note when none is given) was
+    written under the reserved name at this stage within `within` seconds is not written again, so a
+    caller that retries a refused command in a loop cannot grow the ledger without bound. True when an
+    event was written."""
+    try:
+        key = note if key is None else key
+        hit = recent_record(stage, lambda n: n.startswith(key), within)
+        return log_event(root, stage, CLI_AGENT, artifact_id, outcome, note=note, skip=hit) is not None
+    except (Exception, SystemExit):          # the refusal itself already stands
+        return False
+
+
+def recent_record(stage: str, matches: Callable[[str], bool], within: int,
+                  look_back: int = 200) -> Callable[[bytes], bool]:
+    """A `log_event(skip=)` test: True when, among the last `look_back` ledger lines, the latest event
+    under the reserved name at `stage` whose note `matches` was written less than `within` seconds ago.
+    It reads the bytes log_event holds under its lock, so the check and the append are one step."""
+    def hit(data: bytes) -> bool:
+        now = time.time()
+        for raw in reversed(data.splitlines()[-look_back:]):
+            try:
+                e = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(e, dict) and e.get("stage") == stage and e.get("agent") == CLI_AGENT \
+                    and isinstance(e.get("note"), str) and matches(e["note"]):
+                try:
+                    return now - _epoch(str(e.get("ts", ""))) < within
+                except ValueError:                 # an unreadable time is not a recent record
+                    return False
+        return False
+    return hit
 
 
 # ---------- the hash chain ----------
@@ -113,8 +175,14 @@ def _genesis(root: Path) -> str:
     """The link of a project's first event. With `ledger_id` (written by `nu-sdlc init`) it is the
     project's own, so an event copied from another project's ledger does not link, even where the two
     ledgers begin alike. A repository from before the key keeps GENESIS."""
+    return genesis_of(artifacts.state_root(root) / "config.json")
+
+
+def genesis_of(config_path: Path) -> str:
+    """The first link for the state folder whose config.json is `config_path` (backup.verify checks a
+    copy outside any repository with it)."""
     try:
-        lid = json.loads((artifacts.state_root(root) / "config.json").read_text(encoding="utf-8")).get("ledger_id")
+        lid = json.loads(Path(config_path).read_text(encoding="utf-8")).get("ledger_id")
     except (OSError, ValueError, AttributeError):
         lid = None
     return hashlib.sha256(f"nu-sdlc ledger {lid}".encode()).hexdigest() if isinstance(lid, str) and lid else GENESIS
@@ -129,19 +197,59 @@ def _last_line(data: bytes) -> bytes | None:
     return lines[-1] if lines else None
 
 
+CRASH_NOTE = "resumed after crash"     # C2: the first write after a torn last line records it
+
+
+def _crash_note(data: bytes, genesis: str) -> str:
+    """`resumed after crash chain=ok|broken torn=partial|event line=<n> bytes=<len>` for a ledger `data`
+    that ends in a torn line just closed with a newline. `chain=broken` when a link up to the torn line does
+    not hold (the ledger did not come through the crash intact); `torn=event` when the torn line is itself a
+    whole event (only its newline was lost, so nothing was), `partial` when the crashed write is lost."""
+    lines = data.split(b"\n")
+    torn = lines[-2] if len(lines) >= 2 else b""
+    state = "broken" if chain_of(data, genesis)["problems"] else "ok"
+    try:
+        whole = _well_formed(json.loads(torn)) is not None
+    except ValueError:
+        whole = False
+    return (f"{CRASH_NOTE} chain={state} torn={'event' if whole else 'partial'} "
+            f"line={len(lines) - 1} bytes={len(torn)}")
+
+
+def _resumed_after_crash(f: Any, data: bytes, ts: str, genesis: str) -> bytes:
+    """C2 evidence, written by `log_event` under the events lock, before its own event, when the ledger
+    ended in a torn line (a writer crashed mid-append) that this write just closed. It writes directly,
+    never through `log_event`, so it cannot recurse; the torn line is closed by the same write, so the next
+    writer sees a newline and records nothing again. It links to the torn line, as the next event would,
+    so the chain stays valid. Best effort: if the record cannot be built, nothing is written and the
+    caller's append goes on unchanged. Returns the bytes written (b"" when none)."""
+    try:
+        ev = {"agent": CLI_AGENT, "artifact_id": "", "note": _crash_note(data, genesis), "outcome": "info",
+              "stage": CRASH_STAGE, "ts": ts, "prev": _line_hash(_last_line(data), genesis)}
+        line = (json.dumps(ev) + "\n").encode("utf-8")
+    except Exception:                   # never let the record of a crash stop the append after it
+        return b""
+    f.write(line)
+    return line
+
+
 def chain_report(root: Path) -> dict[str, Any]:
     """{"problems": [...], "legacy": n, "partial": [line numbers], "chained": n, "head": sha256 of the last line}.
     Legacy (unchained) events are accepted only before the first chained one. A line that is not an
     event (a crash's partial write) is reported in `partial`; it breaks nothing while the next event
     links to it."""
     p = _events_path(root)
-    out: dict[str, Any] = {"problems": [], "legacy": 0, "partial": [], "chained": 0, "head": GENESIS}
     if not p.exists():
-        return out
+        return chain_of(b"", GENESIS)
+    return chain_of(p.read_bytes(), _genesis(root))
+
+
+def chain_of(data: bytes, genesis: str) -> dict[str, Any]:
+    """chain_report for the bytes of a ledger whose first link is `genesis` (a backup's copy, say)."""
+    out: dict[str, Any] = {"problems": [], "legacy": 0, "partial": [], "chained": 0, "head": GENESIS}
     prev_line: bytes | None = None
     seen_chain = False
-    genesis = _genesis(root)
-    for n, line in enumerate(p.read_bytes().split(b"\n"), 1):
+    for n, line in enumerate(data.split(b"\n"), 1):
         if not line.strip():
             continue
         try:
@@ -205,7 +313,7 @@ def one_read():
 
 def _parse(p: Path) -> list[Event]:
     out: list[Event] = []
-    with p.open(encoding="utf-8") as f:
+    with p.open(encoding="utf-8", errors="replace") as f:     # a write torn inside a character is a torn line
         for line in f:
             line = line.strip()
             if not line:
@@ -290,9 +398,11 @@ def performance(events: list[Event]) -> dict[str, Any]:
     agents: dict[str, dict[str, Any]] = {}
     first: dict[tuple[str, str, str], str] = {}
     categories: dict[str, int] = {}
+    from .interview import credited_agent        # here, not at the top: interview imports this module
     for e in events:
         if e["outcome"] == "fail" and (m := re.search(r"\bcategory=([a-z-]+)", e["note"])):
             categories[m.group(1)] = categories.get(m.group(1), 0) + 1
+        e = {**e, "agent": credited_agent(e)}     # the interview close counts for the interviewer (IG5)
         if e["agent"] in ("nu-sdlc", "") or e["outcome"] not in _TERMINAL:
             continue
         a = agents.setdefault(e["agent"], {"ok": 0, "fail": 0, "stages": {}})

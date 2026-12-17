@@ -147,7 +147,10 @@ def check_agent_allowlists(root: Path) -> list[str]:
     """Claude Code treats a missing `tools:` as 'inherit everything' -- including
     Agent, so an agent with no allowlist could spawn any subagent and bypass
     specialist_routing. Every agent must declare tools, and every name inside
-    an Agent(...) specifier must be a real agent file."""
+    an Agent(...) specifier must be a real agent file. One exception: the opt-in plugin's worker
+    agents (hooks.FLOW_WORKERS, exactly those names) on the Stage 10 coordinator (hooks.FLOW_COORDINATOR)
+    only; on any other agent, or any other plugin-style name, they are flagged."""
+    from .hooks import FLOW_COORDINATOR, FLOW_WORKERS
     errs: list[str] = []
     agents_dir = _agents_dir(root)
     if not agents_dir.is_dir():
@@ -159,6 +162,8 @@ def check_agent_allowlists(root: Path) -> list[str]:
             errs.append(f"{path.name}: no `tools:` allowlist -- would inherit every tool, including Agent")
             continue
         for name in _agent_specifiers(fm):
+            if name in FLOW_WORKERS and path.stem == FLOW_COORDINATOR:
+                continue
             if name not in known:
                 errs.append(f"{path.name}: Agent(...) names {name!r}, which is not an agent file")
         for s in fm.get("skills") or []:
@@ -326,6 +331,11 @@ def _looks_binary(path: Path) -> bool:
             return b"\0" in f.read(8192)
     except OSError:
         return True
+
+
+def secret_label(text: str) -> str | None:
+    """The label of the first secret pattern found in `text`, or None."""
+    return next((label for label, pat in _SECRET_PATTERNS if pat.search(text)), None)
 
 
 def secrets_in(root: Path, paths: list[Path]) -> list[str]:

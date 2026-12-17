@@ -19,3 +19,6 @@ nu-sdlc = "nu_sdlc.cli:main"
 
 [tool.setuptools]
 packages = ["nu_sdlc", "nu_sdlc._hooks"]
+
+[tool.setuptools.package-data]
+nu_sdlc = ["_keychain/*.swift"]      # the Touch ID helper's source; keychain.py builds it on the owner's Mac

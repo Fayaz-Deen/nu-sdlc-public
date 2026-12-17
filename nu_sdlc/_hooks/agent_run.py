@@ -10,7 +10,8 @@ by hand.
 
 Limits: the hook runs as the same OS user as the agents, so a process that can write the ledger can
 forge the line; the record proves a run of that agent was started on that story, not that it read
-the diff.
+the diff. Agent names are `nu-*`-style; of plugin names (`plugin:agent`) only the opt-in workers
+nu-developer may start are recorded, for audit, and none of them can satisfy `reviewer_runs`.
 
 It prints nothing, never blocks the call, and leaves a folder that is not a nu-sdlc product repo alone.
 """
@@ -29,6 +30,17 @@ _SUBJECT = re.compile(r"\b(?:US|EP)-[0-9A-Z]{12}\b")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
+def _plugin_workers() -> tuple[str, ...]:
+    """The opt-in plugin's worker names (`plugin:agent`, hooks.FLOW_WORKERS), recorded as an audit trail
+    of what nu-developer started. NOTE does not match a name with `:`, so such a record can never stand
+    for a reviewer's run (reviews.py); the workers are no seat and no reviewer."""
+    try:
+        from nu_sdlc.hooks import FLOW_WORKERS
+    except Exception:
+        return ()
+    return FLOW_WORKERS
+
+
 def runs(event: object) -> list[tuple[str, str, str]]:
     """(agent, subject id, run id) for each subject an Agent tool call names; [] for anything else."""
     if not isinstance(event, dict) or event.get("tool_name") not in ("Agent", "Task"):
@@ -38,7 +50,7 @@ def runs(event: object) -> list[tuple[str, str, str]]:
         return []
     agent = str(tool_input.get("subagent_type") or "general-purpose")
     run = re.sub(r"\s", "", str(event.get("tool_use_id") or "")) or "-"
-    if not _NAME.fullmatch(agent):
+    if not (_NAME.fullmatch(agent) or agent in _plugin_workers()):
         return []
     subjects = dict.fromkeys(_SUBJECT.findall(str(tool_input.get("prompt") or "")))
     return [(agent, sid, run) for sid in subjects]

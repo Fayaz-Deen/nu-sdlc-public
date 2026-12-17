@@ -70,6 +70,8 @@ def test_reading_the_git_remotes_stays_allowed(cmd):
     "git config --rename-section remote.origin remote.old",
     "git config --remove-section remote.origin",
     "git config set remote.origin.url /tmp/x.git",
+    "git config unset remote.origin.url",                      # the git 2.46+ verb names the write: one word
+    "git config remove-section remote.origin",
     "git config --file .git/../.git/conf remote.origin.url x",
     "git -C /tmp/product config remote.origin.pushurl x",
     'git "remote" add origin x',
@@ -235,7 +237,11 @@ def test_the_cli_refuses_what_the_guard_lets_through(enrolled, action):
     with pytest.raises(SystemExit, match="no terminal"):
         cli.main(["--root", str(root), *ACTIONS[action](root, sid, did)])
     after = (root / "nu-sdlc" / ".ledger" / "events.jsonl").read_text()
-    assert after == before                                 # nothing was authorized, nothing was written
+    # nothing was authorized: the only new line is the CLI's own record of the refusal (S1 evidence)
+    assert after.startswith(before)
+    added = [json.loads(line) for line in after[len(before):].splitlines()]
+    assert [(e["agent"], e["stage"], e["note"].split(" reason=")[0].split()[0], e["note"].split("reason=")[-1])
+            for e in added] == [("nu-sdlc", "human", "auth-refused", "no-terminal")]
     assert decisions.open_for(root, sid) and artifacts.find(root, sid).status == "Draft"
     assert gate.run(root) == []
 

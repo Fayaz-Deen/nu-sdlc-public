@@ -3,12 +3,16 @@
 A ledger under nu-sdlc/.ledger/ remembers the tightest tier ever seen per story; a story whose
 Tier: line is now looser is a violation. `record` writes the entry when a CLI call raises a tier
 (`nu-sdlc tier`, the verify floor's test guard); a passing check records the tier of every story.
+That file sits outside the hash chain, so `check` also takes the tightest tier the chained ledger holds
+for the story (its creation and every raise): deleting or editing tier-ledger.json does not lower it. A
+story created before creations were recorded has only its raises there.
 A story of an `Origin: quick` or `Origin: hotfix` epic is never autonomous.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from . import locks
@@ -46,9 +50,26 @@ def record(root: Path, story_id: str, tier: str) -> None:
     _tighten(root, {story_id: tier})
 
 
+def _chained_tiers(root: Path) -> dict[str, str]:
+    """Story id -> the tightest tier the hash-chained events record (`gate.record_created`, the floor's
+    raises, `nu-sdlc tier`). tier-ledger.json sits outside the chain, so a script could delete or edit it; the
+    events cannot be cut without breaking the chain. A forged raise only tightens."""
+    from . import memory
+    out: dict[str, str] = {}
+    for e in memory.read_events(root):
+        m = _TIER_NOTE.match(e.get("note") or "")
+        if m and e.get("artifact_id") and ORDER[m[1]] > ORDER.get(out.get(e["artifact_id"]), -1):
+            out[e["artifact_id"]] = m[1]
+    return out
+
+
+_TIER_NOTE = re.compile(r"^(?:created )?tier=(" + "|".join(map(re.escape, TIERS)) + r")(?::| radius=|$)")
+
+
 def check(root: Path, *, write_ledger: bool = True) -> list[str]:
     cfg = load_config(root)
     ledger = load_ledger(root)
+    chained = _chained_tiers(root)
     origins = {e.id: e.fields.get("Origin") for e in load_all(root, "epic")}
     updates: dict[str, str] = {}
     errs: list[str] = []
@@ -58,6 +79,8 @@ def check(root: Path, *, write_ledger: bool = True) -> list[str]:
             errs.append(f"{s.id}: Tier {t!r} not in {TIERS}")
             continue
         rec = ledger.get(s.id)
+        if chained.get(s.id) and ORDER[chained[s.id]] > ORDER.get(rec, -1):
+            rec = chained[s.id]
         if rec and ORDER[t] < ORDER.get(rec, -1):
             errs.append(f"{s.id}: Tier loosened from {rec} to {t} - tier may only tighten")
             continue

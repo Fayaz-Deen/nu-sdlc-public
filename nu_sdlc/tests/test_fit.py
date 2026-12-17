@@ -82,3 +82,21 @@ def test_a_fit_logged_by_hand_does_not_count(repo):
 def test_a_hotfix_story_needs_no_fit_record(repo):
     ep = artifacts.new_artifact(repo, "epic", "Outage", fields={"Origin": "hotfix"}).id
     quick_story(repo, ep)
+
+
+NO_FIT = ["--small", "yes", "--no-data-store", "no", "--no-shared-contract", "yes", "--no-signin-payment-infra", "yes"]
+
+
+def test_a_humans_fit_authorization_replayed_on_another_epic_does_not_count(repo, as_human):
+    """Attack (readiness R1): after "does not fit", only a human's authorization makes an epic quick again.
+    The authorization a human gave for one epic, copied into a record for another, is not that one's."""
+    a, b = quick_epic(repo), quick_epic(repo)
+    for ep in (a, b):
+        assert fit(repo, ep, *NO_FIT) == 0
+    assert fit(repo, a, by="nu") == 0                       # the human, at the terminal, for A
+    real = memory.read_events(repo, stage="quick", artifact_id=a)[-1]["note"]
+    assert interview.fits(repo, a) and "auth=" in real
+    memory.log_event(repo, "quick", "nu-sdlc", b, "info", note=real)   # the same record, written for B
+    assert interview.fits(repo, b) is False
+    with pytest.raises(SystemExit, match="nu-sdlc fit"):
+        quick_story(repo, b)

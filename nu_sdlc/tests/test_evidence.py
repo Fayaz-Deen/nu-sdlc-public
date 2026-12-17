@@ -2,7 +2,7 @@
 a later change of the check commands makes the recorded pass stale."""
 import json
 
-from nu_sdlc import cli, evidence, floor, memory
+from nu_sdlc import artifacts, cli, evidence, floor, memory
 from nu_sdlc.tests.test_floor import commit, set_commands, story  # noqa: F401  (fixture)
 
 
@@ -68,3 +68,39 @@ def test_the_evidence_note_names_no_environment_value(repo, story, monkeypatch):
 def test_cli_clean_flag(repo, story, capsys):  # noqa: F811
     assert cli.main(["--root", str(repo), "verify", "floor", story.id, "--clean"]) == 0
     assert "clean worktree" in capsys.readouterr().out
+
+
+def test_the_floor_is_judged_on_the_storys_branch_wherever_the_checkout_is(repo, story, git):  # noqa: F811
+    """`floor.release_problems` compares the floor's commit with the story's branch tip, not with the
+    checkout: a checkout detached at another commit does not void the branch's passing floor."""
+    (repo / "s.txt").write_text("s\n")
+    tip = commit(repo, git, "story work")
+    assert floor.run(repo, story.id)["ok"]
+    other = git(repo, "commit-tree", f"{tip}^{{tree}}", "-p", tip, "-m", "elsewhere")
+    git(repo, "update-ref", "--no-deref", "HEAD", other)          # the checkout leaves the branch tip
+    assert git(repo, "rev-parse", "HEAD") != tip
+    assert floor.release_problems(repo, story.id) == []           # judged at the branch tip
+
+
+def test_a_floor_pass_from_before_evidence_records_is_not_stale_by_them(repo, story, git):  # noqa: F811
+    """`floor.release_problems`: a floor pass logged before evidence records existed has none, so it is
+    judged by its commit alone (an older repository keeps working)."""
+    tip = git(repo, "rev-parse", "HEAD")
+    memory.log_event(repo, floor.STAGE, floor.AGENT, story.id, "info", note=f"floor ok commit={tip}")
+    assert floor.last_evidence(repo, story.id) is None
+    assert floor.release_problems(repo, story.id) == []
+
+
+def test_a_floor_pass_in_a_repository_with_no_commit_left_names_no_commit(tmp_path, git):
+    """`floor.release_problems` when neither the story's branch nor HEAD has a commit: the message says
+    so instead of failing on a missing id."""
+    from nu_sdlc import cli
+    root = tmp_path / "empty"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    assert cli.main(["--root", str(root), "init", "--product", "t", "--no-install", "--no-hooks"]) == 0
+    ep = artifacts.new_artifact(root, "epic", "E")
+    s = artifacts.new_artifact(root, "story", "S", fields={"Epic": ep.id}, acs=[("G W T", "shell true")])
+    memory.log_event(root, floor.STAGE, floor.AGENT, s.id, "info", note=f"floor ok commit={'a' * 40}")
+    (msg,) = floor.release_problems(root, s.id)
+    assert "the branch is now at no comm" in msg

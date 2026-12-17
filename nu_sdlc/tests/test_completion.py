@@ -122,11 +122,19 @@ def test_done_is_refused_for_a_path_outside_the_blast_radius(rp):
 
 @pytest.fixture
 def gh(monkeypatch):
-    calls, answers = [], []
+    calls, answers, last = [], [], [None]
 
     def stub(root, *args):
         calls.append(args)
-        return answers.pop(0)
+        if args[:1] == ("api",):        # D4 reads: check runs of the last `pr view`, no branch protection
+            if "/check-runs" in args[-1]:
+                from test_pr import check_runs_from
+                return check_runs_from(last[0])
+            if "/rules/branches/" in args[-1]:
+                return 0, "[]", ""
+            return 1, json.dumps({"message": "Branch not protected"}), "gh: Branch not protected (HTTP 404)"
+        last[0] = answers.pop(0)
+        return last[0]
     monkeypatch.setattr(pr, "_gh", stub)
     monkeypatch.setattr(pr, "has_gh", lambda: True)
     return answers
@@ -199,7 +207,7 @@ def test_the_repo_wide_release_gate_logs_its_result_with_the_commit(rp):
     head = run_git(rp, "rev-parse", "HEAD")
     assert gate.run(rp, release=True) == []
     ev = memory.read_events(rp, stage="12-release", agent="nu-sdlc")[-1]
-    assert (ev["outcome"], ev["note"]) == ("info", f"release gate ok commit={head}")
+    assert (ev["outcome"], ev["note"]) == ("info", f"release gate ok commit={head} released=no")
     assert gate.run(rp, release=True, story=None, check_only=False) == []
 
 
@@ -305,6 +313,75 @@ def test_release_record_without_a_terminal_is_refused(rp):
     with pytest.raises(SystemExit):
         release.record(rp, "v1")
     assert status.completion(rp) == "RELEASE_READY"
+
+
+# ---------- D1 evidence: each release-record decision, and a released commit's later gate ----------
+
+def _d1(note):
+    import importlib.util
+    root_dir = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location("es", root_dir / "scripts/evidence_snapshot.py")
+    es = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(es)
+    c = json.loads((root_dir / "docs/audit-100-readiness/level5-contracts.proposed.json").read_text())["contracts"]["D1"]
+    ev = {"stage": "12-release", "agent": "nu-sdlc", "note": note}
+    if not es._matches(c["opportunity"], ev):
+        return None
+    return "failed" if es._matches(c["failure"], ev) or not es._matches(c["observation"], ev) else "observed"
+
+
+def _d1_notes(rp):
+    return [e["note"] for e in memory.read_events(rp, stage="12-release", agent="nu-sdlc")
+            if e["note"].startswith(("release record ", "release gate "))]
+
+
+def test_d1_a_release_record_cites_the_gate_and_a_released_commits_later_fail_is_a_failure(rp, as_human, monkeypatch):
+    as_human.enroll(rp)
+    s = new_story(rp, epic(rp), "S", "s.txt")
+    done(rp, s, "s.txt")
+    head = run_git(rp, "rev-parse", "HEAD")
+    release.record(rp, "v1.0.0")
+    ok = _d1_notes(rp)[-1]
+    assert ok.startswith(f"release record ok v1.0.0 commit={head} gate=ok gate_at=20") and _d1(ok) == "observed"
+    assert gate.run(rp, release=True) == []
+    assert _d1_notes(rp)[-1] == f"release gate ok commit={head} released=yes"
+    monkeypatch.setattr(gate, "_base_test_problems", lambda root: ["the test command fails now"])
+    assert gate.run(rp, release=True)
+    escape = _d1_notes(rp)[-1]
+    assert escape == f"release gate fail commit={head} released=yes" and _d1(escape) == "failed"
+
+
+def test_d1_refused_release_records_are_recorded_once_a_minute(rp, as_human):
+    as_human.enroll(rp)
+    for _ in range(3):
+        with pytest.raises(SystemExit, match="RELEASE_READY"):
+            release.record(rp, "v1")
+    refused = [n for n in _d1_notes(rp) if n.startswith("release record refused")]
+    assert refused == [f"release record refused reason=state commit={run_git(rp, 'rev-parse', 'HEAD')}"]
+    with pytest.raises(SystemExit, match="a tag is"):
+        release.record(rp, "not a tag!")
+    assert _d1_notes(rp)[-1] == "release record refused reason=tag commit=-"
+    assert {_d1(n) for n in _d1_notes(rp)} == {"observed"}
+
+
+def test_d1_a_record_refused_for_want_of_a_terminal_is_recorded_and_still_refused(rp, monkeypatch):
+    s = new_story(rp, epic(rp), "S", "s.txt")
+    done(rp, s, "s.txt")
+    assert gate.run(rp, release=True) == []
+    with pytest.raises(SystemExit):
+        release.record(rp, "v1")
+    assert _d1_notes(rp)[-1].startswith("release record refused reason=auth commit=")
+    monkeypatch.setattr(memory, "log_refusal", lambda *a, **k: False)     # not recorded: still refused
+    with pytest.raises(SystemExit):
+        release.record(rp, "v1")
+    assert status.completion(rp) == "RELEASE_READY"
+
+
+@pytest.mark.parametrize("note", ["release record ok v1 commit=abc gate=ok gate_at=-",
+                                  "release record refused reason=gate commit=-"])
+def test_d1_log_refuses_a_copy_under_any_name(rp, note):
+    with pytest.raises(SystemExit, match="evidence the CLI writes itself"):
+        cli.main(["--root", str(rp), "log", "12-release", "nu-release-agent", "", "info", "--note", note])
 
 
 def test_the_guard_refuses_release_record_for_an_agent():
@@ -440,7 +517,9 @@ def test_a_squash_merged_done_story_is_rechecked_on_the_base_branch(rp, gh):
     run_git(rp, "merge", "-q", "--squash", f"feature/{s.id}-s")
     run_git(rp, "commit", "-q", "-m", "squash S")
     gh.append((0, json.dumps({"state": "MERGED", "url": url, "headRefOid": floor.last_result(rp, s.id)[1],
-                                   "statusCheckRollup": [{"name": "test", "conclusion": "SUCCESS"}]}), ""))
+                                   # a check run always has a status; one without is read as pending (ci.py)
+                                   "statusCheckRollup": [{"name": "test", "status": "COMPLETED",
+                                                          "conclusion": "SUCCESS"}]}), ""))
     assert pr.sync(rp, s.id)["action"] == "done"
     errs = gate.run(rp, release=True)
     assert not any("cannot re-verify" in e for e in errs), errs

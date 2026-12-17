@@ -667,6 +667,53 @@ def _is_security(root: Path, problem: str, cache: dict) -> bool:
     return r is None or r.fields.get("Kind") == "security" or not r.fields.get("Kind")
 
 
+# ---------- evidence for the level-5 contracts (V3, V5) ----------
+
+REFUSED_NOTE = "review refused "                        # IG2: `record` refused a review
+INDEPENDENT_NOTE = "release review independent="          # V3: `log_release_review`
+BOUND_NOTE = "release review bound="                      # V5: `log_release_review`
+
+
+def _word(text: str) -> str:
+    """One word for a note field: a typed name can hold spaces or `=`."""
+    return re.sub(r"[\s=]", "_", text or "") or "-"
+
+
+def log_release_review(root: Path, story: Artifact, cache: dict | None = None) -> None:
+    """Evidence at the release gate for a Done story, judged again on today's ledger (as V1 re-runs the
+    checks): the latest code review it went Done on. Two events under the reserved name, stage 12-release:
+
+    `release review independent=yes|no review=<RV-id> commit=<tip>` (V3): `no` when the reviewer's seat
+    did Stage 10 work on the story, the author's seats are unknown, the reviewer is no agent of another
+    seat, or the review is no valid record (no CLI request, a request an earlier review used, a file
+    that is not the one recorded). `bound=yes|no|off` (V5): a run of the reviewer, recorded by the Agent
+    tool hook after the review's request; `off` when config `reviewer_runs` is not set, so nothing binds
+    the name. A Done story with no stamped code review (one from before reviews were stamped) is left out:
+    there is no request or run to judge."""
+    cache = {} if cache is None else cache
+    revs = _live(root, sorted((r for r in _all_reviews(root, cache).values() if r.fields.get("Story") == story.id),
+                              key=lambda r: r.id), cache)
+    codes = code_reviews(revs)
+    if not codes or "Kind" not in codes[-1].fields:
+        return
+    r, st = chain(root, story, "code", codes, cache)[-1]
+    ctx = _Ctx(root, story, cache)
+    reviewer = r.fields.get("Reviewer", "")
+    problems = list(st["record"]) + ([ctx.author_problem] if ctx.author_problem else [])
+    if (why := _reviewer_problem(root, reviewer, "code", ctx.by_seat, story.id, cache)):
+        problems.append(why)
+    tip = (subject_tip(root, story, cache) if ctx.git else None) or NONE
+    if not _cfg(root, cache).get("reviewer_runs"):
+        bound = "off"
+    else:
+        bound = "no" if _run_problem(root, reviewer, story, "code", r.fields.get("Request", ""), cache) else "yes"
+    tail = f" review={r.id} reviewer={_word(reviewer)} commit={tip}"
+    memory.log_event(root, release.STAGE, AGENT, story.id, "fail" if problems else "info",
+                     note=f"{INDEPENDENT_NOTE}{'no' if problems else 'yes'}{tail}")
+    memory.log_event(root, release.STAGE, AGENT, story.id, "fail" if bound == "no" else "info",
+                     note=f"{BOUND_NOTE}{bound}{tail}")
+
+
 # ---------- the commands ----------
 
 def request(root: Path, aid: str, kind: str, by: str) -> dict:
@@ -769,10 +816,15 @@ def record(root: Path, title: str, *, kind: str = "code", story: str | None = No
     rid = _open_request(root, subj, kind, snap)
     ctx = _Ctx(root, subj, cache)
     problems = [ctx.author_problem] if kind == "code" and ctx.author_problem else []
+    run_state = "unchecked"                  # not asked when the seat check already refused
     if (why := _reviewer_problem(root, reviewer, kind, ctx.by_seat, subj.id, cache)):
         problems.append(why)
     elif (why := _run_problem(root, reviewer, subj, kind, rid, cache)):
         problems.append(why)
+        run_state = "refused"
+    else:
+        run_state = "ok" if _cfg(root, cache).get("reviewer_runs") else "off"
+    seat_refused = len(problems) - (run_state == "refused")       # the author's seats unknown, or the reviewer's
     if author is not None:
         seat_key = _seats()[1]
         if seat_key(_seat_table(root, cache), author)[len("seat:"):] not in ctx.by_seat:
@@ -784,7 +836,11 @@ def record(root: Path, title: str, *, kind: str = "code", story: str | None = No
     if (lower := _lowered(root, subj, kind, rows, cache)):
         problems.append("a carried finding keeps its severity (write it at that severity or higher): " + "; ".join(lower))
     if problems:
-        raise SystemExit("refused: " + "; ".join(problems))
+        # IG2 (V3, V5): the refusal goes on record before the exit, as `review refused ...`
+        memory.refuse(root, _request_stage(root, subj, kind), subj.id,
+                      f"{REFUSED_NOTE}kind={kind} reviewer={_word(reviewer)} independence={'refused' if seat_refused else 'ok'} "
+                      f"run={run_state} other={len(problems) - seat_refused - (run_state == 'refused')}",
+                      "refused: " + "; ".join(problems))
     seats = ", ".join(sorted(ctx.by_seat)) or NONE
     fields = {"Author": seats, "Reviewer": reviewer, "Verdict": "fail" if verdict == "fail" else "pass"}
     if story:

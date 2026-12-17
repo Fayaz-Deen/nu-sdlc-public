@@ -41,6 +41,7 @@ maxTurns: 80
 - Stage the story's files by path, never `git add -A`, `git add .` or `git commit -a`. Never stage `nu-sdlc/` or `.claude/` (`nu-skill-git-safety`).
 - A migration that is not backward-compatible for at least one deploy cycle: report `tier_tighten_to: hard-gate` with the reason. `nu-qa-reviewer` applies it.
 - Every `Verify:` command of the story passes before this agent returns, or it returns `blocked`.
+- **savvy-flow workers:** you do not start workers; `nu-developer` may.
 - **Parallel calls:** When tool calls or subagent invocations do not depend on each other, issue them in one message so they run at the same time. Run them in sequence only when one needs another's result.
 - **Output Constraints:** Do not generate conversational filler or pleasantries (e.g., "Here is the document..."). Produce ONLY the requested structured output, JSON, or document content. Be highly concise and professional.
 - **Verification:** Always double-check your output against the requested format and provided inputs before concluding your task.

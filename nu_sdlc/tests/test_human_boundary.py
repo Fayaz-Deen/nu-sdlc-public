@@ -43,6 +43,14 @@ def test_the_enrolled_human_at_a_terminal_can_do_everything(root, story, as_huma
 @pytest.mark.parametrize("action", ["resolve", "mark", "signoff", "pause", "resume", "review-with-signoff"])
 def test_agent_process_is_refused_by_the_code_path(root, story, monkeypatch, action):
     d = decisions.defer(root, story.id, "q", ["a"])          # deferring is the agent's job -- allowed
+    if action != "review-with-signoff":
+        # an agent that clears CLAUDECODE meets the real check, the terminal and the passphrase: a code
+        # path that only reads the variable fails here, not only below (review R6)
+        with pytest.raises(SystemExit, match="human-only"):
+            {"resolve": lambda: decisions.resolve(root, d["id"], "a", by="agent"),
+             "mark": lambda: verify.mark_manual(root, story.id, 1, "agent"),
+             "signoff": lambda: loop.signoff(root, story.id, "agent"),
+             "pause": lambda: loop.pause(root, "agent"), "resume": lambda: loop.resume(root, "agent")}[action]()
     _as_agent(monkeypatch)
     with pytest.raises(SystemExit, match="human-only"):
         if action == "resolve":

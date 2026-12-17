@@ -9,3 +9,4 @@ dist/
 evals/.results/
 nu-sdlc/.ledger/*.lock
 nu-sdlc/.ledger/human-turns
+nu-sdlc/codemap.json

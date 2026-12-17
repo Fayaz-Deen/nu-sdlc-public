@@ -81,8 +81,9 @@ def test_close_needs_the_read_back(repo, epic):
     _yes(repo, epic)
     assert interview.close(repo, epic)["closed"] is True
     events = memory.read_events(repo, stage="01-clarify", artifact_id=epic)
-    assert [e["outcome"] for e in events] == ["info", "ok"]
-    assert "confirmed by Fayaz" in events[0]["note"]
+    assert [e["outcome"] for e in events] == ["info", "info", "ok"]
+    assert events[0]["note"] == "interview close refused reason=unconfirmed open=0"     # R1: the refusal, on record
+    assert "confirmed by Fayaz" in events[1]["note"]
 
 
 def test_confirm_refuses_while_an_area_is_open(repo, epic):
@@ -386,3 +387,14 @@ def test_the_reply_hooks_are_installed():
     assert any(module in h["command"] for g in hooks.HOOKS["UserPromptSubmit"] for h in g["hooks"])
     ask = [g for g in hooks.HOOKS["PostToolUse"] if g.get("matcher") == "AskUserQuestion"]
     assert ask and module in ask[0]["hooks"][0]["command"]
+
+
+def test_a_correction_does_not_free_a_place_under_the_cap(repo, epic):
+    """Attack on the bound (readiness R1): re-asking by replacing answers keeps the interview going for ever.
+    A replaced answer still counts; the 41st row is refused whatever it replaces."""
+    for n in range(interview.CAP - 1):
+        interview.record(repo, epic, "scope", f"question {n}", "yes")
+    interview.record(repo, epic, "scope", "question 0 again", "no", replaces="Q01")
+    with pytest.raises(SystemExit, match="40 answers"):
+        interview.record(repo, epic, "scope", "question 1 again", "no", replaces="Q02")
+    assert len(interview.state(repo, epic)["answers"]) == interview.CAP

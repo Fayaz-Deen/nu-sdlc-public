@@ -213,9 +213,11 @@ def test_the_audit_passes_on_real_authorizations_and_finds_an_edited_ledger(repo
     assert human.audit(repo) == ([], 2)
     p = repo / "nu-sdlc" / ".ledger" / "events.jsonl"
     lines = p.read_text().splitlines(True)
-    assert "auth resume" in lines[3]
-    lines.insert(2, json.dumps({"ts": _ts(), "stage": "11-verification", "agent": "nu-sdlc", "artifact_id": "",
-                                "outcome": "info", "note": "floor ok commit=abc"}) + "\n")   # slipped in before it
+    # lines[0] is the policy baseline `init` logs; each authorization follows its keyed verdict (auth-check)
+    at = next(i for i, ln in enumerate(lines) if "auth resume" in ln)
+    assert "auth-check ok action=resume" in lines[at - 1] and "auth pause" in lines[at - 3]
+    lines.insert(at - 2, json.dumps({"ts": _ts(), "stage": "11-verification", "agent": "nu-sdlc", "artifact_id": "",
+                                     "outcome": "info", "note": "floor ok commit=abc"}) + "\n")   # slipped in before it
     p.write_text("".join(lines))
     failures, _ = human.audit(repo)
     auth = [f for f in failures if "authorization" in f]
@@ -447,3 +449,65 @@ def test_no_terminal_refuses_at_once_in_a_real_process(repo, as_human):
     assert done.returncode != 0 and "no terminal" in done.stderr
     assert time.monotonic() - t < 30
     assert _auth_events(repo) == []
+
+
+# ---------- human_record: every human-only effect, and only at its own stage (mutation testing, G16) ----------
+
+_SHA = "a" * 64
+_HUMAN_RECORDS = [   # (stage, outcome, note, aid, (where, action, scope))
+    ("11-verification", "info", "manual AC2 marked by dana auth=0123456789abcdef", "US-X",
+     ("US-X AC2 (manual mark)", "verify-mark", "US-X#AC2")),
+    ("loop", "deferred", "paused: lunch auth=0123456789abcdef", "", ("pause", "pause", "repo")),
+    ("loop", "ok", "resumed auth=0123456789abcdef", "", ("resume", "resume", "repo")),
+    ("loop", "info", "abandoned (was Ready) by dana", "US-X", ("US-X (Abandoned)", "abandon", "US-X")),
+    ("profile", "info", "profile set commands.test policy=a:0123abcd auth=0123456789abcdef", "",
+     ("profile set commands.test", "profile-set", "commands.test")),
+    ("12-release", "info", "pull request push and open feature/x", "US-X", ("US-X (pull request)", "pr-open", "US-X")),
+    ("12-release", "info", "release recorded v1 commit=abc", "", ("release v1", "release-record", "v1@abc")),
+    ("12-release", "info", "release rolled back v1 commit=abc", "", ("rollback v1", "release-rollback", "v1@abc")),
+    ("quick", "info", "fit fits: all lines hold auth=0123456789abcdef", "EP-X",
+     ("EP-X (fits after a does-not-fit)", "fit", "EP-X")),
+    ("readiness", "info", f"readiness approve governance={_SHA}", "",
+     (f"readiness approve governance={_SHA}", "readiness-approve", f"governance={_SHA}")),
+    ("human", "info", "install --mcp auth=0123456789abcdef", "", ("install --mcp", "install", "--mcp")),
+    ("human", "info", "enroll eve fp=0123456789abcdef by=dana", "", ("enroll eve", "enroll", "eve")),
+]
+
+
+@pytest.mark.parametrize("stage,outcome,note,aid,want", _HUMAN_RECORDS)
+def test_each_human_only_effect_is_read_as_one_and_only_at_its_own_stage(stage, outcome, note, aid, want):
+    assert human.human_record(stage, outcome, note, aid) == want
+    assert human.human_record("notes", outcome, note, aid) is None          # the same words at another stage
+
+
+def test_profile_accept_and_restamp_are_human_records_and_the_outcome_matters():
+    import hashlib
+    rec = human.human_record("profile", "info", "profile accept policy=a:0123abcd", "")
+    sha = hashlib.sha256(b"a:0123abcd").hexdigest()[:16]
+    assert rec == (f"profile accept sha={sha}", "profile-accept", f"config sha={sha}")
+    assert human.human_record("notes", "info", "profile accept policy=a:0123abcd", "") is None
+    rv = "RV-0123456789AB"
+    assert human.human_record("any", "info", f"review restamped {rv} sha256={_SHA} by=dana", "")[1:] == (
+        "review-restamp", f"{rv}@{_SHA}")
+    assert human.human_record("any", "info", f"review withdrawn {rv} by=dana", "")[2] == f"{rv}@withdrawn"
+    assert human.human_record("loop", "ok", "paused: lunch", "") is None          # a pause is `deferred`
+    assert human.human_record("loop", "deferred", "resumed", "") is None          # a resume is `ok`
+    assert human.human_record("human", "info", "enroll eve fp=0123456789abcdef", "") is None   # a first enrollment
+
+
+def test_only_the_clis_own_authorization_events_count_and_the_first_enrollment_is_the_first():
+    """`human._auth_events`: an `auth` note under another agent or stage is no authorization; a nonce
+    seen twice is a duplicate; the first enrollment's time is the first one, not the last."""
+    note = ("auth resume scope=repo by=nu nonce=0123456789abcdef "
+            "prefix=" + "0" * 64 + " mac=" + "1" * 64)
+    ev = lambda agent, stage, n, ts: {"agent": agent, "stage": stage, "note": n, "ts": ts}  # noqa: E731
+    enroll = "enroll nu fp=0123456789abcdef"
+    events = [ev("nu-developer", human.STAGE, note, "t0"), ev(human.AGENT, "loop", note, "t0"),
+              ev(human.AGENT, human.STAGE, enroll, "t1"), ev(human.AGENT, human.STAGE, enroll, "t2")]
+    auths, dupes, first = human._auth_events(events)
+    assert human._AUTH_NOTE.match(note)                  # the note is a well-formed authorization
+    assert auths == {} and dupes == []
+    assert first == "t1"
+
+    auths, dupes, _ = human._auth_events(events + [ev(human.AGENT, human.STAGE, note, "t3")] * 2)
+    assert list(auths) == ["0123456789abcdef"] and dupes == ["0123456789abcdef"]

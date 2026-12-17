@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import secrets
 import sys
 from pathlib import Path
 
-from . import (adopt, artifacts, branch, claims, dashboard, decisions, export, floor, gate, hooks, human, index, install, interview, loop,
-               memory, paths, pr, profile, release, reviews, scan, stale, stages, status, tier, usage, verify)
+from . import (adopt, approvals, artifacts, backup, branch, claims, codemap, dashboard, decisions, export, floor, gate, hooks, human, index, install, interview, loop,
+               memory, models, paths, pr, profile, projects, release, reviews, scan, service_client, stale, stages, status, tier,
+               supervisor, usage, verify)
 
 
 SUPPORTED_PYTHON = (3, 10)        # pyproject.toml requires-python; CI runs 3.10 and 3.13
@@ -21,12 +23,26 @@ def _p(obj) -> None:
 
 
 def cmd_init(a) -> int:
+    """`_init`, then its U1 verdict (adopt.log_register_verdict): ok, or failed with the reason and the
+    step it stopped at. A run that never wrote config.json has no ledger to take the verdict."""
+    step = ["state"]
+    try:
+        rc = _init(a, step)
+    except (Exception, SystemExit):
+        adopt.log_register_verdict(Path(a.root), "init", step[0], raised=True)
+        raise
+    adopt.log_register_verdict(Path(a.root), "init", step[0], raised=False)
+    return rc
+
+
+def _init(a, step: list[str]) -> int:
     root = Path(a.root)
     sr = artifacts.state_root(root)
     for d in ("epics", "stories", "reviews", ".ledger"):
         (sr / d).mkdir(parents=True, exist_ok=True)
     cfgp = sr / "config.json"
-    if not cfgp.exists():
+    made = not cfgp.exists()
+    if made:
         cfgp.write_text(json.dumps({
             "product": a.product or root.resolve().name,
             "require_ac_verification": True,
@@ -46,14 +62,23 @@ def cmd_init(a) -> int:
             "security_checks": {"from_tier": "async-review", "commands": ["sast", "deps"]},
             "pr_ci": "required",             # pr.py: with pull requests, Done needs the product's CI green on the merged head
         }, indent=2) + "\n")
-    index.write(root)
-    found = [r["key"] for r in profile.detect(root) if r["source"].startswith("detected")]
+    step[0] = "profile"
+    try:
+        index.write(root)
+        found = [r["key"] for r in profile.detect(root) if r["source"].startswith("detected")]
+    finally:
+        # profile.policy_problems: from here the gate holds the file to the policy on record. After `detect`,
+        # so the keys it filled are on record too: a clone with another git remote detects other values
+        if made:
+            memory.log_event(root, "profile", floor.AGENT, "", "info",
+                             note=profile.baseline_note(json.loads(cfgp.read_text(encoding="utf-8"))))
     print(f"profile: {len(found)} key(s) detected ({', '.join(found) or 'none'}); see `nu-sdlc profile show`")
     if (said := human.offer_enrollment(root)):      # before the install: an install from --assets needs the human
         print(said)
     print(f"initialised {sr}")
+    step[0] = "install"
     if not a.no_install:
-        _p(install.install(root, a.assets, with_hooks=not a.no_hooks))
+        _p(install.install(root, a.assets, with_hooks=not a.no_hooks, with_agents_md=a.agents_md))
     elif not a.no_hooks:
         path, changed = hooks.install(root)
         print(f"{'installed' if changed else 'hooks already present in'} {path}")
@@ -69,6 +94,9 @@ def cmd_profile(a) -> int:
     root = Path(a.root)
     if a.sub == "set":
         _p(profile.set_key(root, a.key, a.value, by=a.by))
+        return 0
+    if a.sub == "accept":
+        _p(profile.accept(root, by=a.by))
         return 0
     _print_profile(profile.detect(root) if a.sub == "detect" else profile.show(root))
     return 0
@@ -139,6 +167,8 @@ def cmd_new(a) -> int:
         verifies = a.verify or []
         acs = [(t, verifies[i] if i < len(verifies) else None) for i, t in enumerate(a.ac or [])]
     art = artifacts.new_artifact(Path(a.root), a.kind, a.title, fields=fields, acs=acs, body=a.body or "")
+    if a.kind == "story":
+        gate.record_created(Path(a.root), art)
     index.write(Path(a.root))
     _p({"id": art.id, "path": str(art.path)})
     return 0
@@ -199,13 +229,22 @@ def _status(root: Path) -> int:
     if (old := human.legacy(root)):
         print(f"info: {len(old)} human-only record(s) from before the first enrollment cite no authorization "
               f"(not a gate failure): {', '.join(old[:5])}{' ...' if len(old) > 5 else ''}")
+    # a status the file holds but `transition` never recorded (audit G7): marked here, not only at the gate
+    moves = status.recorded_moves(root) if artifacts.load_config(root).get("transition_records") else None
+    forged = {s.id: p for s in stories if moves is not None and (p := status.record_problem(s, moves.get(s.id, [])))}
+    if forged:
+        print(f"warning: {len(forged)} story(ies) show a status the ledger does not hold (marked `?` below); "
+              "`nu-sdlc gate` fails until each is put right:")
+        for p in forged.values():
+            print(f"  {p}")
     for e in artifacts.load_all(root, "epic"):
         print(f"  {e.id}  {status.completion(root, e.id, paths_cache=shared):<18} {e.title}")
     by_story = status.reviews_by_story(root)
     for s in stories:
         v = sum(1 for ac in s.acs if ac.passed)
         found = len(reviews.open_findings(root, s, by_story.get(s.id, []), shared)) if s.status not in artifacts.CLOSED else 0
-        print(f"  {s.id}  {s.status:<12} {s.tier or '-':<13} ACs {v}/{len(s.acs)}"
+        shown = s.status + ("?" if s.id in forged else "")
+        print(f"  {s.id}  {shown:<12} {s.tier or '-':<13} ACs {v}/{len(s.acs)}"
               + (f"  open findings {found}" if found else "") + f"  {s.title}")
     for r in loop.stale_runs(root):
         print(f"  stale run: {r['story']}  {r['stage']} by {r['agent']} started {r['age_minutes']} min ago, nothing after")
@@ -278,6 +317,12 @@ def cmd_release(a) -> int:
             _p(release.lifecycle(Path(a.root)))
     elif a.sub == "rollback":
         _p(release.rollback(Path(a.root), a.tag, by=a.by))
+    elif a.sub == "smoke":
+        out = release.smoke(Path(a.root), a.tag, a.env)
+        _p(out)
+        return 0 if out["result"] == "ok" else 1
+    elif a.sub == "sbom":
+        _p(release.sbom(Path(a.root), a.tag))
     else:
         _p(release.record(Path(a.root), a.tag, by=a.by))
     return 0
@@ -364,6 +409,11 @@ def cmd_gate(a) -> int:
     if a.check and not (a.release and a.story):
         raise SystemExit("--check reads the recorded release result of one story: `gate --release --story <US-id> --check`")
     errs, others = gate.check(Path(a.root), release=a.release, story=a.story, check_only=a.check)
+    if not a.story and not a.check:
+        gate.record_result(Path(a.root), release=a.release, errs=errs)     # IG1: evidence, on a change only
+        gate.record_policy(Path(a.root))                                     # S7: evidence, on a change only
+        if a.release:
+            release.record_sbom_checks(Path(a.root))     # S6: a verdict per recorded release, on a change only
     for e in errs:
         print(f"  [FAIL] {e}")
     if others:
@@ -385,8 +435,28 @@ def cmd_adopt(a) -> int:
     return 0
 
 
+def cmd_codemap(a) -> int:
+    root = Path(a.root)
+    if a.sub == "build":
+        data = codemap.write(root)
+        _p({"path": str(codemap.path(root)), "head": data["head"], "files": data["files"],
+            "importing_files": len(data["imports"]), "files_with_tests": len(data["tests"])})
+    else:
+        _p(codemap.impact(root, a.paths))
+    return 0
+
+
+TIER_REFUSED_NOTE = "tier lowering refused "    # A2, IG2: `nu-sdlc tier` refused a looser tier
+
+
 def cmd_tier(a) -> int:
-    s = artifacts.set_tier(Path(a.root), a.id, a.tier)
+    try:
+        s = artifacts.set_tier(Path(a.root), a.id, a.tier)
+    except artifacts.TierLoosened as e:
+        # IG2: the refusal is recorded under the reserved name before the exit; a failed write still exits
+        by = re.sub(r"[\s=]", "_", a.by or "nu-architect")
+        memory.refuse(Path(a.root), a.stage or "05-architecture", a.id,
+                      f"{TIER_REFUSED_NOTE}from={e.current} to={a.tier} by={by}", str(e.code))
     tier.record(Path(a.root), a.id, a.tier)
     index.write(Path(a.root))
     # info: setting a tier is a fact inside a stage, not the end of it; `ok` made a restart skip the rest
@@ -444,24 +514,85 @@ def _refuse_reserved_agent(name: str) -> None:
         raise SystemExit(f"the agent name {floor.AGENT!r} is kept for events the CLI writes itself")
 
 
+def _cli_evidence_notes() -> tuple[str, ...]:
+    """The note prefixes of the level-5 evidence the CLI writes under the reserved name at its own decision
+    points (R4, V2, V3, V5, A1, A2, A3, A4, S4, S7, V4, C1, M4, U1, U2, U4). `log` refuses them under any name, so a copy cannot
+    stand beside them."""
+    return (verify.ACCEPTANCE_NOTE, floor.GUARD_NOTE, floor.TIER_CHECK_NOTE, floor.SECURITY_NOTE, floor.ARCH_NOTE,
+            reviews.REFUSED_NOTE, reviews.INDEPENDENT_NOTE, reviews.BOUND_NOTE, TIER_REFUSED_NOTE, gate.POLICY_NOTE,
+            release.PATHS_NOTE, floor.CHECK_STATES_NOTE.rstrip(), loop.ROUTE_VERDICT_NOTE.rstrip(),
+            models.SUGGEST_NOTE.rstrip(), adopt.REGISTER_VERDICT_NOTE.rstrip(), codemap.INDEX_NOTE.rstrip(),
+            profile.DETECT_VERDICT_NOTE.rstrip(), floor.DETECT_JUDGED_NOTE.rstrip())
+
+
+def cli_evidence_prefixes() -> tuple[str, ...]:
+    """Notes the CLI writes as level-5 evidence at a decision point (docs/audit-100-readiness/
+    level5-contracts.proposed.json). `log` refuses them under any agent name and stage, without a trailing
+    space, so a look-alike is refused too: a contract counts only the reserved name, and a copy under
+    another name must not read as one either."""
+    from . import service                       # here: the service module is large and imports cli lazily
+    return (human.CHECK_NOTE, human.REFUSED_NOTE, service.RAN_NOTE, service.REFUSED_NOTE, release.SBOM_CHECK_NOTE,
+            claims.GRANT_NOTE, claims.REFUSED_NOTE, claims.CONFLICT_NOTE, claims.RELEASED_NOTE,
+            release.RECORD_OK_NOTE, release.RECORD_REFUSED_NOTE,
+            release.ROLLBACK_VERIFIED_NOTE, release.ROLLBACK_UNVERIFIED_NOTE,
+            stages.GRAPH_OK_NOTE, stages.GRAPH_REFUSED_NOTE, stages.GRAPH_REPASS_NOTE,
+            claims.FENCE_OK_NOTE, claims.FENCE_REFUSED_NOTE, claims.FENCE_LEAK_NOTE,
+            claims.MERGE_HELD_NOTE, claims.MERGE_OVERLAP_NOTE, claims.MERGE_RELEASED_NOTE,
+            usage.RUN_USAGE_NOTE, usage.PROVIDER_NOTE, usage.BUDGET_NOTE, loop.NEXT_WORK_NOTE, loop.NEXT_STOP_NOTE, memory.CRASH_NOTE,
+            loop.CONFLICT_ROUTE_NOTE,
+            release.EVALS_OK_NOTE, release.EVALS_FAIL_NOTE, release.EVALS_UNCHECKED_NOTE, release.EVALS_REFUSED_NOTE,
+            release.EVALS_LEGACY_NOTE,
+            stages.TRACE_OK_NOTE, stages.TRACE_BROKEN_NOTE, stages.TRACE_REFUSED_NOTE, artifacts.ISOLATION_NOTE.rstrip(),
+            projects.NOTE.rstrip(), supervisor.STEP_NOTE, supervisor.REFUSED_NOTE.rstrip(), supervisor.LIMIT_NOTE)
+
+
 def cmd_log(a) -> int:
     _refuse_reserved_agent(a.agent)
+    if (a.note or "").startswith(cli_evidence_prefixes()):
+        raise SystemExit("this note reads as evidence the CLI writes itself at a decision point (an authorization "
+                         "check or refusal, a chain verdict, a state-service decision, an SBOM check, a claim, a "
+                         "release record, a graph verdict, a fenced write, a merge lease record, a run's usage verdict, a provider usage check, a budget stop, a `next` decision, a resumed crash, a merge conflict route, an eval result, a document's trace verdict, a cross-project state check, a project registry decision, a supervisor step or usage-limit verdict); nothing was logged")
     if human.human_record(a.stage, a.outcome, a.note or "", a.artifact_id):
         raise SystemExit("this note reads as a human-only record; the command that does it writes it "
                          "(a human runs it at a terminal) - log a plain note instead")
+    if (a.note or "").startswith("policy baseline"):
+        raise SystemExit("a policy baseline is written by `nu-sdlc init` only, when it makes config.json; nothing was logged")
+    if (a.note or "").startswith("profile detect"):
+        raise SystemExit("a detect record is written by `nu-sdlc profile detect` only, when it fills a key; nothing was logged")
+    from . import tier as _tier
+    if _tier._TIER_NOTE.match(a.note or ""):
+        raise SystemExit("a tier record is written by `nu-sdlc tier`, `new story` and the verify floor only (the gate "
+                         "reads it as the story's tier floor); nothing was logged")
+    if (a.note or "").startswith(_cli_evidence_notes()):
+        raise SystemExit("this note reads as a record the CLI writes at its own check (an acceptance check, the "
+                         "test guard, a tier check, the security checks, an architecture rules check, a review or tier "
+                         "refusal, a release review check, a release path check, a check-state record, a route verdict, "
+                         "an init or adopt register verdict, a policy check, a model suggestion verdict, a codebase index "
+                         "freshness verdict, a profile detect verdict or its judgement); the command "
+                         "that checks writes it - nothing was logged")
+    # IG5: the interview's and the usage commands' own records cannot be hand-logged under any name
+    if a.stage == usage.STAGE:
+        raise SystemExit("the usage stage is written by `nu-sdlc usage record` (an agent's report) and "
+                         "`usage record-run` (the supervisor's) only; nothing was logged")
+    if (problem := interview.note_problem(a.note or "")):
+        raise SystemExit(problem)
     if (problem := loop.log_stage_problem(Path(a.root), a.stage)
             or loop.release_log_problem(Path(a.root), a.stage, a.artifact_id, a.outcome)):
         raise SystemExit(problem)
     if (problem := interview.log_problem(Path(a.root), a.stage, a.artifact_id, a.outcome)):
         raise SystemExit(problem)
     if (problem := _stage_contract_problem(Path(a.root), a)):
+        stages.log_trace_refused(Path(a.root), a.stage, a.artifact_id, a.outcome, a.note or "")   # R2, bounded
         raise SystemExit(problem)
     if a.claimant:
         if not a.artifact_id:
             raise SystemExit("--claimant needs the story the event is about")
         if (problem := claims.heartbeat(Path(a.root), a.artifact_id, a.claimant)):
-            raise SystemExit(problem)
+            claims.fence_refused(Path(a.root), a.artifact_id, a.claimant, problem)     # E5: the late write, on record
+    stages.log_trace_verdict(Path(a.root), a.stage, a.artifact_id, a.outcome, a.note or "")   # R2: before the advance
     event = memory.log_event(Path(a.root), a.stage, a.agent, a.artifact_id, a.outcome, note=a.note or "")
+    if a.claimant:
+        claims.fence_allowed(Path(a.root), a.artifact_id, a.claimant)
     if a.artifact_id and a.outcome in ("started", "deferred", "info"):     # the run is alive: renew its claim
         claims.renew(Path(a.root), a.artifact_id)
     if (d := stages.after_observe(Path(a.root), a.stage, a.artifact_id, a.note or "")):
@@ -476,6 +607,7 @@ def _stage_contract_problem(root: Path, a) -> str | None:
         return stages.skip_problem(root, a.stage, a.artifact_id, a.note or "")
     return (stages.observe_problem(a.stage, a.outcome, a.note or "")
             or stages.evidence_problem(root, a.stage, a.outcome, a.note or "")
+            or stages.trace_problem(root, a.stage, a.artifact_id, a.outcome)
             or stages.plan_gate_problem(root, a.stage, a.artifact_id, a.outcome)
             or stages.tickets_problem(root, a.stage, a.artifact_id, a.outcome))
 
@@ -503,11 +635,16 @@ def cmd_install(a) -> int:
         raise SystemExit("--mcp writes a product repo's .mcp.json; run `nu-sdlc install --mcp` in that repo, without --user")
     if a.user and a.progress:
         raise SystemExit("--progress writes a product repo's .claude/settings.json; run `nu-sdlc install --progress` in that repo, without --user")
+    if a.user and a.flow:
+        raise SystemExit("--flow writes a product repo's .claude/settings.json; run `nu-sdlc install --flow` in that repo, without --user")
     if a.user:
         _p(install.install_user(a.assets, with_hooks=a.hooks, root=Path(a.root), by=a.by))
         return 0
+    if a.remove_agents_md:
+        _p({"agents_md": install.remove_agents_md(Path(a.root))})
+        return 0
     _p(install.install(Path(a.root), a.assets, with_hooks=not a.no_hooks, with_mcp=a.mcp, with_progress=a.progress,
-                       by=a.by))
+                       with_flow=a.flow, by=a.by, with_agents_md=a.agents_md))
     return 0
 
 
@@ -516,12 +653,43 @@ def cmd_human(a) -> int:
     if a.sub == "enroll":
         _p(human.enroll(root, a.name, by=a.by))
         return 0
+    if a.sub == "keychain":
+        _p(human.keychain_enable(a.name) if a.kc == "enable" else human.keychain_disable(a.name))
+        return 0
     failures, checked = human.audit(root, a.name)
     for f in failures:
         print(f"  [FAIL] {f}")
     print(f"human audit: {'PASS' if not failures else 'FAIL'} ({checked} authorization(s) checked, "
           f"{len(failures)} failure(s))")
     return 1 if failures else 0
+
+
+def cmd_readiness(a) -> int:
+    """`readiness approve`: the human approves the readiness matrix's governance digest, or with
+    `--anchor` a level-5 evidence anchor line, through `human.authorize` (approvals.py)."""
+    import importlib.util
+    root = Path(a.root)
+    if a.anchor:
+        line = json.loads(Path(a.anchor).read_text(encoding="utf-8"))
+        if not isinstance(line, dict) or not isinstance(line.get("snapshot_sha256"), str):
+            raise SystemExit(f"{a.anchor} is not an evidence anchor line (a JSON object with snapshot_sha256)")
+        line.pop("auth", None)
+        detail = (f"level-5 evidence anchor for snapshot {line['snapshot_sha256']}\n"
+                  f"validated criteria: {', '.join(sorted(line.get('validation') or {})) or 'none'}")
+        _p(approvals.approve(root, "evidence", approvals.anchor_sha(line), a.by, detail=detail, anchor=line))
+        return 0
+    script, mp = root / "scripts" / "readiness_v2.py", root / "docs" / "platform" / "readiness.json"
+    if not (script.is_file() and mp.is_file()):
+        raise SystemExit(f"no readiness matrix under {root.resolve()}; `readiness approve` runs in the nu-sdlc checkout")
+    spec = importlib.util.spec_from_file_location("readiness_v2", script)
+    v2 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(v2)
+    matrix = json.loads(mp.read_text(encoding="utf-8"))
+    digest, q = v2.governance_digest(matrix, root), matrix.get("qualification", {})
+    detail = (f"readiness matrix v{matrix.get('version')}, qualification {q.get('version')} ({q.get('status')})\n"
+              f"governance digest {digest}")
+    _p(approvals.approve(root, "governance", digest, a.by, detail=detail))
+    return 0
 
 
 def no_human_yet(root: Path) -> dict | None:
@@ -535,15 +703,18 @@ def no_human_yet(root: Path) -> dict | None:
 
 
 def cmd_next(a) -> int:
+    claimant = a.claimant or None if a.parallel is not None else None     # only `--parallel` claims
     if (waiting := no_human_yet(Path(a.root))) is not None:
+        loop.log_next_decision(Path(a.root), loop.EXIT_AWAITING_HUMAN, waiting, claimant, reason="no-human")
         _p(waiting)
-        return 3
+        return loop.EXIT_AWAITING_HUMAN
     if a.parallel is None:
         rc, out = loop.next_story(Path(a.root))
     else:
         if not a.claimant:
             raise SystemExit("next --parallel needs --claimant <name>")
         rc, out = loop.next_stories(Path(a.root), a.parallel, a.claimant)
+    loop.log_next_decision(Path(a.root), rc, out, claimant)           # E1: the decision, on record
     _p(out)
     return rc
 
@@ -568,10 +739,11 @@ def cmd_graph(a) -> int:
                          seats=loop.load_seats(root))
     if a.previous:
         out["replan"] = graph.replan(graph.load(Path(a.previous)), plan)
-    if a.epic and out["ok"]:
+    if a.epic:
         artifacts.find(root, a.epic)                       # an unknown id is refused before anything is written
-        memory.log_event(root, "loop", floor.AGENT, a.epic, "info",
-                         note=f"graph validated sha256={out['sha256']} tasks={len(plan['tasks'])} min_tier={out['min_tier']}")
+        # R3: the verdict on record, a refusal too (without --epic the check is a dry run and writes nothing)
+        stages.log_graph_verdict(root, a.epic, out, stages.graph_tasks(plan),
+                                 artifacts.load_config(root)["sensitive_paths"], loop.load_seats(root))
     _p(out)
     return 0 if out["ok"] else 1
 
@@ -594,15 +766,40 @@ def cmd_release_claim(a) -> int:
     return 0
 
 
+def cmd_projects(a) -> int:
+    if a.sub == "add":
+        _p(projects.add(Path(a.root), a.name))
+    elif a.sub == "remove":
+        _p(projects.remove(a.name))
+    else:
+        _p(projects.listing())
+    return 0
+
+
+def cmd_supervisor(a) -> int:
+    _p(supervisor.record(Path(a.root), Path(a.file)))
+    return 0
+
+
 def cmd_usage(a) -> int:
     if a.sub == "record":
         _refuse_reserved_agent(a.agent)
+        if a.source == "provider":
+            raise SystemExit("--source provider is written only by `usage record-run` from a supervisor session log; "
+                             "a reported number is --source agent or estimate. Nothing was recorded")
         _p(usage.record(Path(a.root), a.story, a.agent, model=a.model, provider=a.provider,
                         tokens_in=a.tokens_in, tokens_out=a.tokens_out, tokens_cached=a.tokens_cached,
                         usd=a.usd, duration_sec=a.duration_sec, source=a.source))
     elif a.sub == "record-run":
         _refuse_reserved_agent(a.agent)
         _p(usage.record_run(Path(a.root), Path(a.log), a.story, a.agent))
+    elif a.sub == "suggest-models":
+        card = usage.scorecard(Path(a.root))
+        out = models.suggest(artifacts.load_config(Path(a.root)), card)
+        models.log_suggestion(Path(a.root), out, card)      # M4: the verdict, best effort; it never changes `out`
+        _p(out)
+    elif a.sub == "scorecard":
+        _p(usage.scorecard(Path(a.root)))
     else:
         _p(usage.summary(Path(a.root)))
     return 0
@@ -672,6 +869,35 @@ def cmd_feedback(a) -> int:
     return 0
 
 
+def cmd_backup(a) -> int:
+    """create: a timestamped copy of the state folder with a manifest; verify: re-check one (both reads
+    of the state; a restore is a human's manual procedure, docs/platform/BACKUP-AND-RECOVERY.md)."""
+    if a.sub == "create":
+        m = backup.create(Path(a.root), Path(a.dest))
+        led = m["ledger"]
+        print(f"backup: {m['path']}")
+        print(f"  {len(m['files'])} file(s); ledger {led['lines']} line(s), chain head {led['head']}")
+        print("  record the head somewhere else (a ticket, a note) to check this backup later with --expect-head")
+        for rel in m["skipped"]:
+            print(f"  [WARN] not copied (not a regular file): {rel}")
+        for e in led["problems"]:
+            print(f"  [WARN] the live ledger's chain is already broken: {e}")
+        return 0
+    r = backup.verify(Path(a.archive), Path(a.root), a.expect_head)
+    if a.json:
+        _p(r)
+    else:
+        for e in r["problems"]:
+            print(f"  [FAIL] {e}")
+        if "ledger" in r:
+            print(f"  ledger: {r['ledger']['lines']} line(s), chain head {r['ledger']['head']}")
+        if (cur := r.get("current")):
+            print(f"  against this repository: {cur['relation']} -- {cur['meaning']}")
+            print(f"  this machine's audit checkpoint: {cur['checkpoint']}")
+        print(f"backup verify: {'PASS' if r['ok'] else 'FAIL'} ({len(r['problems'])} problem(s))")
+    return 0 if r["ok"] else 1
+
+
 def cmd_stale(a) -> int:
     found = stale.findings(Path(a.root), a.epic)
     for f in found:
@@ -721,11 +947,14 @@ def cmd_doctor(a) -> int:
     settings = root / hooks.SETTINGS_REL
     try:
         groups = json.loads(settings.read_text(encoding="utf-8")).get("hooks", {}).get("PreToolUse", [])
-        has_guard = any(h.get("command") == hooks._PRE_TOOL_USE_CMD for g in groups for h in g.get("hooks", []))
+        cmds = {h.get("command") for g in groups for h in g.get("hooks", [])}
     except (OSError, ValueError, AttributeError):
-        has_guard = False
+        cmds = set()
+    has_guard = hooks._PRE_TOOL_USE_CMD in cmds
+    old_guard = not has_guard and bool(cmds & set(hooks._OLD_PRE_TOOL_USE_CMDS))
     rows.append(("ok" if has_guard else "fail", f"guard hook in {hooks.SETTINGS_REL}: "
-                 + ("installed" if has_guard else "missing; run `nu-sdlc hooks install`")))
+                 + ("installed" if has_guard else "an earlier version; run `nu-sdlc hooks install`" if old_guard
+                    else "missing; run `nu-sdlc hooks install`")))
     try:
         store_names = sorted(n for n, v in human._store().items() if human._record(v))
         rows.append(("ok", f"human store {human.store_path()}: readable, {len(store_names)} human(s)"))
@@ -797,6 +1026,7 @@ def build() -> argparse.ArgumentParser:
     p.add_argument("--product"); p.add_argument("--assets", help="path to the nu-sdlc checkout (default: the one nu_sdlc was imported from)")
     p.add_argument("--no-hooks", action="store_true", help="skip .claude/settings.json hooks")
     p.add_argument("--no-install", action="store_true", help="skip installing agents/skills/registry")
+    p.add_argument("--agents-md", action="store_true", help="also add the managed nu-sdlc block to AGENTS.md for Codex, Hermes, Cursor and other agents (commit it before review/floor)")
     p.set_defaults(f=cmd_init)
 
     p = sp.add_parser("new", help="create an epic, story or review (ids are allocated here, never by hand)")
@@ -844,14 +1074,22 @@ def build() -> argparse.ArgumentParser:
     x.add_argument("--tag", required=True); x.add_argument("--by", help=_BY)
     x = q.add_parser("rollback", help="[human] record that a recorded release was rolled back")
     x.add_argument("--tag", required=True); x.add_argument("--by", help=_BY)
+    x = q.add_parser("smoke", help="run the profile's release.smoke against an environment after a human deployed "
+                     "a recorded release; logs the result (exit 1 when it fails)")
+    x.add_argument("--tag", required=True); x.add_argument("--env", required=True)
+    x = q.add_parser("sbom", help="run the profile's release.sbom for a recorded release; keeps the CycloneDX or "
+                     "SPDX JSON it prints and logs its sha256 with the tag and commit")
+    x.add_argument("--tag", required=True)
     q.add_parser("state", help="the release lifecycle of the base tip (a read): RELEASE_NOT_READY, RELEASE_READY, "
                                "RELEASE_IN_PROGRESS, RELEASED, RELEASE_FAILED or ROLLED_BACK")
     p.set_defaults(f=cmd_release)
 
-    p = sp.add_parser("profile", help="the repo profile: detect / show; set is [human]")
+    p = sp.add_parser("profile", help="the repo profile: detect / show; set and accept are [human]")
     q = p.add_subparsers(dest="sub", required=True)
     q.add_parser("detect"); q.add_parser("show")
     x = q.add_parser("set"); x.add_argument("key", choices=list(profile.KEYS)); x.add_argument("value")
+    x.add_argument("--by", help=_BY)
+    x = q.add_parser("accept", help="[human] accept config.json as it is now, after a hand edit (the gate holds it to the policy on record)")
     x.add_argument("--by", help=_BY)
     p.set_defaults(f=cmd_profile)
 
@@ -919,6 +1157,12 @@ def build() -> argparse.ArgumentParser:
 
     p = sp.add_parser("adopt", help="Stage 00: inventory an existing codebase into baseline.json, open the adoption epic, create in-flight stories")
     p.add_argument("--product"); p.set_defaults(f=cmd_adopt)
+    p = sp.add_parser("codemap", help="the codebase index: imports, dependents and tests per file (codemap.py)")
+    q = p.add_subparsers(dest="sub", required=True)
+    q.add_parser("build", help="build nu-sdlc/codemap.json for the current HEAD")
+    x = q.add_parser("impact", help="a Blast-Radius suggestion: the paths, their dependents and the tests of both")
+    x.add_argument("paths", nargs="+")
+    p.set_defaults(f=cmd_codemap)
     p = sp.add_parser("tier", help="set a story's tier (Architect/QA seat); refuses to loosen")
     p.add_argument("id"); p.add_argument("tier", choices=list(artifacts.TIERS)); p.add_argument("--stage"); p.add_argument("--by")
     p.set_defaults(f=cmd_tier)
@@ -955,6 +1199,17 @@ def build() -> argparse.ArgumentParser:
     p.add_argument("--format", choices=("csv", "json"), default="csv")
     p.add_argument("--out", default=None, help="a file to write (default: standard output)")
     p.set_defaults(f=cmd_export)
+    p = sp.add_parser("backup", help="create: a timestamped, hashed copy of the state folder and ledger; verify: "
+                                     "re-check a backup (both reads of the state; restore is a human's procedure)")
+    q = p.add_subparsers(dest="sub", required=True)
+    x = q.add_parser("create", help="copy nu-sdlc/ into a new nu-sdlc-backup-<time>/ under DEST, with MANIFEST.json")
+    x.add_argument("dest", help="a folder outside the state folder (better: outside the repository and machine)")
+    x = q.add_parser("verify", help="every file against the manifest, the copied ledger's hash chain, and how it "
+                                    "stands to this repository's live ledger; exit 1 on a problem")
+    x.add_argument("archive", help="a nu-sdlc-backup-<time>/ folder")
+    x.add_argument("--expect-head", help="the chain head recorded elsewhere when the backup was taken")
+    x.add_argument("--json", action="store_true")
+    p.set_defaults(f=cmd_backup)
     p = sp.add_parser("stale", help="planning documents changed after a later stage used them (a read; exit 1 when any)")
     p.add_argument("epic", nargs="?", default=None)
     p.set_defaults(f=cmd_stale)
@@ -980,7 +1235,10 @@ def build() -> argparse.ArgumentParser:
     p.add_argument("--hooks", action="store_true", help="with --user: also install the hooks user-wide (they then guard every repo)")
     p.add_argument("--mcp", action="store_true", help="also merge the MCP servers of mcp/*.json (Stitch) into .mcp.json; off by default, they send prompts to an outside service")
     p.add_argument("--progress", action="store_true", help="also enable the third-party savvy-progress plugin in .claude/settings.json, pinned to a reviewed commit; off by default")
-    p.add_argument("--by", help=f"with --assets, --mcp, --user or --progress, which are [human]: {_BY}")
+    p.add_argument("--flow", action="store_true", help="also enable the third-party savvy-flow plugin (tiered implementation workers, never reviewers) in .claude/settings.json, pinned to the same reviewed commit; off by default")
+    p.add_argument("--by", help=f"with --assets, --mcp, --user, --progress or --flow, which are [human]: {_BY}")
+    p.add_argument("--agents-md", action="store_true", help="also add or refresh the managed nu-sdlc block in AGENTS.md, which Codex, Hermes, Cursor and other agents read (commit it before review/floor)")
+    p.add_argument("--remove-agents-md", action="store_true", help="remove the managed nu-sdlc block from AGENTS.md, keeping the rest of the file; changes nothing else")
     p.set_defaults(f=cmd_install)
 
     p = sp.add_parser("human", help="[human] enroll a human for the human-only actions, or audit the authorizations")
@@ -989,7 +1247,18 @@ def build() -> argparse.ArgumentParser:
     x.add_argument("--name", required=True); x.add_argument("--by", help=_BY)
     x = q.add_parser("audit", help="recompute the check value of every authorization (needs the passphrase); exit 1 on a failure")
     x.add_argument("--name", help="one human (default: every enrolled human)")
+    x = q.add_parser("keychain", help="macOS: keep the passphrase in the login keychain, read behind Touch ID")
+    k = x.add_subparsers(dest="kc", required=True)
+    k.add_parser("enable", help="type the passphrase once; later actions ask for Touch ID").add_argument("--name", required=True)
+    k.add_parser("disable", help="remove the keychain item; the passphrase is typed again").add_argument("--name", required=True)
     p.set_defaults(f=cmd_human)
+
+    p = sp.add_parser("readiness", help="[human] approve the readiness matrix (governance digest) or a level-5 evidence anchor")
+    q = p.add_subparsers(dest="sub", required=True)
+    x = q.add_parser("approve", help="authorize with the passphrase or Touch ID; only the latest governance approval counts")
+    x.add_argument("--by", help=_BY)
+    x.add_argument("--anchor", metavar="FILE", help="a level-5 evidence anchor line (JSON) to approve and append")
+    p.set_defaults(f=cmd_readiness)
 
     p = sp.add_parser("next", help="next story to work, or why to stop (exit 0 work, 3 awaiting human or session limit, 4 all done, 5 paused, 6 all claimed)")
     p.add_argument("--parallel", type=int, default=None, metavar="N", help="return up to N stories and claim each with a lease")
@@ -1013,6 +1282,19 @@ def build() -> argparse.ArgumentParser:
     ml = p.add_subparsers(dest="merge_lock_cmd", required=True)
     q = ml.add_parser("acquire", help="take or renew the merge lock"); q.add_argument("--by", required=True); q.set_defaults(f=cmd_merge_lock_acquire)
     q = ml.add_parser("release", help="free the merge lock"); q.add_argument("--by", required=True); q.set_defaults(f=cmd_merge_lock_release)
+    p = sp.add_parser("projects", help="the machine-wide list of repositories nu-sdlc manages (names and paths; "
+                                       "each keeps its own state)")
+    q = p.add_subparsers(dest="sub", required=True)
+    x = q.add_parser("add", help="register the repository at --root"); x.add_argument("--name")
+    x = q.add_parser("remove", help="take a project off the list (its state is untouched)"); x.add_argument("name")
+    q.add_parser("list", help="every project: there, replaced (another project at its path) or missing, with story counts")
+    p.set_defaults(f=cmd_projects)
+    p = sp.add_parser("supervisor", help="the supervisor's own decisions as ledger verdicts (scripts/run.sh)")
+    q = p.add_subparsers(dest="sub", required=True)
+    x = q.add_parser("record", help="judge one decision file the supervisor wrote in its own folder and record the "
+                                    "verdict under the reserved name; the file is removed")
+    x.add_argument("file")
+    p.set_defaults(f=cmd_supervisor)
     p = sp.add_parser("usage", help="model tokens and cost per run, as reported, and the budget (usage.py)")
     q = p.add_subparsers(dest="sub", required=True)
     x = q.add_parser("record", help="record one agent run's model usage; an absent number is unknown, not zero")
@@ -1021,12 +1303,15 @@ def build() -> argparse.ArgumentParser:
     x.add_argument("--tokens-in"); x.add_argument("--tokens-out"); x.add_argument("--tokens-cached")
     x.add_argument("--usd", help="the run's cost in US dollars, when the provider reports one")
     x.add_argument("--duration-sec")
-    x.add_argument("--source", default="agent", help="provider | agent | estimate: where the numbers came from")
+    x.add_argument("--source", default="agent", help="agent | estimate: where the numbers came from (provider is record-run's alone)")
     x = q.add_parser("record-run", help="the supervisor's record of one session: the usage in the session's own "
                                         "json/stream-json result line, source provider; no result line records nothing")
     x.add_argument("log", help="the session's saved output"); x.add_argument("--story", default="")
     x.add_argument("--agent", default="nu-sdlc-supervisor")
     q.add_parser("show", help="totals by agent, model and story, the spend, the limits and the cost per Done story")
+    q.add_parser("suggest-models", help="advisory: a model per class (light, standard, strong) from the scorecard, "
+                                        "and the `profile set` commands a human runs to apply it; writes nothing")
+    q.add_parser("scorecard", help="rework rate (failed share of ok/fail stage outcomes) per agent and per model, with cost")
     p.set_defaults(f=cmd_usage)
     p = sp.add_parser("routing", help="who owns a stage, the specialists it may invoke, where a failure goes (a read)")
     p.add_argument("stage"); p.set_defaults(f=cmd_routing)
@@ -1038,13 +1323,42 @@ def build() -> argparse.ArgumentParser:
     p = sp.add_parser("pause", help="[human] stop `nu-sdlc next` until resume"); p.add_argument("--by", help=_BY); p.add_argument("--note", default=""); p.set_defaults(f=cmd_pause)
     p = sp.add_parser("resume", help="[human] lift a pause"); p.add_argument("--by", help=_BY); p.set_defaults(f=cmd_resume)
     p = sp.add_parser("signoff", help="[human] record Operator-Signoff for a hard-gate story"); p.add_argument("story"); p.add_argument("--by", help=_BY); p.set_defaults(f=cmd_signoff)
+    service_client.add_parser(sp)
 
     return ap
 
 
 def main(argv: list[str] | None = None) -> int:
     a = build().parse_args(argv)
+    if (rc := service_client.route(a)) is not None:     # a service-owned repo: the write is the service's
+        return rc
+    _log_isolation(Path(a.root))
     return a.f(a)
+
+
+def _log_isolation(root: Path) -> None:
+    """U3: when NU_SDLC_STATE names a state folder other than this checkout's own, one reserved-name record of
+    the meeting (artifacts.isolation_verdict): `kept` in the shared state, `refused` or `crossed` in this
+    repository's own state, never the foreign one. Bounded and best effort (memory.log_refusal); then a refused
+    or crossed state refuses the command whatever the record did."""
+    if (v := artifacts.isolation_verdict(root)) is None:
+        return
+    note, outcome, where = v
+    if where is not None:
+        prev = os.environ.get("NU_SDLC_STATE")
+        try:
+            if where == Path(root).resolve() / artifacts.STATE_DIR:
+                os.environ.pop("NU_SDLC_STATE", None)
+            else:
+                os.environ["NU_SDLC_STATE"] = str(where)
+            memory.log_refusal(root, artifacts.ISOLATION_STAGE, "", note, outcome=outcome)
+        finally:
+            if prev is None:
+                os.environ.pop("NU_SDLC_STATE", None)
+            else:
+                os.environ["NU_SDLC_STATE"] = prev
+    if not note.startswith(artifacts.ISOLATION_KEPT):
+        artifacts.state_root(root)              # raises: the state folder is another project's
 
 
 if __name__ == "__main__":
