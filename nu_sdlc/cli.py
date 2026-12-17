@@ -702,6 +702,53 @@ def no_human_yet(root: Path) -> dict | None:
             "terminal (README, supervised mode), then runs `nu-sdlc doctor`, before any agent works"}
 
 
+def cmd_attention(a) -> int:
+    """What waits for a human, and the notifier / waiter (attention.py). Communication only: nothing here
+    approves anything; the human-only commands stay the only route to an authorization."""
+    from . import attention
+    root = Path(a.root)
+    if a.sub == "list":
+        rows = attention.pending(root)
+        if a.json:
+            _p(rows)
+        elif not rows:
+            print("nothing waits for a human")
+        for r in rows:
+            print(f"  {r['id']}  {r['kind']:<16} {r['subject']:<16} {r['title']}")
+            print(f"      run: {r['command']}")
+        return 0
+    if a.sub == "notify":
+        rows = attention.pending(root)
+        pick = [r for r in rows if not a.id or r["id"] in a.id]
+        missing = sorted(set(a.id or ()) - {r["id"] for r in rows})
+        if missing:
+            raise SystemExit(f"not pending: {', '.join(missing)}")
+        project = attention.project_name(root)
+        res = []
+        for r in pick:
+            res.append({"id": r["id"], **attention.notify(r, project, via=a.channel)})
+            if a.dialog:
+                attention.open_dialog(r, project)
+        _p(res or {"result": "nothing-pending"})
+        return 0 if all(x.get("ok") for x in res) else attention.EXIT_NOT_NOTIFIED
+    if a.sub == "wait":
+        return attention.wait(root, a.id or None, timeout=a.timeout, remind=a.remind, poll=a.poll,
+                              dialog=a.dialog, via=a.channel, out=lambda s: print(s, flush=True))
+    if a.sub == "request":
+        _p(attention.request(root, a.command, why=a.why, subject=a.subject, scope=a.scope or ""))
+        return 0
+    if a.sub == "withdraw":
+        _p(attention.withdraw(root, a.id))
+        return 0
+    if a.sub == "execute":
+        return attention.execute(root, a.token)
+    if a.sub == "centre":
+        if not sys.stdin.isatty():
+            raise SystemExit("the approval centre needs your terminal; run it there (an agent has none)")
+        return attention.centre(root)
+    return 2
+
+
 def cmd_next(a) -> int:
     claimant = a.claimant or None if a.parallel is not None else None     # only `--parallel` claims
     if (waiting := no_human_yet(Path(a.root))) is not None:
@@ -1149,6 +1196,33 @@ def build() -> argparse.ArgumentParser:
     x = d.add_parser("resolve", help="[human] answer a decision; asks for the passphrase at the terminal")
     x.add_argument("id"); x.add_argument("answer"); x.add_argument("--by", help=_BY)
     p.set_defaults(f=cmd_decision)
+
+    p = sp.add_parser("attention", help="what waits for a human; desktop notification and a waiter that resumes "
+                                        "only on a verified human authorization (it approves nothing)")
+    d = p.add_subparsers(dest="sub", required=True)
+    x = d.add_parser("list", help="every request for a human the state shows now"); x.add_argument("--json", action="store_true")
+    for name, hlp in (("notify", "notify the human now (all pending, or the ids given)"),
+                      ("wait", "notify, remind with backoff, and exit 0 only when each request is answered and verified; "
+                               "3 timeout, 4 declined, 5 never notified, 6 answered without a verified authorization")):
+        x = d.add_parser(name, help=hlp)
+        x.add_argument("id", nargs="*", help="HA-... ids from `attention list` (default: everything pending)")
+        x.add_argument("--dialog", action="store_true", help="also a modal dialog (macOS): Decline / Later, never approve")
+        x.add_argument("--channel", choices=["auto", "macos", "linux", "stderr", "command", "off"], default=None)
+        if name == "wait":
+            x.add_argument("--timeout", type=float, default=86400, help="seconds (default 24 h); the request stays pending")
+            x.add_argument("--remind", type=float, default=300, help="first reminder after this many seconds; doubles to 1 h")
+            x.add_argument("--poll", type=float, default=5)
+    x = d.add_parser("request", help="ask the human for a human-only command the state does not show (e.g. one the guard refused)")
+    x.add_argument("command", help="the human-only command, e.g. \"profile set commands.sast 'semgrep --error'\"")
+    x.add_argument("--why", required=True); x.add_argument("--subject", help="the story or epic it is for")
+    x.add_argument("--scope", help="the authorization scope to expect, when known (e.g. commands.sast)")
+    x = d.add_parser("withdraw", help="withdraw an agent's request (it grants nothing)"); x.add_argument("id")
+    x = d.add_parser("execute", help="run the command one Approve & Execute click issued (single-use token, re-checked; "
+                                     "the command still asks for Touch ID or the passphrase)")
+    x.add_argument("token")
+    d.add_parser("centre", help="the approval centre in your terminal: approve & execute, remind later or decline "
+                                "each pending request (the fallback without a GUI)")
+    p.set_defaults(f=cmd_attention)
 
     p = sp.add_parser("tier-gate", help="tier monotonicity check"); p.set_defaults(f=cmd_tier_gate)
     p = sp.add_parser("gate", help="all invariants (incl. scan); --release adds the re-check and sign-off (repo-wide, or --story <id>)")

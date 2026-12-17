@@ -201,10 +201,15 @@ agent roles are `.claude/agents/nu-*.md`.
 1. Start with `nu-sdlc status` and `nu-sdlc next`; do what `next` says, through the CLI.
 2. Never hand-write anything under `nu-sdlc/` (ids, `Status:`, `Verified:`, `Operator-Signoff:`,
    ledger lines, reviews). `nu-sdlc gate` runs before every commit and fails hand-written state.
-3. Human-only commands (`human`, `readiness approve`, `verify mark`, sign-offs, `decision decide`)
-   ask the enrolled human for Touch ID or a passphrase at a terminal. An agent never runs them for
-   the human, never types a passphrase and never answers an authentication dialog: it defers the
-   step and continues with other work.
+3. Human-only commands (`human`, `readiness approve`, `verify mark`, sign-offs, `decision resolve`,
+   `profile set`, `release record`, `release rollback`) ask the enrolled human for Touch ID or a
+   passphrase at a terminal. An agent never runs them for the human, never types a passphrase and
+   never answers an authentication dialog: it defers the step and continues with other work.
+   Tell the human at once: start `nu-sdlc attention wait --dialog` in the background (a desktop
+   notification with the exact command, reminders, and exit 0 only after the human's authorization
+   is on record and checks out); for a human-only command the state does not show, first
+   `nu-sdlc attention request "<command>" --why "<reason>"`. Work that depends on it waits for exit 0;
+   on 3, 4, 5 or 6 it stays waiting and you report the result.
 4. Run `nu-sdlc verify run` for acceptance criteria and `nu-sdlc verify floor` before Done; never
    report a test as passed that the CLI did not record.
 

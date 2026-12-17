@@ -482,9 +482,9 @@ notifier ships, and nothing goes over the network unless your command sends it.
 
 ```bash
 # macOS: a Notification Center banner (osascript receives the event and message as argv, not as code)
-export NU_SDLC_NOTIFY="osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (\"nu-sdlc: \" & item 1 of argv)' -e 'end run'"
+export NU_SDLC_ATTENTION="osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (\"nu-sdlc: \" & item 1 of argv)' -e 'end run'"
 # anything else: a script of your own, called as `<script> <event> <message>`
-export NU_SDLC_NOTIFY="$HOME/bin/nu-sdlc-notify"   # e.g. printf '%s: %s\n' "$1" "$2" | mail -s "nu-sdlc $1" you@example.com
+export NU_SDLC_ATTENTION="$HOME/bin/nu-sdlc-notify"   # e.g. printf '%s: %s\n' "$1" "$2" | mail -s "nu-sdlc $1" you@example.com
 nohup bash ~/nu-sdlc/scripts/run.sh > /dev/null 2>&1 &
 ```
 
@@ -599,6 +599,32 @@ prompt shows, type the passphrase. **In the Claude Code desktop app:** the agent
 you the exact command; you run it in the Terminal pane and type the passphrase there (it is not
 echoed). The hook refuses a human-only command an agent sends to the Terminal pane itself. Inside a
 process Claude Code started (`CLAUDECODE=1`) the command refuses before it asks.
+
+**Being told when you are needed.** `nu-sdlc attention list` shows every request for a human the
+state holds right now (a decision, a hard-gate sign-off, a manual criterion, a pause, a budget, a
+post-deploy failure, a release to record, an unmerged Done story, nobody enrolled, or a human-only
+command an agent asked for with `nu-sdlc attention request "<command>" --why "<reason>"`).
+`nu-sdlc attention wait --dialog` shows a macOS notification and a dialog for each one (Linux:
+`notify-send`; elsewhere the terminal; `NU_SDLC_ATTENTION_CMD` hands the request as JSON to any program,
+e.g. a chat webhook), naming the project, the task, why a human, the exact command, the consequence
+and how to approve. It reminds with backoff (5 min doubling to 1 h) and exits 0 only when each request
+is answered by an authorization written after it started, by an enrolled human, cited by its effect,
+inside the keyed checkpoint your own authorization saved, with no human-record or chain problem in
+the ledger. Otherwise it exits 3 (timed out), 4 (you clicked Decline), 5 (no notification could be
+delivered) or 6 (the request disappeared without such an authorization: do not resume; run
+`nu-sdlc gate` and `nu-sdlc human audit`), and the request stays pending. The workflow skill and the
+`AGENTS.md` block tell agents to start it the moment they stop for you. The popup is the **approval
+centre**: **Approve & Execute** (for a decision, pick one of its options, each shown with its
+consequence), **Remind Me Later** or **Decline**. Approve & Execute issues a single-use token bound to
+that request, its project and the exact command, and opens a Terminal window that runs
+`nu-sdlc attention execute <token>`: it refuses a used token (a double click, a replay), a token over
+15 minutes old, another project's, and a request or command that changed since the popup showed it,
+then runs the command, which asks for your Touch ID or passphrase. The click approves nothing; the
+window and a notification show the verified result, and the waiting agent resumes only after it.
+Decline records your rejection (a ledger record under the reserved name, never an authorization); the
+work it holds stays blocked and later waiters stop reminding you of it. Without a GUI,
+`nu-sdlc attention centre` in your terminal offers the same three actions with the same checks.
+Design and limits: `docs/security/HUMAN-ATTENTION.md`.
 
 **Check the record.** `nu-sdlc human audit` (passphrase again) recomputes the keyed check value of
 every authorization and the hash of the ledger before each one, and reports every authorization it
