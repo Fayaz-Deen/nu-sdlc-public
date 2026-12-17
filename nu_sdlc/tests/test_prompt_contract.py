@@ -23,7 +23,7 @@ def _flat(rel: str) -> str:
     (_SKILL, ["nu-sdlc plan", "nu-sdlc agents", "`reassess`", "`session-limit`", "you do not count them",
               "release-claim US-... --claimant <name>", "human's passphrase at the terminal itself", "`Abandoned`",
               "`DELIVERY_COMPLETE`", "Never say a story was released or deployed"]),
-    ("README.md", ["release-claim <US-id> --claimant <name>", "`Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__.*`",
+    ("docs/REFERENCE.md", ["release-claim <US-id> --claimant <name>", "`Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__.*`",
                    "| `fit <EP-id>", "| `plan [--epic EP-…]`", "| `agents [--agent <name>]`", "`not_quick_paths`",
                    "Every human-only command opens the terminal itself", "`reassess`", "`session-limit`", "`CANCELLED`",
                    "logs itself as an `info` event", "a hand-written manual line fails the gate"]),
@@ -79,6 +79,7 @@ def test_the_prompt_names_what_the_cli_does(path, needles):
     (f"{_STAGES}/hotfix.md", "in one message and record"),
     (f"{_STAGES}/quick.md", "Never defer it on the epic"),
     ("README.md", "the seven human-only"),
+    ("docs/REFERENCE.md", "the seven human-only"),
     ("CLAUDE.md", "I/O schemas"),
 ])
 def test_the_old_wording_is_gone(path, stale):
@@ -176,7 +177,7 @@ def test_no_per_specialist_stage_10_log_line(path):
 
 _PROMPTS = sorted({p.relative_to(REPO).as_posix() for pat in (
     "agents/nu-*.md", "skills/enterprise-skills/nu-sdlc-workflow/SKILL.md", f"{_STAGES}/*.md", "AGENTS.md", "README.md",
-    "CLAUDE.md", "agents/_contracts/*.md", "skills/enterprise-skills/nu-skill-*/SKILL.md") for p in REPO.glob(pat)})
+    "docs/REFERENCE.md", "CLAUDE.md", "agents/_contracts/*.md", "skills/enterprise-skills/nu-skill-*/SKILL.md") for p in REPO.glob(pat)})
 _INLINE_CALL = re.compile(r"`(?:python3? -m nu_sdlc|nu-sdlc)(\s[^`]*)?`")
 _FENCED_CALL = re.compile(r"(?:python3? -m nu_sdlc|(?<![/\w.-])nu-sdlc)(\s.*)")
 _CALL_END = re.compile(r"\s(?:\||;|&&|\|\||>{1,2}|2>|#)\s|\s#|\$\(")
@@ -303,7 +304,7 @@ _FACTS = {
     MERGE_ONLY_AS_INTEGRATOR: [f"{_STAGES}/12-release.md", f"{_STAGES}/run-parallel.md", _SKILL, "agents/nu-integrator.md",
                                "agents/nu-release-agent.md", "AGENTS.md"],
     NO_RELEASE_CLAIM: [_SKILL, f"{_STAGES}/12-release.md", "agents/nu-release-agent.md", "agents/nu-integrator.md",
-                       "AGENTS.md", "README.md"],
+                       "AGENTS.md", "README.md", "docs/REFERENCE.md"],
     FIX_ROUNDS: [f"{_STAGES}/11-verification.md", "agents/nu-qa-reviewer.md", "agents/nu-developer.md"],
     NOT_A_FIX: [f"{_STAGES}/10-implementation.md", f"{_STAGES}/11-verification.md", "agents/nu-developer.md",
                 "agents/nu-qa-reviewer.md", "agents/nu-code-reviewer.md"],
@@ -334,7 +335,7 @@ def test_the_nine_states_have_the_names_status_prints():
     names = [status.NO_WORK, status.IN_PROGRESS, status.WAITING_FOR_HUMAN, status.BLOCKED, status.FAILED,
              status.DELIVERY_COMPLETE, status.RELEASE_READY, status.RELEASED, status.CANCELLED]
     assert len(set(names)) == 9
-    for path in (_SKILL, "README.md"):
+    for path in (_SKILL, "docs/REFERENCE.md"):
         text = _flat(path)
         assert all(f"`{n}`" in text for n in names), f"{path} must name the nine states as `nu-sdlc status` prints them"
     # a spelling of a state that `nu-sdlc status` never prints

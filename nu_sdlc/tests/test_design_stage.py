@@ -90,7 +90,7 @@ _SAME_RULE = "Stages 02 to 06, 08 and 09"
 @pytest.mark.parametrize("rel", [
     "skills/enterprise-skills/nu-sdlc-workflow/stages/quick.md",
     "skills/enterprise-skills/nu-sdlc-workflow/SKILL.md",
-    "CLAUDE.md", "README.md", "agents/_contracts/AGENT-CONTRACT-SPEC.md",
+    "CLAUDE.md", "docs/REFERENCE.md", "agents/_contracts/AGENT-CONTRACT-SPEC.md",
 ])
 def test_every_doc_says_the_quick_lane_runs_stage_07_for_a_ui_story(rel):
     text = _read(rel)
@@ -144,7 +144,7 @@ def test_accessibility_checks_motion():
 
 def test_the_skill_count_is_43_everywhere():
     assert len(list(SKILLS.glob("nu-skill-*/SKILL.md"))) == 43
-    for rel in ("CLAUDE.md", "README.md"):
+    for rel in ("CLAUDE.md", "README.md", "docs/REFERENCE.md"):
         text = _read(rel)
         assert not re.search(r"\b4[012] (reusable )?knowledge modules", text), rel
         assert "43 reusable knowledge modules" in text or "43 knowledge modules" in text, rel
