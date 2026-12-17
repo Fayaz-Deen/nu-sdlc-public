@@ -89,6 +89,7 @@ def create(root: Path, dest: Path) -> dict[str, Any]:
     if _inside(dest, sr):
         raise SystemExit(f"{dest} is inside the state folder {sr}: a backup there would copy itself and be "
                          "lost with the folder. Choose a folder outside it (better: outside the repository)")
+    artifacts.refuse_protected_output(dest)
     dest.mkdir(parents=True, exist_ok=True)
     name = f"{PREFIX}{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{secrets.token_hex(3)}"
     tmp = dest / f".{name}.partial"
@@ -97,7 +98,8 @@ def create(root: Path, dest: Path) -> dict[str, Any]:
         files: dict[str, dict[str, Any]] = {}
         # the ledger's and config's writers take these locks; nothing else in the state folder is
         # written outside one of them in a way that matters to the chain (index.md is regenerated)
-        with locks.locked(root, "events"), locks.locked(root, "config"):
+        # config first: `profile detect` logs (events) while it holds config, so the other order deadlocks
+        with locks.locked(root, "config"), locks.locked(root, "events"):
             found, skipped = _walk(sr)
             for rel in found:
                 data = (sr / rel).read_bytes()

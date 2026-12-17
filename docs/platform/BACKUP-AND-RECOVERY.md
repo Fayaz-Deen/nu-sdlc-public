@@ -22,7 +22,27 @@ command's output.
 **Not in a backup** (keep them yourself): the human store `~/.config/nu-sdlc/humans.json` (or
 `$NU_SDLC_HUMAN_STORE`: passphrase verifiers and the audit checkpoints), the macOS keychain item, the
 machine-wide project list, the product code and its git history, `.claude/` (reinstall with
-`nu-sdlc install`). Losing the human store is recovered by enrolling again, not from a backup.
+`nu-sdlc install`).
+
+## The human store: copy it yourself, before you need it
+
+`humans.json` is the only file that can check your passphrase against what this repository has on record.
+Enrolling again does not replace it: in a repository whose config.json or ledger names a human, every new
+enrollment needs an enrolled human's passphrase, which nothing can check once the file is gone. That is on
+purpose: otherwise anyone who deletes the file could enroll as the first human.
+
+- **Copy it after each enrollment** and after `human keychain enable`, to a private place off this machine
+  (a password manager's file attachment, an encrypted disk), never into a repository. It holds check values,
+  not passphrases, but a copy lets someone guess a weak passphrase offline.
+- **Lost, with a copy:** put the copy back at the same path with mode 600, then run `nu-sdlc human audit`.
+  The copy's audit checkpoint is older than the ledger, so the audit cannot see a ledger cut back to a point
+  after that copy was made. Before the audit, compare the chain head with one you recorded elsewhere
+  (`backup verify --expect-head`) or with the ledger your team last committed.
+- **Another machine:** copy the file there the same way.
+- **Lost, with no copy:** the human-only commands of every repository enrolled with it are closed for good.
+  Move the state folder out of the repository and keep it as the record, then run `nu-sdlc init` and
+  `nu-sdlc human enroll` for a new ledger, and note the break in the project's log. Earlier authorizations
+  can no longer be checked.
 
 ## Taking a backup
 
@@ -38,7 +58,7 @@ nu-sdlc backup create ~/nu-sdlc-backups/<product>
   `ledger_id`, the ledger's head, line count, chained count and sha256, and the sha256 and size of every
   file.
 - It writes nothing into the repository (no ledger event): a backup is a read, and an agent may run it.
-- A destination inside the state folder is refused.
+- A destination inside a state folder, `.claude/`, `.git/` or the human store's folder is refused.
 - If the live chain is already broken the backup is still taken (the evidence is worth keeping), the
   problems are printed and recorded in the manifest, and `verify` will fail on it.
 - **Record the printed chain head somewhere the backup's writer cannot change** (a ticket, the release

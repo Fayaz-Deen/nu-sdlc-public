@@ -23,7 +23,9 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import hashlib
+import itertools
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -118,11 +120,40 @@ def _repo(name: str, entry: dict, upto: int | None, end: str = "") -> tuple[dict
     return rec, events
 
 
+# What a note says of who acted, when and under which free name: a repeat with another is the same action.
+_FREE_FIELDS = ("by=", "claimant=", "holder=", "until=", "name=", "agent=", "env=", "invoker=", "started=")
+_SUBJECT = ("commit=", "log=")       # the release or the session log an event is about: evidence once, not once a day
+_WORK_ITEM = re.compile(r"(?:US|EP)-")
+
+
+def _refusal(note: str) -> bool:
+    """A control that refused: it held, and anyone can make it refuse again at no cost."""
+    words = note.split()
+    return "refused" in words or words[:1] in (["auth-refused"], ["auth-fail"])
+
+
+def _units(oid: str, ev: dict) -> set[tuple]:
+    """What an observation must be the first of to count. Opportunities are independent only per story or per
+    release (level5-contracts.proposed.json, rules.independence): a verdict on a story or epic (the words
+    before its first `name=value`) counts once, whatever commit it ran on. Any other event counts once a day
+    by what its note says without the commit, and once ever when it names a commit (one release) or a log."""
+    ledger, stage, aid, words = oid.rsplit(":", 1)[0], ev.get("stage"), ev.get("artifact_id") or "", str(ev.get("note", "")).split()
+    if _WORK_ITEM.match(aid):
+        head = itertools.takewhile(lambda w: "=" not in w, words)
+        return {(ledger, stage, aid, " ".join(head), ev.get("outcome"))}
+    said = [w for w in words if not w.startswith(_FREE_FIELDS)]
+    bare = [w for w in said if not w.startswith("commit=")]
+    units = {(ledger, stage, aid, " ".join(bare), str(ev.get("ts", ""))[:10])}
+    return units if not any(w.startswith(_SUBJECT) for w in said) else units | {(ledger, stage, aid, " ".join(said), "ever")}
+
+
 def _classify(contract: dict, events: list[tuple[str, dict]], end: str) -> dict:
     start = contract.get("window_start", "")
     ex = contract.get("exclusions")
     excluded = {x.get("id"): x.get("reason") for x in (ex.get("items", []) if isinstance(ex, dict) else [])}
     opps, counts = [], {"opportunities": 0, "observed": 0, "failed": 0, "excluded": 0}
+    seen: set[tuple] = set()
+    independent = 0
     for oid, ev in events:
         day = str(ev.get("ts", ""))[:10]
         if not (start <= day <= end) or not _matches(contract.get("opportunity", {}), ev):
@@ -137,12 +168,19 @@ def _classify(contract: dict, events: list[tuple[str, dict]], end: str) -> dict:
             row.update(result="excluded", reason=excluded[oid])
         else:
             row["result"] = "observed"
+            if _refusal(str(ev.get("note", ""))):
+                row["uncounted"] = "refusal"
+            elif (units := _units(oid, ev)) & seen:
+                row["uncounted"] = "repeat"
+            else:
+                seen |= units
+                independent += 1
         counts["opportunities"] += 1
         counts[row["result"]] += 1
         opps.append(row)
     return {"source": contract.get("source"), "window": {"start": start, "end": end},
             "contract_sha256": hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest(),
-            "opportunities": opps, "counts": counts}
+            "opportunities": opps, "counts": counts, "counted": counts["failed"] + independent}
 
 
 def build(contract_map: dict[str, dict], end: str, upto: dict[str, int] | None = None) -> dict:
@@ -198,8 +236,9 @@ def _check(cid: str, c: dict, got: dict | None, anchor: dict, ids: dict[str, set
     age = (TODAY() - end).days
     if age > (most := min(MAX_EVIDENCE_AGE_DAYS, c.get("max_evidence_age_days", MAX_EVIDENCE_AGE_DAYS))):
         return f"stale: the window ended {age} days ago (at most {most})"
-    n = got["counts"]
-    base = n["opportunities"] - n["excluded"]
+    # every failure, and each independent observation once: repeats and refusals neither fill the sample nor
+    # dilute the failure rate
+    n, base = got["counts"], got["counted"]
     if base < (need := max(MIN_OPPORTUNITIES, c["min_opportunities"])):
         return f"{base} opportunities, fewer than {need}"
     if n["failed"] / base > c["max_failure_rate"]:
@@ -208,7 +247,7 @@ def _check(cid: str, c: dict, got: dict | None, anchor: dict, ids: dict[str, set
         if other != cid and other not in c.get("shares_evidence_with", []) and ids[cid] & theirs:
             return f"observations reused from {other}, which the contract does not allow"
     iv, val = c["independent_validation"], (anchor.get("validation") or {}).get(cid) or {}
-    sampled = set(val.get("sampled", [])) & ids[cid]
+    sampled = set(val.get("sampled", [])) & {o["id"] for o in got["opportunities"] if "uncounted" not in o}
     need = max(MIN_SAMPLE_SIZE, iv.get("sample_size", 1))
     if val.get("reviewer_role") != iv.get("reviewer_role") or len(sampled) < need:
         return f"no independent validation of {need} sampled items by a {iv.get('reviewer_role')}"

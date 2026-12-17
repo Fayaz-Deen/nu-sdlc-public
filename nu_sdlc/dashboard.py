@@ -186,9 +186,7 @@ def render(m: dict, refresh: int | None = None) -> str:
 
 def write(root: Path, out: Path, refresh: int | None = None) -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_suffix(out.suffix + ".tmp")
-    tmp.write_text(render(collect(root), refresh), encoding="utf-8")
-    tmp.replace(out)                             # a browser reloading mid-write never sees half a page
+    artifacts.write_output(out, render(collect(root), refresh))
     return out
 
 

@@ -78,6 +78,51 @@ def state_root(root: Path) -> Path:
     return p
 
 
+_PROTECTED_NAMES = re.compile(r"\.mcp\.json|\.claude\.json|humans\.json|(?:nu_sdlc|sitecustomize|usercustomize)\.py|.*\.pth")
+
+
+def refuse_protected_output(out: Path) -> Path:
+    """`out` resolved, or SystemExit when a command's own output would land on a path the guard protects:
+    the agent's configuration, git's folder, a state folder, the human store, the code that decides (or a
+    look-alike Python would load in its place). The guard reads a nu-sdlc command as the CLI at work and lets
+    it through, so the CLI holds its output options to these paths itself, whatever --root, HOME or the
+    spelling of a name on a case-blind file system say. Any folder named nu_sdlc is refused: Python would
+    import it."""
+    from ._hooks import guard_fields
+    p = Path(out).expanduser().resolve()
+    parts = [part.casefold() for part in p.parts]
+    for i in range(len(parts) - 3, 0, -1):                    # `.claude/worktrees/<name>/` is a checkout, not configuration
+        if parts[i - 1:i + 1] == [".claude", "worktrees"]:
+            parts = parts[i + 2:]
+            break
+    code = Path(guard_fields._code_root())
+    folders = [Path(guard_fields._store_dir()), *(code / d for d in (
+        "agents", "skills", "seats", "scripts", "evals", "architecture-principles", "business-context", "mcp"))]
+    if not Path.cwd().resolve().is_relative_to(code):         # at work in another repository: no part of the checkout
+        folders.append(code)
+    above = [d for d in (p, *p.parents) if d.exists()]
+    if ({".claude", ".git", "nu_sdlc"} & set(parts) or ".vol" in parts      # macOS: a file by its inode, nameless
+            or (".config", "nu-sdlc") in zip(parts, parts[1:])
+            or _PROTECTED_NAMES.fullmatch(p.name.casefold())
+            or any((d / ".ledger").is_dir() for d in above)
+            or any(f.exists() and d.samefile(f) for f in folders for d in above)):
+        raise SystemExit(f"{p} is a protected path (the agent's configuration, git's folder, a nu-sdlc state folder, "
+                         "the human store or nu-sdlc's own code); nothing was written. Choose another destination")
+    return p
+
+
+def write_output(out: Path, text: str) -> None:
+    """A new file in the place of `out`, never a write into what is there: a hard link would carry it to
+    another file. A reader never sees half of it. A device or a pipe is written as it is."""
+    if out.exists() and not out.is_file():
+        out.write_text(text, encoding="utf-8")
+        return
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.unlink(missing_ok=True)                               # a link left there would be written through
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(out)
+
+
 _STATE_CHECKS: dict[tuple[str, str], str] = {}
 
 

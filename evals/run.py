@@ -412,7 +412,8 @@ def record_result(summary: dict[str, Any], root: Path) -> None:
     if not summary.get("commit"):
         release.log_evals_refused(Path(root), "commit", None)
         raise SystemExit("not recorded: the commit the evals ran on is unknown")
-    release.log_evals(Path(root), summary["pass_rate"], runs=summary["passed"] + summary["failed"],
+    # the runs asked for: those the budget stopped count as failed in the rate, so they count here too
+    release.log_evals(Path(root), summary["pass_rate"], runs=len(summary["per_case"]) * summary["repeat"],
                       repeat=summary["repeat"], commit=summary["commit"])
 
 
@@ -468,6 +469,8 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.repeat < 1:
         ap.error("--repeat must be at least 1")
+    if a.record_in and not a.tier:
+        ap.error("--record-in needs --tier: one case is no eval result for a commit, and would replace a full run's")
     if a.gate:
         problems = gate(a.gate, a.cases, a.min_pass, a.commit or tested_checkout()["commit"])
         for problem in problems:

@@ -913,8 +913,9 @@ def cmd_stale(a) -> int:
 def cmd_export(a) -> int:
     text = export.render(Path(a.root), a.format)
     if a.out:
-        Path(a.out).write_text(text, encoding="utf-8")
-        print(f"export: {Path(a.out).resolve()}")
+        out = artifacts.refuse_protected_output(Path(a.out))
+        artifacts.write_output(out, text)
+        print(f"export: {out}")
     else:
         sys.stdout.write(text)
     return 0
@@ -922,7 +923,9 @@ def cmd_export(a) -> int:
 
 def cmd_dashboard(a) -> int:
     root = Path(a.root)
-    out = Path(a.out) if a.out else root / "nu-sdlc" / "dashboard.html"
+    out = page = root / "nu-sdlc" / "dashboard.html"
+    if a.out and (page.is_symlink() or Path(a.out).resolve() != page.resolve()):
+        out = artifacts.refuse_protected_output(Path(a.out))
     if a.watch is not None and a.watch < 5:
         print("--watch takes 5 seconds or more", file=sys.stderr)
         return 2

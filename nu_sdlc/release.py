@@ -282,10 +282,9 @@ def log_release_paths(root: Path, story: Artifact, cache: dict | None = None) ->
             return
         reason = "config" if gitio.agent_config_changes(root, story) else _path_verdict(root, story)[1]
         tail = f"story={story.id} done={'yes' if done else 'no'} commit={tip}"
-        if reason == "none":
-            memory.log_event(root, STAGE, AGENT, story.id, "info", note=f"{PATHS_NOTE} ok {tail}")
-        else:
-            memory.log_event(root, STAGE, AGENT, story.id, "fail", note=f"{PATHS_NOTE} refused reason={reason} {tail}")
+        word = "ok" if reason == "none" else f"refused reason={reason}"
+        # `info` either way: evidence does not move the story, so `next` still sees what it waits for
+        memory.log_event(root, STAGE, AGENT, story.id, "info", note=f"{PATHS_NOTE} {word} {tail}")
         if done and cache is not None:
             cache["paths_judged"].add((story.id, tip))
 
@@ -680,12 +679,13 @@ def log_evals_refused(root: Path, reason: str, commit: str | None) -> None:
 
 
 def evals_result(root: Path, tip: str | None) -> float | None:
-    """The pass rate of the latest eval run the CLI recorded on exactly `tip`, or None."""
-    found = None
+    """The pass rate of the latest eval run the CLI recorded on exactly `tip`, or None. A run of fewer cases
+    does not replace one of more: a smoke run that passes says nothing about the full run that failed."""
+    found, most = None, 0
     for e in memory.read_events(root, stage=STAGE, agent=AGENT, artifact_id="") if tip else []:
         m = _EVALS.match(e["note"])
-        if m and m["commit"] == tip:
-            found = float(m["rate"])
+        if m and m["commit"] == tip and (cases := int(m["runs"]) // max(1, int(m["repeat"]))) >= most:
+            found, most = float(m["rate"]), cases
     return found
 
 

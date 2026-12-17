@@ -4,9 +4,9 @@
 Reads the readiness matrix and its contracts: the proposed ones
 (docs/audit-100-readiness/level5-contracts.proposed.json, the default) or the active ones in readiness.json
 (`--contracts active`). It reads the ledgers of every registered project, as `evidence_snapshot.build` does
-(and prints that snapshot's sha256), or of one repo (`--repo`). Per criterion: opportunities and failures in
-the declared window, days covered against the days required, and how many events the selectors match in
-the whole ledger (a selector check, not evidence).
+(and prints that snapshot's sha256), or of one repo (`--repo`). Per criterion: opportunities the evaluator
+counts (no repeat of one action, no refusal) and failures in the declared window, days covered against the
+days required, and how many events the selectors match in the whole ledger (a selector check, not evidence).
 
 The verdict is `insufficient evidence` until every threshold holds, and then only says the thresholds
 hold: level 5 is awarded by scripts/readiness.py --evidence with an anchored snapshot, never here.
@@ -51,17 +51,17 @@ def events_of(repo: Path | None) -> tuple[list[dict], list[tuple[str, dict]]]:
     return recs, events
 
 
-def _verdict(c: dict, counts: dict, days: int) -> str:
+def _verdict(c: dict, got: dict, days: int) -> str:
     if not c.get("measurable", all(k in c for k in SELECTORS)):
         return "not measurable: " + c.get("gap", "no selectors").split(";")[0].split(". ")[0]
-    base = counts["opportunities"] - counts["excluded"]
+    base, failed = got["counted"], got["counts"]["failed"]
     short = []
     if days < c["min_period_days"]:
         short.append(f"window {days} of {c['min_period_days']} days")
     if base < max(1, c["min_opportunities"]):
         short.append(f"{base} of {c['min_opportunities']} opportunities")
-    if base and counts["failed"] / base > c["max_failure_rate"]:
-        short.append(f"failure rate {counts['failed']}/{base} over {c['max_failure_rate']}")
+    if base and failed / base > c["max_failure_rate"]:
+        short.append(f"failure rate {failed}/{base} over {c['max_failure_rate']}")
     if short:
         return "insufficient evidence: " + "; ".join(short)
     return (f"thresholds met (contract {c.get('status')}); level 5 needs an active contract, an anchored "
@@ -78,12 +78,12 @@ def rows(matrix: dict, cmap: dict, events: list, end: str) -> list[str]:
                 out.append(f"| {cid} | - | - | - | - | - | - | insufficient evidence: no contract |")
                 continue
             measurable = c.get("measurable", all(k in c for k in SELECTORS))
-            got = es._classify(c, events, end)["counts"] if measurable else {"opportunities": 0, "failed": 0, "excluded": 0}
+            got = es._classify(c, events, end) if measurable else {"counts": {"failed": 0}, "counted": 0}
             hits = es._classify({**c, "window_start": ""}, events, end)["counts"]["opportunities"] if measurable else "-"
             start = dt.date.fromisoformat(c["window_start"])
             days = max(0, (dt.date.fromisoformat(end) - start).days)
             verdict = _verdict(c, got, days).replace("|", "/")
-            out.append(f"| {cid} | {c.get('class', '-')} | {got['opportunities']} | {got['failed']} "
+            out.append(f"| {cid} | {c.get('class', '-')} | {got['counted']} | {got['counts']['failed']} "
                        f"| {days} / {c['min_period_days']} | {c['min_opportunities']} | {hits} | {verdict} |")
     return out
 

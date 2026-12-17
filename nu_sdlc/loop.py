@@ -695,10 +695,12 @@ def _scan(root: Path, limit: int | None, claimed: dict[str, dict[str, str]]) -> 
         b = f["budget"]
         return [], (EXIT_AWAITING_HUMAN, {"action": "stop", "reason": "session-limit", "stories_handed_out": b["stories_handed_out"],
                                           "max_stories_per_run": b["max_stories_per_run"]}), f
-    if held or on_paths:
+    if held or any(w["waits_for"] in claimed for w in on_paths):
         # work is going on elsewhere; stories waiting on it are not a cycle
         return [], (EXIT_CLAIMED, {"action": "stop", "reason": "claimed", "claimed": held, "waiting": on_paths,
                                    "stories": awaiting}), f
+    # nobody holds the story these wait for: it waits for a human itself, and they come after it
+    awaiting.extend({"story": w["story"], "why": w["why"]} for w in on_paths)
     if waiting_on_deps:
         # nothing workable, yet stories are waiting on each other: a cycle, or deps that can
         # never complete. Never report this as all-done.
