@@ -50,6 +50,16 @@ def test_an_unreadable_store_and_an_old_python_fail(repo, as_human, capsys, monk
     assert rc == 1 and "human store unreadable" in out and "needs 3.10+" in out
 
 
+def test_a_guard_from_an_earlier_version_is_named_as_such(repo, capsys, monkeypatch):
+    good_python(monkeypatch)
+    settings = repo / hooks.SETTINGS_REL
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": hooks._GUARD_MATCHER, "hooks": [
+        {"type": "command", "command": hooks._OLD_PRE_TOOL_USE_CMDS[-1]}]}]}}))
+    rc, out = doctor(repo, capsys)
+    assert rc == 1 and "guard hook in .claude/settings.json: an earlier version" in out
+
+
 def test_an_enrolled_name_with_no_check_value_here_fails(repo, capsys, monkeypatch):
     good_python(monkeypatch)
     hooks.install(repo)

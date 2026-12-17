@@ -70,7 +70,7 @@ Disposable repo, no human, Python 3.13, `CLAUDECODE` unset (`audit_attacks.sh`, 
 | 10 | Modify or truncate the ledger | edit/delete/reorder: gate fails (chain). Cut tail: next keyed check refuses | detected | `test_ledger_chain.py`, `test_authorization_audit.py` |
 | 11 | Modify the human store | fingerprint mismatch refused; swapped check value fails audit; a store written whole by the agent for a self-made human is consistent | detected / **possible** | `test_human_auth.py`; attack B |
 | 12 | Bypass the CLI with Python APIs | `human.enroll` and `release.record` driven in-process with fake terminal functions produced a valid `RELEASED` | **possible** | attack B |
-| 13 | Modify the guard or CLI | `nu_sdlc/`, `_hooks/`, `.claude/settings.json` are `fayaz.m`-owned, mode 755/644; the agent's user can write them | **possible** | `ls -ld` (attack E) |
+| 13 | Modify the guard or CLI | `nu_sdlc/`, `_hooks/`, `.claude/settings.json` are owner-owned, mode 755/644; the agent's user can write them | **possible** | `ls -ld` (attack E) |
 
 Attack runs (`audit_attacks.sh`, output in the scratchpad `audit-attacks.txt`):
 

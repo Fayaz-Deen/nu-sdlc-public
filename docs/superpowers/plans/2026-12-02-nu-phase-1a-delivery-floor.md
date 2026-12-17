@@ -40,7 +40,7 @@
 **Facts this plan relies on.**
 
 - The tests run on the system `python3` (3.9.6 on the owner's machine). Every new module starts with `from __future__ import annotations`. Use no syntax newer than that allows at run time (no `match`, no `X | Y` outside annotations).
-- The `nu-sdlc` command on the owner's machine is an editable pipx install of this checkout (checked: it imports `nu_sdlc` from `/Users/fayaz.m/nu-sdlc`). `scripts/validate.sh` prefers that command, so it runs the code in this checkout.
+- The `nu-sdlc` command on the owner's machine is an editable pipx install of this checkout (checked: it imports `nu_sdlc` from `~/nu-sdlc`). `scripts/validate.sh` prefers that command, so it runs the code in this checkout.
 - Claude Code 2.1.332 has no flag that limits turns. A headless run is bounded by `--max-budget-usd` and by the timeout of the process. The flags the runner uses (`-p`, `--output-format json`, `--permission-mode acceptEdits`, `--permission-prompts none`, `--allowedTools`, `--setting-sources project`, `--max-budget-usd`, `--no-session-persistence`) were read from `claude --help` on 2026-12-02.
 - The hooks that `nu-sdlc init` installs call `python3 -m nu_sdlc...`. The eval runner puts this checkout on `PYTHONPATH` so they resolve inside the copy.
 - `gh pr view --json state,url,reviewDecision,reviews,comments` gives the pull request state, the review decision and the review and comment bodies. It does not give unresolved review threads; those need GraphQL and are not read.

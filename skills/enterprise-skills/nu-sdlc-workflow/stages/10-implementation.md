@@ -59,3 +59,20 @@ start the route's `agent` (`nu-tech-lead`) to diagnose: it reads, changes nothin
 cause; then invoke the route's `then` (`nu-developer`) with those findings. A reassess is not an
 extra attempt. On `exhausted` the story is Blocked and the loop moves on. Otherwise `nu-sdlc log 10-implementation nu-developer <US-id> ok`
 and proceed to Stage 11.
+
+## Optional: savvy-flow workers
+
+`nu-developer`, not the specialists, may hand a well-scoped implementation sub-task to a
+`savvy-flow:savvy-*` worker. Its `Agent(...)` list names the five workers; they exist only when the
+opt-in plugin is installed (`nu-sdlc install --flow`). Without the plugin, skip this silently. Choose the
+cheapest tier that gets it right: `savvy-light` for mechanical edits, builds and tests; `savvy-medium`
+for standard work; `savvy-careful` for delicate changes with invariants to keep; `savvy-heavy` for
+unfamiliar code or an unclear cause; `savvy-fable` for the hardest logic, only when it is available.
+`nu-developer` writes a self-contained brief (the files, the constraints, the definition of done and
+the story's `Verify:` commands) and reviews every returned diff adversarially. The commit and the
+evidence stay with the Stage 10 seats: `nu-developer` or the specialist whose work it is owns the
+commit, and there is no separate evidence for the worker. A worker never runs a `nu-sdlc` command
+that writes state (log, transition, field, verify, review, decision, signoff and the like), never
+stages `nu-sdlc/` or `.claude/`, and never pushes. Specialists do not start workers. Stage 11 code
+reviews, QA and every reviewer or approver seat never delegate a review verdict to a savvy worker
+(independence).

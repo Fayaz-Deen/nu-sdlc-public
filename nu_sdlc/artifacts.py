@@ -104,20 +104,79 @@ def _git_common_dir(path: str) -> str | None:
 def _foreign_state(root: str, override: str) -> str:
     """Why the override cannot be this repository's state folder, or "". The override, symbolic links
     resolved, is a folder named `nu-sdlc` holding config.json, and its parent shares one git
-    repository with `root` (a worktree shares its main checkout's). Cached per process."""
+    repository with `root` (a worktree shares its main checkout's), and its ledger id is not another
+    than the one `root` commits in its own nu-sdlc/config.json (U3). Cached per process, with the
+    cross-project verdict `isolation_verdict` reads."""
     key = (root, override)
     if key not in _STATE_CHECKS:
         o = Path(override)
+        verdict = None
         if o.name != STATE_DIR or not (o / "config.json").is_file():
             why = f"it resolves to {override}, not a `{STATE_DIR}` folder holding config.json"
         elif o == Path(root) / STATE_DIR:
             why = ""
         else:
             mine, theirs = _git_rev_parse(root, "--git-common-dir"), _git_common_dir(str(o.parent))
-            why = "" if mine and mine == theirs else (
-                "it belongs to another git repository" if mine and theirs else "its git repository cannot be told")
+            own, other = _ledger_id_of(Path(root) / STATE_DIR), _ledger_id_of(o)
+            ids = "unknown" if not (own and other) else "same" if own == other else "other"
+            if not (mine and mine == theirs):
+                why = "it belongs to another git repository" if mine and theirs else "its git repository cannot be told"
+                verdict = (ISOLATION_REFUSED + f" via=state-override check=git ids={ids}", "info")
+            elif ids == "other":
+                why = ("its ledger id is not the one this checkout commits in its own nu-sdlc/config.json: "
+                       "another project's state in the same git repository")
+                verdict = (ISOLATION_CROSSED + f" via=state-override check=ledger-id ids={ids}", "fail")
+            else:
+                why = ""
+                verdict = (ISOLATION_KEPT + f" via=state-override check=git ids={ids}", "info")
         _STATE_CHECKS[key] = why
+        _STATE_VERDICTS[key] = verdict
     return _STATE_CHECKS[key]
+
+
+# U3: the reserved-name record of each time a command meets a state folder outside its own checkout
+# (NU_SDLC_STATE naming another folder), written by cli._log_isolation, never into the foreign state
+ISOLATION_STAGE = "isolation"
+ISOLATION_NOTE = "cross-project "
+ISOLATION_KEPT = ISOLATION_NOTE + "kept"          # the same project's shared state: the act goes on
+ISOLATION_REFUSED = ISOLATION_NOTE + "refused"    # another git repository's state: refused by the git check
+ISOLATION_CROSSED = ISOLATION_NOTE + "crossed"    # the git check let another project's state through; the
+#                                                   ledger-id check refused it: a miss of the git check
+_STATE_VERDICTS: dict[tuple[str, str], tuple[str, str] | None] = {}
+
+
+def _ledger_id_of(state: Path) -> str | None:
+    try:
+        lid = json.loads((state / "config.json").read_text(encoding="utf-8")).get("ledger_id")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return lid if isinstance(lid, str) and lid else None
+
+
+def isolation_verdict(root: Path) -> tuple[str, str, Path | None] | None:
+    """(note, outcome, where to record it) when NU_SDLC_STATE names a state folder other than `root`'s own,
+    or None (no override, the root's own folder, or an override that is not a state folder at all: a typo,
+    not another project). Where: the shared state when the act goes on (`kept`); otherwise this repository's
+    own state - its main checkout's when that shares `root`'s git repository and carries `root`'s ledger id,
+    else `root`'s own nu-sdlc/ - never the foreign folder; None when it has none."""
+    override = os.environ.get("NU_SDLC_STATE")
+    if not override or not Path(override).is_absolute() or not Path(override).is_dir():
+        return None
+    r, o = str(Path(root).resolve()), str(Path(override).resolve())
+    _foreign_state(r, o)
+    if (v := _STATE_VERDICTS.get((r, o))) is None:
+        return None
+    note, outcome = v
+    if note.startswith(ISOLATION_KEPT):
+        return note, outcome, Path(o)
+    own = Path(r) / STATE_DIR
+    common = _git_rev_parse(r, "--git-common-dir")
+    main = Path(common).parent / STATE_DIR if common else None
+    if (main is not None and main != Path(o) and (main / "config.json").is_file()
+            and _git_common_dir(str(main.parent)) == common
+            and (_ledger_id_of(own) is None or _ledger_id_of(main) in (None, _ledger_id_of(own)))):
+        return note, outcome, main
+    return note, outcome, own if (own / "config.json").is_file() and own != Path(o) else None
 
 
 def load_config(root: Path) -> dict:
@@ -326,6 +385,14 @@ def set_field(a: Artifact, key: str, value: str) -> None:
     _update(a, lambda text: _with_field(text, a.path, key, value))
 
 
+class TierLoosened(SystemExit):
+    """`set_tier` refused a looser tier; `current` is the tier the file held (cli.cmd_tier records the refusal)."""
+
+    def __init__(self, message: str, current: str):
+        super().__init__(message)
+        self.current = current
+
+
 def set_tier(root: Path, story_id: str, tier: str) -> Artifact:
     """The Architect/QA seat's one hand-set field, as a CLI call: refuses to loosen
     immediately (tier-gate would also catch it later, at the gate)."""
@@ -340,7 +407,7 @@ def set_tier(root: Path, story_id: str, tier: str) -> Artifact:
         fresh = _parse_text(text, s.path)
         cur = (fresh.tier if fresh else None) or default
         if cur in TIERS and TIERS.index(tier) < TIERS.index(cur):
-            raise SystemExit(f"{story_id}: tier may only tighten ({cur} -> {tier} loosens)")
+            raise TierLoosened(f"{story_id}: tier may only tighten ({cur} -> {tier} loosens)", cur)
         return _with_field(text, s.path, "Tier", tier)
     _update(s, tighten)
     return s

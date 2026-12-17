@@ -47,10 +47,23 @@ def checks_hash(story: Artifact) -> str:
     return hashlib.sha256(lines.encode("utf-8")).hexdigest()[:16]
 
 
+def _criterion_keys(story: Artifact) -> list[str]:
+    """One key per criterion, in order: its text, and for the 2nd, 3rd ... criterion with the same text
+    also its occurrence, so two criteria that share a text keep two entries (one cannot hide behind the
+    other when it is reworded and its check weakened)."""
+    seen: dict[str, int] = {}
+    keys = []
+    for ac in story.acs:
+        text = ac.text.strip()
+        n = seen[text] = seen.get(text, 0) + 1
+        keys.append(_h8(text if n == 1 else f"{text}\0{n}"))
+    return keys
+
+
 def criteria_map(story: Artifact) -> dict[str, str]:
     """Each criterion, keyed by its text (so a renumbering or a reorder is no change), to its Verify
     line, both as short hashes: what a later run compares to see a check changed or removed."""
-    return {_h8(ac.text.strip()): _h8(ac.verify or "") for ac in story.acs}
+    return {k: _h8(ac.verify or "") for k, ac in zip(_criterion_keys(story), story.acs)}
 
 
 def _h8(s: str) -> str:
@@ -103,38 +116,99 @@ def unrecorded_passes(root: Path, story: Artifact, cache: dict | None = None) ->
     return out
 
 
+FREEZE_STAGE = "10-implementation"            # the freeze is the start of Stage 10, not a verification
+_FREEZE_NOTE = re.compile(r"^acceptance frozen checks=(?P<checks>[0-9a-f]{16}) acs=(?P<acs>[0-9a-f:,]*)$")
+
+
+def frozen(root: Path, story_id: str) -> tuple[str, dict[str, str]] | None:
+    """(checks hash, criteria map) the story's acceptance was frozen with at `branch start`, or None."""
+    for e in memory.read_events(root, stage=FREEZE_STAGE, agent=AGENT, artifact_id=story_id):
+        if e["outcome"] == "info" and (m := _FREEZE_NOTE.match(e["note"])):
+            return m["checks"], _parse_acs(m["acs"]) or {}
+    return None
+
+
+def freeze(root: Path, story: Artifact) -> None:
+    """At `branch start` (Stage 10 begins), record the criteria and Verify lines the planning stages wrote,
+    under the reserved name. The implementer did not write them; from here a changed or removed check goes
+    to a human (`_guard_changed_checks`), even before the first `verify run`. Recorded once per story."""
+    if frozen(root, story.id) is None:
+        memory.log_event(root, FREEZE_STAGE, AGENT, story.id, "info",
+                         note=f"acceptance frozen checks={checks_hash(story)} acs={_acs_note(criteria_map(story))}")
+
+
 CHECKS_CHANGED_QUESTION = "The Verify lines changed after a recorded verify run"
 CHECKS_CHANGED_OPTIONS = ["accept the changed checks", "restore the original checks"]
 CHECKS_CHANGED_BY = "nu-sdlc verify run"        # decisions.py: only a human answers it, never `decide`
+
+
+ACCEPTANCE_NOTE = "acceptance check "         # R4: one per recorded `verify run`, written by `_log_acceptance`
+
+
+def _log_acceptance(root: Path, story_id: str, verdict: str, ref: str, now: dict[str, str], now_hash: str,
+                    decision: str | None = None, old: dict[str, str] | None = None) -> None:
+    """Evidence (R4): what the Verify lines of this run were held to, one event per recorded run under the
+    reserved name, which `nu-sdlc log` refuses. `same`: the lines are the reference's (`ref=frozen`, the
+    acceptance frozen at branch start, or `ref=run`, the last recorded run); `changed`: they differ and a
+    human-only decision was opened (`decision=<id>`); `unfrozen`: nothing to hold them to, as the acceptance
+    was never frozen and no run is on record, so a changed check could not be seen. `frozen=` compares with
+    the freeze itself (`same`, `changed` or `none`), whatever the reference was.
+    Evidence (R5): `acs_same=` compares the criteria map (`acs=`, keyed by each criterion's text) with the
+    reference's `old` (`_acs_same`), so a reworded criterion whose Verify line stayed the same is seen."""
+    fz = frozen(root, story_id)
+    vs_freeze = "none" if fz is None else "same" if (fz[0] == now_hash or fz[1] == now) else "changed"
+    memory.log_event(root, STAGE, AGENT, story_id, "info",
+                     note=f"{ACCEPTANCE_NOTE}{verdict} ref={ref} checks={now_hash} frozen={vs_freeze}"
+                          + (f" decision={decision}" if decision else "") + f" acs_same={_acs_same(old, now)}")
+
+
+def _acs_same(old: dict[str, str] | None, now: dict[str, str]) -> str:
+    """R5: `yes` the criteria map is the reference's; `added` only new criteria; `no` a criterion was
+    removed or reworded, or its check changed (always with a human-only decision, `_guard_changed_checks`);
+    `none` no reference map (unfrozen, or an older run that kept none), so a reworded criterion is not seen."""
+    if old is None:
+        return "none"
+    if old == now:
+        return "yes"
+    return "added" if all(now.get(k) == v for k, v in old.items()) else "no"
 
 
 def _guard_changed_checks(root: Path, story: Artifact, now: dict[str, str], now_hash: str) -> None:
     """A run after a criterion's Verify line was changed, or a criterion removed, since the story's last
     recorded run. A changed check cannot be told from a weakened one (`shell false` corrected to
     `shell true` is both), so a human looks at it: one human-only decision, which holds Done until it is
-    resolved. A new criterion, a reorder or a renumbering is no change. Policy: README "Verify lines"."""
+    resolved. A new criterion, a reorder or a renumbering is no change. Policy: README "Verify lines".
+    Every call logs one `acceptance check` event (`_log_acceptance`), the decision first when one opens."""
     before = recorded_runs(root).get(story.id)
+    since, ref = "a recorded run", "run"
     if before is None or before[2] is None:
-        return
+        fz = frozen(root, story.id)
+        if fz is None:
+            _log_acceptance(root, story.id, "unfrozen", "none", now, now_hash)
+            return
+        before, since, ref = ("", set(), fz[0], fz[1]), "the acceptance was frozen at branch start", "frozen"
     old = before[3]
     # the Verify lines alone miss a reworded criterion whose check stayed the same; the map, keyed by the
     # criterion's text, sees it as the old text gone
     if before[2] == now_hash and (old is None or old == now):
+        _log_acceptance(root, story.id, "same", ref, now, now_hash, old=old)
         return
     if old is None:                                  # an older run with no map: any change counts
         shown = ["the Verify lines (an older run kept no list of them)"]
     else:
-        by_key = {_h8(ac.text.strip()): ac for ac in story.acs}
+        by_key = dict(zip(_criterion_keys(story), story.acs))
         shown = [f"a criterion removed or reworded ({k})" for k in sorted(set(old) - set(now))]
         shown += [f"AC{by_key[k].n}: {by_key[k].verify}" for k in sorted(set(old) & set(now)) if old[k] != now[k]]
     if not shown:
+        _log_acceptance(root, story.id, "same", ref, now, now_hash, old=old)    # a new criterion, a reorder: no change
         return
     from . import decisions
-    decisions.defer(root, story.id, CHECKS_CHANGED_QUESTION, CHECKS_CHANGED_OPTIONS, asked_by=CHECKS_CHANGED_BY,
-                    paths=shown)
+    row = decisions.defer(root, story.id, CHECKS_CHANGED_QUESTION, CHECKS_CHANGED_OPTIONS,
+                          asked_by=CHECKS_CHANGED_BY, paths=shown)
     memory.log_event(root, STAGE, AGENT, story.id, "info",
-                     note="test guard: Verify lines changed after a recorded run: " + "; ".join(shown)
+                     note=f"test guard: Verify lines changed after {since}: " + "; ".join(shown)
                           + f" (checks {before[2]} -> {now_hash}); a human decides")
+    _log_acceptance(root, story.id, "changed", ref, now, now_hash, decision=row["id"], old=old)
 
 
 def stamp(word: str, date: str, commit: str | None) -> str:

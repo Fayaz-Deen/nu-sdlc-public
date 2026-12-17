@@ -53,7 +53,8 @@ def test_an_absent_command_is_not_configured_and_null_is_off(repo, story):
     set_commands(repo, test="true", lint=None)
     report = floor.run(repo, story.id)
     assert states(report) == {"test": "pass", "lint": "off (human)", "format": "not configured",
-                              "typecheck": "not configured", "sast": "not configured", "deps": "not configured"}
+                              "typecheck": "not configured", "build": "not configured", "sast": "not configured",
+                              "deps": "not configured", "license": "not configured"}
     assert report["ok"] is True
     assert cli.main(["--root", str(repo), "verify", "floor", story.id]) == 0
 
@@ -115,6 +116,25 @@ def test_a_failing_security_command_fails_the_floor(repo):
 
 
 @pytest.mark.security_checks
+def test_a_licence_check_the_policy_names_is_required_and_run(repo):
+    """Gap S6: `commands.license` is one more security command; `security_checks` may require it."""
+    path = repo / "nu-sdlc" / "config.json"
+    cfg = json.loads(path.read_text())
+    cfg["security_checks"] = {"from_tier": "async-review", "commands": ["sast", "deps", "license"]}
+    path.write_text(json.dumps(cfg))
+    s = make_story(repo, tier="async-review")
+    set_commands(repo, test="true", sast="true", deps="true")
+    branch.start(repo, s.id)
+    report = floor.run(repo, s.id)
+    assert report["ok"] is False and any(r.startswith("no license command") for r in report["reasons"])
+    set_commands(repo, test="true", sast="true", deps="true", license="echo GPL-3.0 found; exit 1")
+    report = floor.run(repo, s.id)
+    assert report["ok"] is False and "license failed" in report["reasons"]
+    set_commands(repo, test="true", sast="true", deps="true", license="true")
+    assert floor.run(repo, s.id)["ok"] is True
+
+
+@pytest.mark.security_checks
 def test_an_autonomous_story_and_an_older_repo_need_no_security_commands(repo, story):
     assert floor.run(repo, story.id)["ok"] is True                    # autonomous: below the tier
     path = repo / "nu-sdlc" / "config.json"
@@ -166,7 +186,10 @@ def test_a_guard_finding_raises_the_tier_and_does_not_fail_the_floor(repo, story
     report = floor.run(repo, story.id)
     assert report["ok"] is True and report["guard"] == [finding]
     assert artifacts.find(repo, story.id).tier == "hard-gate"
-    assert finding in memory.read_events(repo, artifact_id=story.id)[-2]["note"]
+    notes = [e["note"] for e in memory.read_events(repo, artifact_id=story.id)]
+    assert notes[-1].startswith("floor ok commit=")             # the result stays the floor's last event
+    assert any(n.startswith("tier=hard-gate: test guard: ") and finding in n for n in notes)
+    assert "test guard ran findings=1" in notes                   # V2 evidence, before the result
 
 
 def test_a_weakened_test_file_raises_the_tier(repo, story, git):

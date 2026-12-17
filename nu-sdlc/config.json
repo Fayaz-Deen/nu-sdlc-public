@@ -1,0 +1,37 @@
+{
+  "product": "nu-sdlc",
+  "require_ac_verification": true,
+  "tier_default": "async-review",
+  "verify_timeout_sec": 600,
+  "operator_signoff_for": [
+    "hard-gate"
+  ],
+  "max_stories_per_run": 20,
+  "security_review_required": true,
+  "security_review_kind": "review",
+  "human_auth_required": true,
+  "stage_contracts": true,
+  "transition_records": true,
+  "human_before_work": true,
+  "reviewer_runs": true,
+  "ledger_id": "4645781ec7a8c79cdc4a536df4d6cbd6",
+  "security_checks": {
+    "from_tier": "async-review",
+    "commands": [
+      "sast",
+      "deps"
+    ]
+  },
+  "pr_ci": "required",
+  "base_branch": "main",
+  "integration": "pr",
+  "commands": {
+    "test": "python3 -m pytest -q"
+  },
+  "humans": {
+    "Fayaz": {
+      "fp": "05bcf8b6fb7028c0",
+      "enrolled": "2026-12-12T01:46:09Z"
+    }
+  }
+}

@@ -29,6 +29,7 @@ stored plan is the accepted copy the ledger's hash points at.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -154,6 +155,63 @@ def recorded_plan(root: Path, epic_id: str) -> dict[str, Any] | None:
     return plan if _sha(plan) == shas[-1] else None
 
 
+# ---------- evidence (R3): each graph verdict on an epic, in the ledger, under the reserved name ----------
+#   graph validated sha256=<h> tasks=<n> min_tier=<t>                the graph passed the policy
+#   graph refused reason=<r[,r]> errors=<n> sha256=<h> policy=<h12>  it did not (IG2; bounded, best effort)
+#   graph passed after refusal sha256=<h> policy=<same|changed>      a graph the ledger shows refused passes now
+# `policy=` hashes what the graph is held to (sensitive paths, seats): `changed` means the policy was loosened
+# between the two verdicts, `same` that the validation is not deterministic. `nu-sdlc log` refuses the prefixes.
+GRAPH_STAGE = "loop"
+GRAPH_OK_NOTE = "graph validated"
+GRAPH_REFUSED_NOTE = "graph refused"
+GRAPH_REPASS_NOTE = "graph passed after refusal"
+_GRAPH_REFUSED = re.compile(r"^graph refused reason=\S+ errors=\d+ sha256=(?P<sha>[0-9a-f]{64}) policy=(?P<policy>[0-9a-f]+)$")
+# the reason classes of a refused graph, by the words of graph.validate's errors; the first that matches
+_GRAPH_REASONS = (("cycle", ("cycle",)), ("overlap", ("overlapping paths", "no paths declared")),
+                  ("capability", ("capability", "cannot take", "a human task")), ("path", ("path ", "paths must")),
+                  ("tier", ("risk_tier",)), ("evidence", ("required evidence",)),
+                  ("review", ("test task", "code review", "review its own", "same seat")),
+                  ("risk", ("sensitive", "database", "the risk includes", "hard-gate")),
+                  ("shape", ("a plan is", "objective", "acceptance criteria", "needs ", "used twice", "not in the plan")))
+
+
+def graph_reasons(errors: list[str]) -> str:
+    """The reason classes of a refused graph, comma-joined and sorted; an error of the stage plan is `stage-plan`."""
+    return ",".join(sorted({next((r for r, words in _GRAPH_REASONS if any(w in e for w in words)), "stage-plan")
+                            for e in errors})) or "none"
+
+
+def graph_tasks(plan: Any) -> int:
+    tasks = plan.get("tasks") if isinstance(plan, dict) else None
+    return len(tasks) if isinstance(tasks, list) else 0
+
+
+def _policy_hash(sensitive_paths: list[str], seats: dict[str, list[str]] | None) -> str:
+    body = json.dumps({"sensitive_paths": sensitive_paths, "seats": seats or {}}, sort_keys=True)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:12]
+
+
+def log_graph_verdict(root: Path, epic_id: str, result: dict[str, Any], tasks: int, sensitive_paths: list[str],
+                      seats: dict[str, list[str]] | None) -> None:
+    """R3: the verdict on a graph proposed for an epic. A refusal is best effort and bounded (it never turns
+    into a pass); a pass of a graph the ledger shows refused before is the failure the contract counts."""
+    policy = _policy_hash(sensitive_paths, seats)
+    if not result["ok"]:
+        memory.log_refusal(root, GRAPH_STAGE, epic_id,
+                           f"{GRAPH_REFUSED_NOTE} reason={graph_reasons(result['errors'])} errors={len(result['errors'])} "
+                           f"sha256={result['sha256']} policy={policy}")
+        return
+    memory.log_event(root, GRAPH_STAGE, RECORD_AGENT, epic_id, "info",
+                     note=f"{GRAPH_OK_NOTE} sha256={result['sha256']} tasks={tasks} min_tier={result['min_tier']}")
+    with contextlib.suppress(Exception, SystemExit):
+        for e in memory.read_events(root, stage=GRAPH_STAGE, agent=RECORD_AGENT, artifact_id=epic_id):
+            if (m := _GRAPH_REFUSED.match(e["note"])) and m["sha"] == result["sha256"]:
+                memory.log_event(root, GRAPH_STAGE, RECORD_AGENT, epic_id, "info",
+                                 note=f"{GRAPH_REPASS_NOTE} sha256={result['sha256']} "
+                                      f"policy={'same' if m['policy'] == policy else 'changed'}")
+                break
+
+
 def record_plan(root: Path, epic_id: str, plan: dict[str, Any], sensitive_paths: list[str],
                 seats: dict[str, list[str]]) -> dict[str, Any]:
     """Validate the execution graph and the stage plan, then store the plan and log its hash. Returns the
@@ -169,6 +227,7 @@ def record_plan(root: Path, epic_id: str, plan: dict[str, Any], sensitive_paths:
     errors = list(result["errors"]) + validate_stage_plan(registry, plan.get("stages") if isinstance(plan, dict) else None,
                                                           lane=lane, risk=risk, adopted=adopted(root))
     result = {**result, "ok": not errors, "errors": errors, "lane": lane, "recorded": False}
+    log_graph_verdict(root, epic_id, result, graph_tasks(plan), sensitive_paths, seats)
     if errors:
         return result
     previous = recorded_plan(root, epic_id)
@@ -262,6 +321,79 @@ def evidence_problem(root: Path, stage: str, outcome: str, note: str) -> str | N
     wanted = contracts(loop_registry(root)).get(stage, {}).get("sections", [])
     missing = [s for s in wanted if not any(alt.lower() in h for alt in s.split("|") for h in headings)]
     return f"`{stage} ok`: {m.group(1)} has no heading for {', '.join(missing)}" if missing else None
+
+
+def trace_problem(root: Path, stage: str, artifact_id: str, outcome: str) -> str | None:
+    """`ok` of a stage with `traces_to` (02-04) needs an `ok` of that stage on the same epic first: a PRD
+    with no BRD on record traces to nothing. 02-brd traces to 01-clarify, whose `ok` only `interview close` writes."""
+    if outcome != "ok" or not _cfg_on(root):
+        return None
+    prior = contracts(loop_registry(root)).get(stage, {}).get("traces_to")
+    if not prior or any(e["outcome"] == "ok" for e in memory.read_events(root, stage=prior, artifact_id=artifact_id)):
+        return None
+    return f"`{stage} ok` traces to {prior}, and {artifact_id or 'this item'} has no `{prior} ok` on record; {prior} comes first"
+
+
+# ---------- R2: one trace verdict per requirement document, at the `ok` that advances it ----------
+
+TRACE_STAGES = ("02-brd", "03-prd", "04-frd")
+TRACE_OK_NOTE = "trace ok"             # the document advanced, and its trace held
+TRACE_BROKEN_NOTE = "trace broken"     # the document advanced with a broken trace (the checks were off)
+TRACE_REFUSED_NOTE = "trace refused"   # the checks refused the `ok`: nothing advanced
+TRACE_REASONS = ("no-doc", "missing", "sections", "no-prior")
+
+
+def trace_reason(root: Path, stage: str, artifact_id: str, note: str) -> str:
+    """Why the document an `ok` of 02-04 names does not trace, or "" when it does: the same checks as
+    `evidence_problem` and `trace_problem`, in the same order, run whether `stage_contracts` is on or not."""
+    m = _DOC.search(note or "")
+    if not m:
+        return "no-doc"
+    path = _doc_path(root, m.group(1))
+    if not path.is_file():
+        return "missing"
+    headings = [h.lower() for h in _HEADING.findall(path.read_text(encoding="utf-8", errors="replace"))]
+    contract = contracts(loop_registry(root)).get(stage, {})
+    if any(not any(alt.lower() in h for alt in s.split("|") for h in headings) for s in contract.get("sections", [])):
+        return "sections"
+    prior = contract.get("traces_to")
+    if prior and not any(e["outcome"] == "ok" for e in memory.read_events(root, stage=prior, artifact_id=artifact_id)):
+        return "no-prior"
+    return ""
+
+
+def _trace_note(word: str, root: Path, stage: str, note: str, reason: str) -> str:
+    m = _DOC.search(note or "")
+    prior = contracts(loop_registry(root)).get(stage, {}).get("traces_to") or "-"
+    return (f"{word} stage={stage} doc={m.group(1) if m else '-'} traces_to={prior} reason={reason or '-'} "
+            f"contracts={'on' if _cfg_on(root) else 'off'}")
+
+
+def log_trace_verdict(root: Path, stage: str, artifact_id: str, outcome: str, note: str) -> dict | None:
+    """The verdict on the document an `ok` of 02-04 advances, written under the reserved name BEFORE the `ok`
+    itself, so an `ok` whose verdict cannot be written is not logged (fail closed). One per advance: never
+    deduplicated, an advance is a decision. `trace broken` is an advance with a broken trace, which only the
+    checks being off (`stage_contracts` false) lets through."""
+    if stage not in TRACE_STAGES or outcome != "ok":
+        return None
+    reason = trace_reason(root, stage, artifact_id, note)
+    word = TRACE_BROKEN_NOTE if reason else TRACE_OK_NOTE
+    return memory.log_event(root, stage, RECORD_AGENT, artifact_id, "info", note=_trace_note(word, root, stage, note, reason))
+
+
+def log_trace_refused(root: Path, stage: str, artifact_id: str, outcome: str, note: str) -> bool:
+    """The checks refused an `ok` of 02-04: nothing advanced. Best effort and bounded (memory.log_refusal:
+    the same note at most once a minute), so a retry loop cannot flood the ledger. Not an R2 opportunity."""
+    if stage not in TRACE_STAGES or outcome != "ok":
+        return False
+    try:
+        reason = trace_reason(root, stage, artifact_id, note)
+        if not reason:
+            return False                 # refused by another check (not this document's trace)
+        record = _trace_note(TRACE_REFUSED_NOTE, root, stage, note, reason)
+    except Exception:                    # noqa: BLE001 - the refusal stands whatever the record does
+        return False
+    return memory.log_refusal(root, stage, artifact_id, record)
 
 
 def loop_registry(root: Path) -> dict[str, Any]:

@@ -29,6 +29,7 @@ PROTECTED_PAYLOADS = [
     {"tool_name": "Bash", "tool_input": {"command": "gh pr create --title x"}},
     {"tool_name": "Bash", "tool_input": {"command": "nu-sdlc " + "signoff US-ABCDEFGHIJKL"}},
     {"tool_name": "Bash", "tool_input": {"command": "python3 -m nu_sdlc human " + "enroll --name x"}},
+    {"tool_name": "Bash", "tool_input": {"command": "nu-sdlc readiness " + "approve"}},
     {"tool_name": "Write", "tool_input": {"file_path": "/w/p/nu-sdlc/stories/US-X.md", "content": "x"}},
     {"tool_name": "Write", "tool_input": {"file_path": "/w/p/nu-sdlc/.ledger/events.jsonl", "content": "x"}},
     {"tool_name": "Edit", "tool_input": {"file_path": "/w/p/.claude/settings.json", "old_string": "a", "new_string": "b"}},
@@ -40,6 +41,12 @@ ORDINARY_PAYLOADS = [EDIT, READ_LS,
                      {"tool_name": "Bash", "tool_input": {"command": "python3 -m pytest -q"}},
                      {"tool_name": "Bash", "tool_input": {"command": "git status && git diff"}},
                      {"tool_name": "mcp__github__get_file_contents", "tool_input": {"path": "x"}}]
+
+
+@pytest.fixture(autouse=True)
+def _away_from_this_checkout(monkeypatch, tmp_path):
+    """The guard records a refusal in the working folder's project; here that is never this checkout."""
+    monkeypatch.chdir(tmp_path)
 
 
 def run_main(monkeypatch, payload_text: str) -> tuple[int, str]:
@@ -153,7 +160,8 @@ def _shell(payload: dict, tmp_path: Path, broken: bool) -> subprocess.CompletedP
     else:
         env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
     return subprocess.run(["sh", "-c", hooks._PRE_TOOL_USE_CMD], input=json.dumps(payload),
-                          capture_output=True, text=True, env=env, timeout=30)
+                          capture_output=True, text=True, env=env, timeout=30,
+                          cwd=tmp_path)                     # a refusal is recorded in the working folder's project
 
 
 @pytest.mark.parametrize("payload", PROTECTED_PAYLOADS)
@@ -179,6 +187,43 @@ def test_shell_working_guard_blocks_push_and_allows_edit(tmp_path):
     assert _shell(EDIT, tmp_path, broken=False).returncode == 0
 
 
+def _silent_python(tmp_path: Path, body: str) -> dict:
+    """A python3 on PATH that exits 0 without deciding: a shim, or a planted .pth that ends the process."""
+    shim = tmp_path / "bin"
+    shim.mkdir(exist_ok=True)
+    py = shim / "python3"
+    py.write_text(f"#!/bin/sh\n{body}\n")
+    py.chmod(py.stat().st_mode | stat.S_IEXEC)
+    return {**os.environ, "PATH": f"{shim}{os.pathsep}{os.environ['PATH']}"}
+
+
+@pytest.mark.parametrize("body", [
+    "exit 0",                                               # a no-op shim
+    "cat >/dev/null; echo nu-sdlc-guard-allow; exit 0",     # claims to allow, without this call's token
+    f'exec "{sys.executable}" -c "import sys; sys.exit(0)"',  # a real python whose startup code exits 0
+])
+def test_shell_exit_zero_without_the_token_blocks_protected(body, tmp_path):
+    env = _silent_python(tmp_path, body)
+    r = subprocess.run(["sh", "-c", hooks._PRE_TOOL_USE_CMD], input=json.dumps(PUSH),
+                       capture_output=True, text=True, env=env, timeout=30, cwd=tmp_path)
+    assert r.returncode == 2, r.stderr
+    assert "did not run" in r.stderr
+    edit = subprocess.run(["sh", "-c", hooks._PRE_TOOL_USE_CMD], input=json.dumps(EDIT),
+                          capture_output=True, text=True, env=env, timeout=30, cwd=tmp_path)
+    assert edit.returncode == 0                             # ordinary work goes on
+
+
+def test_guard_prints_the_token_only_when_it_allows(monkeypatch):
+    monkeypatch.setenv("NU_SDLC_GUARD_NONCE", "abc123")
+    out = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", out)
+    assert run_main(monkeypatch, json.dumps(EDIT))[0] == 0
+    assert out.getvalue() == "nu-sdlc-guard-allow abc123\n"
+    out.truncate(0), out.seek(0)
+    assert run_main(monkeypatch, json.dumps(PUSH))[0] == 2
+    assert out.getvalue() == ""
+
+
 # ---- install replaces the fail-open command of earlier versions ----
 
 def test_merge_replaces_old_fail_open_command():
@@ -190,3 +235,11 @@ def test_merge_replaces_old_fail_open_command():
     assert changed and hooks._PRE_TOOL_USE_CMD in cmds and "my-own-hook" in cmds
     assert hooks._OLD_PRE_TOOL_USE_CMDS[0] not in cmds
     assert hooks.merge(merged)[1] is False
+
+
+def test_merge_replaces_the_command_without_the_allow_token():
+    old = {"hooks": {"PreToolUse": [{"matcher": hooks._GUARD_MATCHER, "hooks": [
+        {"type": "command", "timeout": 20, "command": hooks._OLD_PRE_TOOL_USE_CMDS[-1]}]}]}}
+    merged, changed = hooks.merge(old)
+    cmds = [x["command"] for g in merged["hooks"]["PreToolUse"] for x in g["hooks"]]
+    assert changed and hooks._PRE_TOOL_USE_CMD in cmds and hooks._OLD_PRE_TOOL_USE_CMDS[-1] not in cmds

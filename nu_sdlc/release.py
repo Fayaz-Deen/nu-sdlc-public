@@ -6,8 +6,9 @@ events written under the reserved name.
 
 A release re-check (`gate --release`) never writes a story file. It logs one event per story under
 the reserved agent name, stage 12-release: `fail` with `release re-verify failed AC <n> commit=<sha>`,
-or `info` with `release re-verify ok commit=<sha>`. `nu-sdlc log` refuses the reserved name, so an
-agent cannot write one.
+or `info` with `release re-verify ok commit=<sha>`, each followed by `floor=<ok|fail|none>
+same=<yes|no>` (the story's last floor verdict, and whether it ran on that commit; IG3). `nu-sdlc log`
+refuses the reserved name, so an agent cannot write one.
 
 Evidence is current for the story's tip T when its commit C is T, or one of C and T is an ancestor
 of the other and only `release_paths` differ between them (repo-relative files, folders or globs).
@@ -23,6 +24,7 @@ merge rule is a seatbelt, and `verify base` and the repo-wide release gate still
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -33,7 +35,8 @@ from .artifacts import Artifact, load_config
 
 STAGE = "12-release"
 AGENT = "nu-sdlc"
-_REVERIFY = re.compile(r"^release re-verify (?:ok|failed AC [0-9, ]+) commit=([0-9a-f]{40,64})$")
+_REVERIFY = re.compile(r"^release re-verify (?:ok|failed AC [0-9, ]+) commit=([0-9a-f]{40,64})"
+                       r"(?: floor=(?:ok|fail|none) same=(?:yes|no))?$")
 _STAMP_COMMIT = re.compile(r"@([0-9a-f]{7,64})\)")
 
 
@@ -73,12 +76,19 @@ def where_problem(root: Path, story: Artifact) -> str | None:
 
 
 def log_reverify(root: Path, story_id: str, report: dict) -> None:
+    """IG3: the note carries the story's last floor verdict and whether it ran on this same commit
+    (`floor=ok|fail|none same=yes|no`), so a floor pass followed by a failed re-verify on that very
+    commit (Verified evidence that did not hold) is one event a selector can count."""
+    from . import floor
     commit = gitio.head(root) or ""
+    last = floor.last_result(root, story_id)
+    joined = f" floor={last[0] if last else 'none'} same={'yes' if last and last[1] == commit else 'no'}"
     if report["all_pass"]:
-        memory.log_event(root, STAGE, AGENT, story_id, "info", note=f"release re-verify ok commit={commit}")
+        memory.log_event(root, STAGE, AGENT, story_id, "info", note=f"release re-verify ok commit={commit}{joined}")
     else:
         failed = ", ".join(str(x["ac"]) for x in report["results"] if not x["pass"])
-        memory.log_event(root, STAGE, AGENT, story_id, "fail", note=f"release re-verify failed AC {failed} commit={commit}")
+        memory.log_event(root, STAGE, AGENT, story_id, "fail",
+                         note=f"release re-verify failed AC {failed} commit={commit}{joined}")
 
 
 def last_reverify(root: Path, story_id: str) -> tuple[bool, str] | None:
@@ -214,29 +224,101 @@ def coverage_problems(root: Path, story: Artifact) -> list[str]:
 
 
 def _path_problems(root: Path, story: Artifact) -> list[str]:
+    return _path_verdict(root, story)[0]
+
+
+def _path_verdict(root: Path, story: Artifact) -> tuple[list[str], str]:
+    """(problems, reason): reason is `none`, `empty` (nothing of its own on its branch), `unmeasured` or
+    `undeclared` (a changed path outside its Blast-Radius)."""
     found, why, _ = gitio.measure(root, story)
     try:
         if found is not None and _nothing_of_its_own(root, story, found):
             return [f"{story.id}: the story's branch holds no change of its own - its work is not on its branch; "
-                    "a human abandons a story that needs no change"]
+                    "a human abandons a story that needs no change"], "empty"
     except ValueError:
         pass                                   # an unreadable Blast-Radius: reported below
     out, why = undeclared(root, story)
     if out is None:
         return [f"{story.id}: the paths it changed cannot be measured ({why}) - its branch and worktree are put back "
-                "where `nu-sdlc branch start` left them before it is released"]
+                "where `nu-sdlc branch start` left them before it is released"], "unmeasured"
     if out:
         shown = ", ".join(out[:10]) + (" ..." if len(out) > 10 else "")
         return [f"{story.id}: changed outside its Blast-Radius: {shown} - `nu-architect` widens it with "
-                f"`nu-sdlc field {story.id} Blast-Radius <paths>` when the change belongs to the story"]
-    return []
+                f"`nu-sdlc field {story.id} Blast-Radius <paths>` when the change belongs to the story"], "undeclared"
+    return [], "none"
+
+
+# Evidence (A1): the release-time path check of one story, under the reserved name, stage 12-release:
+#   release paths ok story=<id> done=<yes|no> commit=<tip>
+#   release paths refused reason=<config|empty|unmeasured|undeclared> story=<id> done=<yes|no> commit=<tip>
+# One event per story per decision: `done=no` at each decision that rests on the check (the move to Done,
+# `gate --release --story` of a story not yet Done); `done=yes` once per Done story and tip, the first time a
+# repo-wide (or story) release gate judges it again (evidence only: a Done story's paths were checked at the
+# move, and `pr sync` moves to Done without this check). `done=yes` with `reason=undeclared`, `empty` or
+# `config` is a Done story whose paths the check refuses: an escape. `nu-sdlc log` refuses the prefix.
+PATHS_NOTE = "release paths"
+PATHS_REASONS = ("config", "empty", "unmeasured", "undeclared")
+_PATHS_DONE = re.compile(r"^release paths (?:ok|refused reason=\S+) story=(\S+) done=yes commit=(\S+)$")
+
+
+def checked_coverage(root: Path, story: Artifact) -> list[str]:
+    """`coverage_problems` at a decision that rests on it, plus its verdict as evidence (best effort: the
+    answer stands either way)."""
+    problems = coverage_problems(root, story)
+    log_release_paths(root, story)
+    return problems
+
+
+def log_release_paths(root: Path, story: Artifact, cache: dict | None = None) -> None:
+    """One A1 verdict on the story's measured paths; nothing for a story with no recorded `branch start`
+    (it has no measured paths). A Done story is judged once per tip: a later gate on the same tip writes
+    nothing, so repeated release gates do not multiply one story's opportunity."""
+    with contextlib.suppress(Exception, SystemExit):
+        if branch.recorded_start(root, story.id) is None:
+            return
+        done = story.status == "Done"
+        tip = story_tip(root, story) or "-"
+        if done and (story.id, tip) in _shared(cache, "paths_judged", lambda: _judged_done(root)):
+            return
+        reason = "config" if gitio.agent_config_changes(root, story) else _path_verdict(root, story)[1]
+        tail = f"story={story.id} done={'yes' if done else 'no'} commit={tip}"
+        if reason == "none":
+            memory.log_event(root, STAGE, AGENT, story.id, "info", note=f"{PATHS_NOTE} ok {tail}")
+        else:
+            memory.log_event(root, STAGE, AGENT, story.id, "fail", note=f"{PATHS_NOTE} refused reason={reason} {tail}")
+        if done and cache is not None:
+            cache["paths_judged"].add((story.id, tip))
+
+
+def _judged_done(root: Path) -> set[tuple[str, str]]:
+    """(story, tip) of every `done=yes` path verdict on record under the reserved name."""
+    return {(m[1], m[2]) for e in memory.read_events(root, stage=STAGE)
+            if e["agent"] == AGENT and (m := _PATHS_DONE.match(e["note"] or ""))}
 
 
 def log_release_gate(root: Path, *, ok: bool) -> None:
-    """The repo-wide `gate --release` result with the commit it ran on: RELEASE_READY and FAILED read it."""
+    """The repo-wide `gate --release` result with the commit it ran on: RELEASE_READY and FAILED read it.
+    `released=yes` when a human already recorded that commit as released (IG3, D1 evidence): a released
+    commit that fails its own release gate later is a gate escape, in one event."""
     commit = gitio.head(root) or ""
     memory.log_event(root, STAGE, AGENT, "", "info" if ok else "fail",
-                     note=f"release gate {'ok' if ok else 'fail'} commit={commit}")
+                     note=f"release gate {'ok' if ok else 'fail'} commit={commit} "
+                          f"released={'yes' if released(root, commit) else 'no'}")
+
+
+# Evidence (D1): each `release record` decision, under the reserved name (the record itself is the human's):
+#   release record ok <tag> commit=<sha> gate=ok gate_at=<time of the release gate it relied on>
+#   release record refused reason=<tag|branch|gate|moved|state|evals|auth> commit=<sha or ->
+# A refusal is the gate working; `nu-sdlc log` refuses both prefixes under any name.
+RECORD_OK_NOTE = "release record ok"
+RECORD_REFUSED_NOTE = "release record refused"
+RECORD_REFUSAL_REASONS = ("tag", "branch", "gate", "moved", "state", "evals", "auth")
+
+
+def _record_refused(root: Path, reason: str, tip: str | None) -> None:
+    """Best effort and bounded (memory.log_refusal): the refusal stands whether or not it is recorded."""
+    memory.log_refusal(root, STAGE, "", f"{RECORD_REFUSED_NOTE} reason={reason} commit={tip or '-'}",
+                       key=f"{RECORD_REFUSED_NOTE} reason={reason} ")
 
 
 # ---------- merge evidence ----------
@@ -308,7 +390,7 @@ def _pull_request_opened(root: Path, e: dict) -> bool:
     return bool(m) and human.cited_problem(root, m.group(1), "pr-open", e["artifact_id"]) is None
 
 
-_PROFILE_INTEGRATION = re.compile(r'^profile set (?P<scope>integration="[a-z]+") auth=(?P<nonce>[0-9a-f]{16})$')
+_PROFILE_INTEGRATION = re.compile(r'^profile set (?P<scope>integration="[a-z]+")(?: policy=\S+)? auth=(?P<nonce>[0-9a-f]{16})$')
 
 
 def _human_set_integration(root: Path, note: str) -> bool:
@@ -377,7 +459,7 @@ def done_problems(root: Path, story: Artifact) -> list[str]:
         return [f"{story.id}: with a pull request a story is Done only through `nu-sdlc pr sync {story.id}`, "
                 "which sees the merge"]
     out = [p for p in (evidence_problem(root, story),) if p]
-    out += coverage_problems(root, story)
+    out += checked_coverage(root, story)       # A1 evidence: the move to Done is a release-time path check
     out += [p for p in (merge_problem(root, story),) if p]
     return out
 
@@ -534,6 +616,96 @@ def _base_check(root: Path, tip: str | None, kind: str) -> str | None:
     return found
 
 
+EVALS_NOTE = "evals"
+# O4 (docs/audit-100-readiness/level5-contracts.proposed.json): one eval run recorded on a commit, judged at
+# once against the `evals.min_pass_rate` in force, under the reserved name, which `nu-sdlc log` refuses:
+#   evals ok|fail pass_rate=<r> threshold=<t|edited> runs=<n> repeat=<n> commit=<sha>
+#   evals unchecked pass_rate=<r> threshold=- runs=<n> repeat=<n> commit=<sha>   (no key set: nothing gated)
+#   evals refused reason=<uncommitted|commit> commit=<sha|->                   (evals/run.py records nothing)
+# `threshold=edited`: config.json differs from the policy on record for the key (a hand edit or removal),
+# so no threshold is trusted and the run is a failure.
+EVALS_OK_NOTE = "evals ok"
+EVALS_FAIL_NOTE = "evals fail"
+EVALS_UNCHECKED_NOTE = "evals unchecked"
+EVALS_REFUSED_NOTE = "evals refused"
+EVALS_LEGACY_NOTE = "evals pass_rate="                  # the format before O4, still read by evals_result
+EVALS_REFUSAL_REASONS = ("uncommitted", "commit")
+_EVALS = re.compile(r"^evals (?:(?:ok|fail|unchecked) )?pass_rate=(?P<rate>[01]\.[0-9]{3}) "
+                    r"(?:threshold=(?:[01]\.[0-9]{3}|-|edited) )?runs=(?P<runs>[0-9]+) repeat=(?P<repeat>[0-9]+) "
+                    r"commit=(?P<commit>[0-9a-f]{40,64})$")
+
+
+def _evals_threshold(root: Path) -> str:
+    """The `evals.min_pass_rate` in force as written in the O4 note: `0.900`, `-` (no key) or `edited`
+    (config.json no longer holds the policy on record for the key)."""
+    from . import profile
+    if any("evals.min_pass_rate" in p for p in profile.policy_problems(root)):
+        return "edited"
+    threshold = profile.effective(root)["evals_min_pass_rate"]
+    if threshold is None:
+        return "-"
+    try:
+        t = float(threshold)
+    except (TypeError, ValueError):
+        return "edited"
+    return f"{t:.3f}" if 0.0 <= t <= 1.0 else "edited"
+
+
+def evals_note(pass_rate: float, threshold: str, *, runs: int, repeat: int, commit: str) -> str:
+    """The O4 note of one eval run: ok at or above the threshold, fail under it or with no trusted one."""
+    rate = f"{pass_rate:.3f}"
+    if threshold == "-":
+        head = EVALS_UNCHECKED_NOTE
+    elif threshold != "edited" and float(rate) >= float(threshold):
+        head = EVALS_OK_NOTE
+    else:
+        head = EVALS_FAIL_NOTE
+    return f"{head} pass_rate={rate} threshold={threshold} runs={int(runs)} repeat={int(repeat)} commit={commit}"
+
+
+def log_evals(root: Path, pass_rate: float, *, runs: int, repeat: int, commit: str) -> None:
+    """The overall pass rate of an eval run (`evals/run.py --record-in`), under the reserved name, which
+    `nu-sdlc log` refuses, bound to the commit the evals ran on and judged against the threshold in force."""
+    if not 0.0 <= pass_rate <= 1.0 or not re.fullmatch(r"[0-9a-f]{40,64}", commit or ""):
+        raise ValueError(f"not an eval result: pass_rate={pass_rate!r} commit={commit!r}")
+    note = evals_note(pass_rate, _evals_threshold(root), runs=runs, repeat=repeat, commit=commit)
+    memory.log_event(root, STAGE, AGENT, "", "fail" if note.startswith(EVALS_FAIL_NOTE + " ") else "info", note=note)
+
+
+def log_evals_refused(root: Path, reason: str, commit: str | None) -> None:
+    """Bounded evidence that an eval run was not recorded (memory.log_refusal: best effort, once a minute)."""
+    assert reason in EVALS_REFUSAL_REASONS, reason
+    c = commit if re.fullmatch(r"[0-9a-f]{40,64}", commit or "") else "-"
+    memory.log_refusal(root, STAGE, "", f"{EVALS_REFUSED_NOTE} reason={reason} commit={c}")
+
+
+def evals_result(root: Path, tip: str | None) -> float | None:
+    """The pass rate of the latest eval run the CLI recorded on exactly `tip`, or None."""
+    found = None
+    for e in memory.read_events(root, stage=STAGE, agent=AGENT, artifact_id="") if tip else []:
+        m = _EVALS.match(e["note"])
+        if m and m["commit"] == tip:
+            found = float(m["rate"])
+    return found
+
+
+def evals_problem(root: Path, tip: str | None) -> str | None:
+    """Why the release of `tip` is refused for its evals, or None. Only with the human-set
+    `evals.min_pass_rate`: no key, no check."""
+    from . import profile
+    threshold = profile.effective(root)["evals_min_pass_rate"]
+    if threshold is None:
+        return None
+    rate = evals_result(root, tip)
+    if rate is None:
+        return (f"no eval result on record for {(tip or 'no commit')[:7]}: run `python3 evals/run.py --repeat N "
+                "--record-in <repo>` on this commit; nothing was recorded")
+    if rate < float(threshold):
+        return (f"the eval pass rate on {tip[:7]}: {rate:.3f} is under {threshold} (evals.min_pass_rate); "
+                "nothing was recorded")
+    return None
+
+
 def _ledger_grew_otherwise(before: bytes, after: bytes) -> bool:
     """The ledger holds more than the authorization the prompt wrote: it was cut back or rewritten, or
     another event (a verify run, a review, a move) landed while the passphrase was asked."""
@@ -544,8 +716,9 @@ def _ledger_grew_otherwise(before: bytes, after: bytes) -> bool:
             e = json.loads(raw) if raw.strip() else {}
         except ValueError:
             return True
+        # the authorization, and the keyed verdict `authorize` writes just before it (human.check_note)
         if e and not (e.get("agent") == "nu-sdlc" and e.get("stage") == "human"
-                      and str(e.get("note", "")).startswith("auth ")):
+                      and str(e.get("note", "")).startswith(("auth ", "auth-check ok "))):
             return True
     return False
 
@@ -556,19 +729,29 @@ def record(root: Path, tag: str, by: str | None = None) -> dict:
     release gate runs again first, and the base tip must not move while the passphrase is asked."""
     from . import human, status
     if not _TAG.fullmatch(tag or ""):
+        _record_refused(root, "tag", None)
         raise SystemExit("a tag is letters, digits, `.`, `_`, `+` or `-` (at most 64), and starts with a letter or digit")
     base, tip = base_tip(root)
     # fixed before the gate runs again, so the gate judges this state and nothing changed meanwhile (R-5)
     before_gate = _snapshot(root, tip)
-    _recheck_before_record(root, base, tip)
+    try:
+        _recheck_before_record(root, base, tip)
+    except SystemExit as e:
+        _record_refused(root, "gate" if "release gate, run again" in str(e) else "branch", tip)
+        raise
     if (moved := _moved(before_gate, _snapshot(root, base_tip(root)[1]))):
+        _record_refused(root, "moved", tip)
         raise SystemExit(f"changed while the release gate ran again: {', '.join(moved[:10])}"
                          + (" ..." if len(moved) > 10 else "") + "; nothing was recorded. Run `nu-sdlc release "
                          "record` again")
     state = status.completion(root)
     if state not in (status.RELEASE_READY, status.RELEASED):
+        _record_refused(root, "state", tip)
         raise SystemExit(f"the repo is {state}, not RELEASE_READY: every story Done and merged, every hard-gate "
                          f"story signed, and `nu-sdlc gate --release` passed on {base} at its tip; nothing was recorded")
+    if (problem := evals_problem(root, tip)):
+        _record_refused(root, "evals", tip)
+        raise SystemExit(problem)
     by = human.default_name(root, by)
     # `authorize` checks every authorization `by` made with the key (a forged one refuses the record);
     # those of other enrolled humans it cannot check: the human is told how many before typing
@@ -580,15 +763,23 @@ def record(root: Path, tag: str, by: str | None = None) -> dict:
     if others:
         shown.append(f"{others} authorization(s) by other humans are not checked by this passphrase, their own "
                      "audit checks them")
-    nonce = human.authorize(root, "release-record", f"{tag}@{tip}", by, detail="\n".join(shown))
+    try:
+        nonce = human.authorize(root, "release-record", f"{tag}@{tip}", by, detail="\n".join(shown))
+    except SystemExit:
+        _record_refused(root, "auth", tip)
+        raise
     moved = _moved(before, _snapshot(root, base_tip(root)[1]))
     if _ledger_grew_otherwise(ledger_before, ledger.read_bytes() if ledger.exists() else b""):
         moved.append("the ledger (an event other than this authorization)")
     if moved:
+        _record_refused(root, "moved", tip)
         raise SystemExit(f"changed while the passphrase was asked: {', '.join(moved[:10])}"
                          + (" ..." if len(moved) > 10 else "") + f"; nothing was recorded. Run `nu-sdlc release "
                          "record` again: it checks everything again, on the base tip as it is now")
     memory.log_event(root, STAGE, by, "", "info", note=f"{RECORD_NOTE} {tag} commit={tip} {human.cite(nonce)}")
+    with contextlib.suppress(Exception, SystemExit):      # D1 evidence: the record cites the gate it relied on
+        memory.log_event(root, STAGE, AGENT, "", "info", note=f"{RECORD_OK_NOTE} {tag} commit={tip} gate=ok "
+                                                             f"gate_at={(gate_record(root, tip) or ('', '-'))[1]}")
     return {"tag": tag, "branch": base, "commit": tip, "by": by, "unchecked_authorizations_by_others": others}
 
 
@@ -630,7 +821,273 @@ def rollback(root: Path, tag: str, by: str | None = None) -> dict:
     nonce = human.authorize(root, "release-rollback", f"{tag}@{commit}", by,
                             detail=f"record that release {human.show(tag, 64)} at {commit[:7]} was rolled back")
     memory.log_event(root, STAGE, by, "", "info", note=f"{ROLLBACK_NOTE} {tag} commit={commit} {human.cite(nonce)}")
-    return {"tag": tag, "commit": commit, "by": by, "lifecycle": "ROLLED_BACK"}
+    return {"tag": tag, "commit": commit, "by": by, "lifecycle": "ROLLED_BACK",
+            "reverted": "nothing: this is a record of a rollback a human made with the deploy tool; "
+                        "`release smoke` on the release rolled back to verifies it"}
+
+
+SMOKE_NOTE = "post-deploy smoke"
+
+# Evidence (D2): the verdict on an authorized rollback, under the reserved name, written by `release smoke`
+# right after its own record, on the FIRST smoke of another recorded release after the rollback record:
+#   rollback verified <tag> commit=<rolled-back sha> rollback=<auth nonce> to=<tag> to_commit=<sha> env=<e> class=<c> reason=-
+#   rollback unverified <tag> commit=<sha> rollback=<nonce> to=<tag> to_commit=<sha> env=<e> class=<c> reason=<why>
+# Verified only when that smoke passed, its health check did not fail, the environment is classified, and the
+# version probe showed the environment running the release rolled back to (deployed == to_commit). Otherwise
+# unverified, with reason= the smoke's own reason (smoke-failed|timeout|probe-failed|wrong-commit|wrong-artifact)
+# or health-failed | unclassified | no-probe. One verdict per authorized rollback record (by its nonce); a rollback
+# whose first later smoke of another release came before this code (no verdict then) is never judged late.
+# `nu-sdlc log` refuses both prefixes under any name.
+ROLLBACK_VERIFIED_NOTE = "rollback verified"
+ROLLBACK_UNVERIFIED_NOTE = "rollback unverified"
+_ROLLBACK_VERDICT = re.compile(r"^rollback (?:verified|unverified) \S+ commit=[0-9a-f]+ rollback=(?P<nonce>[0-9a-f]{16}) ")
+
+
+def _rollback_reason(ok: bool, reason: str, health: str, cls: str, deployed: str, commit: str) -> str:
+    if not ok:
+        return reason if reason not in ("", "-") else "smoke-failed"
+    if health == "failed":
+        return "health-failed"
+    if cls == "unclassified":
+        return "unclassified"
+    if deployed != commit:
+        return "no-probe"
+    return "-"
+
+
+def judge_rollbacks(root: Path, *, tag: str, commit: str, env: str, cls: str, ok: bool,
+                    reason: str = "-", health: str = "-", deployed: str = "-") -> int:
+    """After `release smoke` recorded the smoke of release `tag` at `commit`: one verdict on every authorized
+    rollback of another commit that has none yet and that no smoke of another release followed before this
+    one. Best effort: the smoke's own record and answer stand. Returns how many verdicts were written."""
+    from . import human
+    written = 0
+    with contextlib.suppress(Exception, SystemExit):
+        events = memory.read_events(root, stage=STAGE)
+        smokes = smoke_results(root)
+        if not smokes or smokes[-1]["commit"] != commit:
+            return 0                                 # this smoke's own record is not the last one: judge nothing
+        own = smokes[-1]["i"]
+        judged = {m["nonce"] for e in events
+                  if e.get("agent") == AGENT and (m := _ROLLBACK_VERDICT.match(e.get("note") or ""))}
+        why = _rollback_reason(ok, reason, health, cls, deployed, commit)
+        word = ROLLBACK_VERIFIED_NOTE if why == "-" else ROLLBACK_UNVERIFIED_NOTE
+        for i, e in enumerate(events):
+            m = _ROLLBACK.match(e.get("note") or "")
+            if not m or i > own or m["commit"] == commit or m["nonce"] in judged:
+                continue
+            if any(i < s["i"] < own and s["commit"] != m["commit"] for s in smokes):
+                continue                             # not the first smoke of another release after it
+            if human.cited_problem(root, m["nonce"], "release-rollback", f"{m['tag']}@{m['commit']}") is not None:
+                continue                             # an unauthorized rollback record is no rollback
+            memory.log_event(root, STAGE, AGENT, "", "info" if word == ROLLBACK_VERIFIED_NOTE else "fail",
+                             note=f"{word} {m['tag']} commit={m['commit']} rollback={m['nonce']} to={tag} "
+                                  f"to_commit={commit} env={env} class={cls} reason={why}")
+            judged.add(m["nonce"])
+            written += 1
+    return written
+
+
+
+def smoke(root: Path, tag: str, env: str) -> dict:
+    """`nu-sdlc release smoke --tag <v> --env <name>`: after a human deployed a recorded release (or rolled
+    back to one), the CLI runs the profile's `release.smoke` (and `release.health`, `release.version_probe`
+    when set) against that environment and logs the result under the reserved name, which `nu-sdlc log`
+    refuses (deploy.py). nu-sdlc deploys and reverts nothing itself."""
+    from . import deploy
+    return deploy.smoke(root, tag, env)
+
+
+def smoke_results(root: Path) -> list[dict]:
+    """Every post-deploy smoke the CLI logged, oldest first (events under another name are ignored)."""
+    from . import deploy
+    return deploy.results(root)
+
+
+def post_deploy_failure(root: Path) -> dict | None:
+    """A deployed release is failing: in some environment the latest post-deploy smoke on record failed,
+    and no authorized rollback of that release came after it. Each environment is judged on its own
+    latest smoke, so a pass in `test` never lifts a failure in `production`. `next` then hands out only
+    hotfix stories (loop._waits_for), until a passing smoke in that environment or a human's rollback
+    record. None when nothing is failing; otherwise the most recent failing environment."""
+    latest: dict[str, dict] = {}
+    for s in smoke_results(root):
+        latest[s["env"]] = s
+    events = None
+    failing = []
+    for last in latest.values():
+        if last["word"] != "failed":
+            continue
+        if rolled_back(root, last["commit"]):
+            events = events if events is not None else memory.read_events(root, stage=STAGE)
+            if any(i > last["i"] and (m := _ROLLBACK.match(e.get("note") or "")) and m["commit"] == last["commit"]
+                   for i, e in enumerate(events)):
+                continue
+        failing.append(last)
+    if not failing:
+        return None
+    last = max(failing, key=lambda s: s["i"])
+    return {"tag": last["tag"], "env": last["env"], "commit": last["commit"], "ts": last["ts"]}
+
+
+SBOM_NOTE = "sbom recorded"
+_SBOM = re.compile(r"^sbom recorded (?P<tag>\S+) commit=(?P<commit>[0-9a-f]{40,64}) sha256=(?P<sha256>[0-9a-f]{64}) "
+                   r"format=(?P<format>cyclonedx|spdx) components=(?P<components>[0-9]+)$")
+SBOM_TIMEOUT_SEC = 900
+
+
+def _sbom_path(root: Path, tag: str) -> Path:
+    from .artifacts import state_root
+    return state_root(root) / "sbom" / f"{tag}.json"
+
+
+def _sbom_shape(text: str) -> tuple[str, int] | None:
+    """(format, number of components) when the text is a CycloneDX or SPDX JSON document, else None."""
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(doc, dict):
+        return None
+    if doc.get("bomFormat") == "CycloneDX" and isinstance(doc.get("components"), list):
+        return "cyclonedx", len(doc["components"])
+    if str(doc.get("spdxVersion", "")).startswith("SPDX-") and isinstance(doc.get("packages"), list):
+        return "spdx", len(doc["packages"])
+    return None
+
+
+def sbom(root: Path, tag: str) -> dict:
+    """`nu-sdlc release sbom --tag <v>`: for a release a human recorded, the CLI runs the profile's
+    `release.sbom` (it gets NU_SDLC_RELEASE_TAG and NU_SDLC_COMMIT), keeps its stdout as
+    `<state>/sbom/<tag>.json` when it is a CycloneDX or SPDX JSON document, and logs the file's sha256 with
+    the tag and commit under the reserved name. That record is the release's provenance; `sbom_problems`
+    (part of the gate) fails when the kept file no longer matches it."""
+    import os
+    import subprocess
+    from . import profile
+    cmd = profile.effective(root).get("release_sbom")
+    if not cmd:
+        raise SystemExit("no SBOM command: a human sets `nu-sdlc profile set release.sbom <command>` "
+                         "(`nu-sdlc profile show` suggests one); nothing was run or recorded")
+    commit = _recorded_tags(root).get(tag or "")
+    if commit is None:
+        raise SystemExit(f"no recorded release {tag!r}; an SBOM is evidence for a release a human recorded")
+    if not _TAG.fullmatch(tag):
+        raise SystemExit(f"the tag {tag!r} is not a plain name; nothing was written")
+    environ = {**os.environ, "NU_SDLC_RELEASE_TAG": tag, "NU_SDLC_COMMIT": commit}
+    try:
+        proc = subprocess.run(cmd, shell=True, cwd=root, capture_output=True, text=True, env=environ,
+                              timeout=SBOM_TIMEOUT_SEC)
+    except subprocess.TimeoutExpired:
+        sbom_check(root, tag, commit, "timeout")
+        raise SystemExit(f"release.sbom did not finish in {SBOM_TIMEOUT_SEC}s; nothing was recorded") from None
+    if proc.returncode != 0:
+        sbom_check(root, tag, commit, "exit")
+        raise SystemExit(f"release.sbom exited {proc.returncode}; nothing was recorded: "
+                         f"{' | '.join(proc.stderr.strip().splitlines()[-3:])}")
+    shape = _sbom_shape(proc.stdout)
+    if shape is None:
+        sbom_check(root, tag, commit, "shape")
+        raise SystemExit("release.sbom did not print a CycloneDX (bomFormat, components) or SPDX (spdxVersion, "
+                         "packages) JSON document; nothing was recorded")
+    data = proc.stdout.encode("utf-8")
+    path = _sbom_path(root, tag)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+    digest = hashlib.sha256(data).hexdigest()
+    fmt, count = shape
+    memory.log_event(root, STAGE, AGENT, "", "info",
+                     note=f"{SBOM_NOTE} {tag} commit={commit} sha256={digest} format={fmt} components={count}")
+    shown = path.relative_to(root) if path.is_relative_to(root) else path
+    return {"tag": tag, "commit": commit, "format": fmt, "components": count, "sha256": digest, "file": str(shown)}
+
+
+def sbom_results(root: Path) -> dict[str, dict]:
+    """The latest SBOM the CLI recorded for each tag (events under another name are ignored)."""
+    out: dict[str, dict] = {}
+    for e in memory.read_events(root, stage=STAGE):
+        if e.get("agent") == AGENT and (m := _SBOM.match(e.get("note") or "")):
+            out[m["tag"]] = {**m.groupdict(), "components": int(m["components"])}
+    return out
+
+
+# Evidence (S6): one verdict per recorded release, under the reserved name, written when it changes:
+#   sbom check ok <tag> commit=<sha> sha256=<first 12>        the kept SBOM matches the one on record
+#   sbom check fail <tag> commit=<sha> reason=<reason>        no provenance for that release
+# reason: `missing` (a recorded release with no SBOM on record when the release gate runs again),
+# `file-missing` or `changed` (the kept file is gone or differs), `exit`, `timeout` or `shape` (release.sbom
+# failed for it). `nu-sdlc log` refuses the prefix under any name.
+SBOM_CHECK_NOTE = "sbom check"
+SBOM_FAIL_REASONS = ("missing", "file-missing", "changed", "exit", "timeout", "shape")
+
+
+def sbom_check(root: Path, tag: str, commit: str, reason: str = "", sha256: str = "") -> bool:
+    """Write one verdict on the release `tag`, unless the last verdict on it says the same. Best effort:
+    it never changes the refusal or the gate's answer it records. True when an event was written."""
+    note = (f"{SBOM_CHECK_NOTE} fail {tag} commit={commit} reason={reason}" if reason
+            else f"{SBOM_CHECK_NOTE} ok {tag} commit={commit} sha256={sha256[:12]}")
+    try:
+        last = next((e["note"] for e in reversed(memory.read_events(root, stage=STAGE))
+                     if e["agent"] == AGENT and e["note"].startswith((f"{SBOM_CHECK_NOTE} ok {tag} ",
+                                                                      f"{SBOM_CHECK_NOTE} fail {tag} "))), None)
+        if last == note:
+            return False
+        memory.log_event(root, STAGE, AGENT, "", "info", note=note)
+        return True
+    except (Exception, SystemExit):
+        return False
+
+
+def record_sbom_checks(root: Path) -> int:
+    """The repo-wide release gate's verdict on every recorded release's SBOM (a release with none on record
+    is `missing`: by then the next release is being gated). How many events were written."""
+    results = sbom_results(root)
+    written = 0
+    for tag, commit in _recorded_tags(root).items():
+        rec = results.get(tag)
+        path = _sbom_path(root, tag)
+        if rec is None or rec["commit"] != commit:
+            reason = "missing"
+        elif not path.is_file():
+            reason = "file-missing"
+        elif hashlib.sha256(path.read_bytes()).hexdigest() != rec["sha256"]:
+            reason = "changed"
+        else:
+            reason = ""
+        written += sbom_check(root, tag, commit, reason, rec["sha256"] if rec else "")
+    return written
+
+
+def sbom_problems(root: Path) -> list[str]:
+    """A kept SBOM that is gone, or whose bytes no longer match the sha256 on record."""
+    problems = []
+    for tag, rec in sbom_results(root).items():
+        path = _sbom_path(root, tag)
+        if not path.is_file():
+            problems.append(f"sbom of release {tag} is missing: {SBOM_NOTE} sha256={rec['sha256'][:12]}")
+        elif hashlib.sha256(path.read_bytes()).hexdigest() != rec["sha256"]:
+            problems.append(f"sbom of release {tag} changed after it was recorded (sha256 on record "
+                            f"{rec['sha256'][:12]}); run `nu-sdlc release sbom --tag {tag}` again")
+    return problems
+
+
+def _post_deploy(root: Path, tip: str | None) -> dict:
+    """What the record shows after deploy: the last smoke of the tip, each environment's evidence by class
+    (deploy.evidence), and whether a rollback of the tip was followed by a passing smoke of another
+    recorded release."""
+    from . import deploy
+    smokes = smoke_results(root)
+    mine = [s for s in smokes if s["commit"] == tip]
+    out: dict = {"smoke": ({k: mine[-1][k] for k in ("word", "tag", "env", "ts")} if mine else None),
+                 **deploy.evidence(root, tip)}
+    events = memory.read_events(root, stage=STAGE)
+    backs = [i for i, e in enumerate(events) if (m := _ROLLBACK.match(e.get("note") or "")) and m["commit"] == tip]
+    if backs and rolled_back(root, tip):          # the rollback record carries a human's authorization
+        later = [s for s in smokes if s["i"] > backs[-1] and s["commit"] != tip]
+        out["rollback_verified"] = bool(later) and later[-1]["word"] == "ok"
+    return out
 
 
 def lifecycle(root: Path) -> dict:
@@ -640,6 +1097,7 @@ def lifecycle(root: Path) -> dict:
     RELEASE_IN_PROGRESS  ready, and the release agent logged `deploy started commit=<tip>` with nothing after
     RELEASE_FAILED     the base check failed on the tip, or the last deploy event of the tip is `deploy failed`
     RELEASED           a human's release record of the tip
+                       (RELEASE_FAILED instead when the tip's last `release smoke` failed)
     ROLLED_BACK        a human's release rollback of the tip, after its release record
     A deploy event is a fact the release agent reports; only the human-run commands record success or rollback."""
     from . import status
@@ -657,8 +1115,14 @@ def lifecycle(root: Path) -> dict:
         word = "RELEASE_IN_PROGRESS" if deploys else "RELEASE_READY"
     else:
         word = "RELEASE_NOT_READY"
+    post = _post_deploy(root, tip)
+    if word == "RELEASED" and post["smoke"] and post["smoke"]["word"] == "failed":
+        word = "RELEASE_FAILED"          # recorded, deployed, and its post-deploy check fails now
     ev = status.evidence(root)
-    return {"lifecycle": word, "completion": state, "branch": base, "commit": tip,
+    mine = [r for r in sbom_results(root).values() if r["commit"] == tip]
+    sbom_of_tip = ({k: mine[-1][k] for k in ("tag", "format", "components", "sha256")} if mine else None)
+    return {"lifecycle": word, "completion": state, "branch": base, "commit": tip, "post_deploy": post,
+            "sbom": sbom_of_tip,
             # where the word comes from: records on file; what was run again; what only a passphrase checks
             "evidence": {"source": "records any process running as this user can write",
                          "release_gate": ev["release_gate"], "authorizations": ev["authorizations"],

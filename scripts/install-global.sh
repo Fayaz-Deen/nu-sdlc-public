@@ -58,8 +58,19 @@ export PATH="$BIN:$PATH" NU_SDLC_ASSETS="$REPO"
 say "verifying"
 command -v nu-sdlc >/dev/null || { echo "nu-sdlc not on PATH even after install; open a new terminal and re-run, or check $BIN"; exit 1; }
 nu-sdlc --help >/dev/null && echo "  nu-sdlc --help: ok ($(command -v nu-sdlc))"
-T="$(mktemp -d)"; ( cd "$T" && nu-sdlc init --product smoke >/dev/null && [ "$(ls .claude/agents | wc -l | tr -d ' ')" = "28" ] ) && echo "  nu-sdlc init from another directory: ok (28 agents installed)" || { echo "  nu-sdlc init smoke test FAILED"; exit 1; }
+# as many agents as the checkout ships (a fixed count goes stale when an agent is added)
+N="$(ls "$REPO"/agents/nu-*.md | wc -l | tr -d ' ')"
+T="$(mktemp -d)"; ( cd "$T" && nu-sdlc init --product smoke >/dev/null && [ "$(ls .claude/agents | wc -l | tr -d ' ')" = "$N" ] ) && echo "  nu-sdlc init from another directory: ok ($N agents installed)" || { echo "  nu-sdlc init smoke test FAILED"; exit 1; }
 rm -rf "$T"
 say "making /nu-sdlc and the nu-* subagents visible in every repo (~/.claude)"
-nu-sdlc install --user | grep -E '"(agents|skills|target)"' | sed 's/^/  /'
+# A user-wide install changes ~/.claude for every repo, so it is a human's: it needs a human enrolled in
+# the current repo and a terminal for the passphrase. On a new machine nobody is enrolled yet; that is
+# not an install failure (`nu-sdlc init` installs the agents and skills into each product repo anyway).
+if OUT="$(nu-sdlc install --user 2>&1 </dev/tty)"; then
+  printf '%s\n' "$OUT" | grep -E '"(agents|skills|target)"' | sed 's/^/  /'
+else
+  echo "  skipped: the user-wide copy into ~/.claude is a human-only step and needs an enrolled human."
+  echo "  Each product repo gets the agents and skills from \`nu-sdlc init\` without it. To add it later, in a"
+  echo "  repo where you are enrolled (nu-sdlc human enroll --name <you>):  nu-sdlc install --user"
+fi
 say "done. Open a new terminal (or: source $RC). In Claude Code, type / and you will see /nu-sdlc; in a product repo run:  nu-sdlc init --product <name>"

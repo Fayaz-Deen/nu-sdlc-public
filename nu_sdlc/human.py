@@ -32,11 +32,21 @@ without a trace. A resume or a profile change made by editing the files directly
 check. Without `human_auth_required`, a record backdated to before the first enrollment passes as
 old. A weak passphrase can be guessed offline from the store (PBKDF2 makes it slow, not
 impossible). Push and merge with the user's own git-host token are outside the CLI.
+
+On macOS a human may keep the key (the PBKDF2 output, never the passphrase) in the login keychain
+(`nu-sdlc human keychain enable`, keychain.py). The store's record then holds `keychain`: the key's
+check value of KEYCHECK. `authorize` and `audit` then ask the keychain helper, after one Touch ID
+prompt the helper words from the one authorization it may make, for the new check values and for
+"ok" or "bad" on the earlier ones; the key never leaves the helper. Nothing else changes: the same
+refusal under Claude Code, the same terminal, the same messages and the same check values. A failed or
+cancelled Touch ID, or a key that does not match the marker, counts as a wrong passphrase; the marker
+is advisory, so a human who is there can always type.
 """
 
 from __future__ import annotations
 
 import calendar
+import contextlib
 import hashlib
 import hmac
 import json
@@ -48,7 +58,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import locks, memory
+from . import keychain, locks, memory
 from .artifacts import load_config, state_root
 
 ITERATIONS = 600_000         # PBKDF2-HMAC-SHA256 rounds for a new enrollment; stored per record
@@ -63,17 +73,19 @@ STAGE = "human"
 # what each action is called in a message: the command a human types
 ACTIONS = {
     "decision-resolve": "decision resolve", "verify-mark": "verify mark", "signoff": "signoff",
-    "pause": "pause", "resume": "resume", "profile-set": "profile set", "pr-open": "pr open",
+    "pause": "pause", "resume": "resume", "profile-set": "profile set", "profile-accept": "profile accept",
+    "pr-open": "pr open",
     "abandon": "transition <id> Abandoned", "interview-confirm": "interview confirm",
     "release-record": "release record", "release-rollback": "release rollback", "fit": "fit (fits, after a record that it did not)",
     "review-restamp": "review restamp",
     "install": "install (with --assets, --mcp, --user, --progress or outside assets)",
-    "enroll": "human enroll", "audit": "human audit",
+    "enroll": "human enroll", "audit": "human audit", "readiness-approve": "readiness approve",
 }
 # the command words the guard hook refuses for an agent (its _HUMAN_ONLY_CLI matches each)
-HUMAN_ONLY = ("decision resolve", "verify mark", "signoff", "pause", "resume", "profile set", "pr open",
-              "human enroll", "human audit", "install --assets", "install --mcp", "install --user",
-              "install --progress", "release record", "release rollback", "review restamp")
+HUMAN_ONLY = ("decision resolve", "verify mark", "signoff", "pause", "resume", "profile set", "profile accept",
+              "pr open",
+              "human enroll", "human audit", "human keychain", "install --assets", "install --mcp", "install --user",
+              "install --progress", "release record", "release rollback", "review restamp", "readiness approve")
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _HEX = re.compile(r"[0-9a-f]+")
@@ -83,6 +95,9 @@ _AUTH_NOTE = re.compile(r"^auth (?P<action>[a-z-]+) scope=(?P<scope>.*) by=(?P<b
 _ENROLL_NOTE = re.compile(r"^enroll (?P<name>\S+) fp=(?P<fp>[0-9a-f]{16})(?: by=(?P<by>\S+))?")
 _CITE = re.compile(r"\bauth=(?P<nonce>[0-9a-f]{16})\b")
 _ARTIFACT = re.compile(r"(?:EP|US|RV|DC)-[0-9A-Z]{12}")
+# approvals.approve: a readiness governance digest or level-5 evidence anchor, approved by a human
+_READINESS = re.compile(r"^readiness approve (?P<kind>governance|evidence)=(?P<value>[0-9a-f]{64})"
+                        r"(?: auth=(?P<nonce>[0-9a-f]{16}))?$")
 
 
 def now() -> str:
@@ -294,17 +309,55 @@ def _locked_out(root: Path, name: str) -> int:
     return max(0, int(fails[-1] + LOCK_SEC - time.time())) if len(fails) >= MAX_FAILS else 0
 
 
-def _own_audit(root: Path, name: str, key: bytes) -> list[str]:
+def _own_audit(root: Path, name: str, signer, data: bytes) -> list[str]:
     """What the human's own key finds wrong before a new authorization: an earlier authorization by
     `name` the passphrase did not make, a ledger changed before one, a broken chain, a ledger cut back
     since the last action's checkpoint. The gate has no secret and cannot check these; this can."""
-    p = memory._events_path(root)
-    data = p.read_bytes() if p.exists() else b""
-    failures, _ = _audit_ledger(data, {name: key}, set(enrolled(root)), {name})
+    return _own_audit_counted(root, name, signer, data)[0]
+
+
+def _own_audit_counted(root: Path, name: str, signer, data: bytes) -> tuple[list[str], int]:
+    """_own_audit, with how many of `name`'s earlier authorizations the key checked."""
+    failures, checked = _keyed_check(root, data, {name: signer}, set(enrolled(root)), {name})
     if load_config(root).get("human_auth_required"):  # another human the acting one never authorized (S-1)
         failures += _unauthorized_enrollments(memory.read_events(root))
-    return (failures + _checkpoint_problems(root, data, {name: key})
-            + [f"ledger hash chain: {x}" for x in memory.chain_problems(root)])
+    return failures + [f"ledger hash chain: {x}" for x in memory.chain_problems(root)], checked
+
+
+# ---------- evidence (S1): the keyed verdict and the refusals, under the reserved name ----------
+# `auth-check ok|fail action=<action> by=<names> checked=<n> failures=<n>`: what the human's key found
+# before an authorization (or in `human audit`). A failure is an authorization the passphrase did not
+# make, a ledger changed before one, a broken chain or a ledger cut back: something got past the
+# control. `auth-refused <action> reason=<no-terminal|claude-code|locked-out>`: a human-only action
+# refused before any passphrase was read. Counts and names only: never the passphrase, a key or a check
+# value. `nu-sdlc log` refuses both prefixes under any name.
+CHECK_NOTE = "auth-check"
+REFUSED_NOTE = "auth-refused"
+REFUSAL_REASONS = ("no-terminal", "claude-code", "locked-out")
+
+
+def _safe(name: str | None) -> str:
+    return name if isinstance(name, str) and _NAME.fullmatch(name) else "?"
+
+
+def check_note(action: str, names: list[str], checked: int, failures: int) -> str:
+    return (f"{CHECK_NOTE} {'fail' if failures else 'ok'} action={action} by={','.join(_safe(n) for n in names) or '?'} "
+            f"checked={checked} failures={failures}")
+
+
+def _record_refusal(root: Path, action: str, scope: str, reason: str, name: str | None = None) -> None:
+    """Best effort and bounded (memory.log_refusal): the refusal stands whether or not it is recorded."""
+    note = f"{REFUSED_NOTE} {action} reason={reason}" + (f" by={_safe(name)}" if name else "")
+    memory.log_refusal(root, STAGE, _artifact(scope), note)
+
+
+def _terminal_for(root: Path, words: str, action: str, scope: str = ""):
+    """_terminal, recording a refusal for want of a terminal (or under Claude Code) before it refuses."""
+    try:
+        return _terminal(words)
+    except SystemExit:
+        _record_refusal(root, action, scope, "claude-code" if os.environ.get("CLAUDECODE") == "1" else "no-terminal")
+        raise
 
 
 def authorization_count(root: Path) -> int:
@@ -354,6 +407,25 @@ def keyed_checked(root: Path, nonce: str) -> bool:
     return False
 
 
+def checkpoint_relation(root: Path) -> str:
+    """How the ledger stands to what the last keyed check on this machine saw (the store's checkpoint,
+    outside the repository): `match` (it still starts with those bytes), `mismatch` (it was cut back or
+    rewritten since) or `none` (no checkpoint, or one that cannot be read). No secret: the checkpoint's own
+    check value is not verified, so a process that rewrites the store as well reads as `match`."""
+    try:
+        cps = _store().get(_CHECKPOINTS)
+    except SystemExit:
+        return "none"
+    cp = cps.get(_repo_key(root)) if isinstance(cps, dict) else None
+    if not isinstance(cp, dict) or type(cp.get("length")) is not int or not isinstance(cp.get("sha256"), str):
+        return "none"
+    p = memory._events_path(root)
+    data = p.read_bytes() if p.exists() else b""
+    if len(data) < cp["length"] or hashlib.sha256(data[:cp["length"]]).hexdigest() != cp["sha256"]:
+        return "mismatch"
+    return "match"
+
+
 def not_checkable_here(root: Path) -> list[str]:
     """Enrolled names whose check value is not in this machine's store, or does not match the
     repository's fingerprint: their authorizations cannot be checked on this machine."""
@@ -371,55 +443,202 @@ def unchecked_by_others(root: Path, name: str) -> int:
                if (m := _AUTH_NOTE.match(e["note"])) and m["by"] != name)
 
 
-def _ask(root: Path, tty, words: str, scope: str, detail: str, name: str, rec: dict, action: str) -> bytes:
-    """Shows what is authorized, reads the passphrase, returns the key; a wrong one is logged and refused."""
-    if (left := _locked_out(root, name)):
-        raise SystemExit(f"{MAX_FAILS} wrong passphrases in a row for {name}: wait {left // 60 + 1} minute(s) and try "
-                         "again; nothing was changed")
-    # one line per line of the detail (a release lists what it releases), each made safe for the terminal
-    shown = "".join(f"  {show(line, 400)}\n" for line in (detail or scope).split("\n")[:15])
-    _say(tty, f"\nnu-sdlc asks {show(name)} to authorize: {words}\n{shown}")
-    secret = _read_secret(tty, f"passphrase for {name}: ")
-    verifier, key = _derive(secret, rec)
-    if not hmac.compare_digest(verifier, bytes.fromhex(rec["verifier"])):
-        memory.log_event(root, STAGE, AGENT, _artifact(scope), "info", note=f"auth-fail {action} scope={scope} by={name}")
-        raise SystemExit("wrong passphrase; nothing was changed (the attempt is in the ledger)")
-    return key
+# ---------- check values: made with the key in hand, or by the keychain helper that keeps it ----------
+
+KEYCHECK = "nu-sdlc keychain key check"   # the helper's first answer; the store's marker is its check value
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+# what the keychain helper takes, field by field (its own `patterns`; `scope` is checked in _askable)
+_ASKABLE = {"action": re.compile(r"[a-z][a-z-]{0,39}"), "by": _NAME, "nonce": re.compile(r"[0-9a-f]{16}"),
+            "ts": re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"), "prefix": _HEX64,
+            "sha256": _HEX64, "mac": _HEX64, "repo": re.compile(r"[0-9a-f]{32}"),
+            "length": re.compile(r"0|[1-9][0-9]{0,14}")}
+
+
+def _auth_msg(action: str, scope: str, by: str, nonce: str, ts: str, prefix: str, mac: str | None = None) -> dict:
+    m = {"kind": "auth", "action": action, "scope": scope, "by": by, "nonce": nonce, "ts": ts, "prefix": prefix}
+    return m if mac is None else {**m, "mac": mac}
+
+
+def _checkpoint_msg(repo: str, length: int, digest: str, mac: str | None = None) -> dict:
+    m = {"kind": "checkpoint", "repo": repo, "length": str(length), "sha256": digest}
+    return m if mac is None else {**m, "mac": mac}
+
+
+def _message(m: dict) -> bytes:
+    """The text a check value covers; the keychain helper builds the same text from the same fields."""
+    if m["kind"] == "auth":
+        return "|".join((m["action"], m["scope"], m["by"], m["nonce"], m["ts"], m["prefix"])).encode("utf-8")
+    return f"checkpoint|{m['repo']}|{m['length']}|{m['sha256']}".encode("utf-8")
+
+
+def _askable(m: dict) -> bool:
+    """The keychain helper takes this message or intent: every field of the shape it checks."""
+    return all(k == "kind" or (k == "scope" and isinstance(v, str) and 0 < len(v) <= 400 and not _CONTROL.search(v))
+               or (k in _ASKABLE and isinstance(v, str) and _ASKABLE[k].fullmatch(v) is not None)
+               for k, v in m.items())
+
+
+class _Key:
+    """The key in hand, from a typed passphrase. Answers messages as the keychain helper does: a new
+    check value, or "ok" / "bad" for one given with its `mac`."""
+
+    def __init__(self, key: bytes):
+        self._key = key
+
+    def results(self, messages: list[dict]) -> list[str]:
+        out = []
+        for m in messages:
+            made = hmac.new(self._key, _message(m), hashlib.sha256).hexdigest()
+            out.append(made if "mac" not in m else "ok" if hmac.compare_digest(made, m["mac"]) else "bad")
+        return out
+
+    def close(self) -> None:
+        pass
+
+
+class _Probe:
+    """Collects what a keyed check would ask, before any prompt (the keychain takes a bounded batch)."""
+
+    def __init__(self):
+        self.messages: list[dict] = []
+
+    def results(self, messages: list[dict]) -> list[str]:
+        self.messages += messages
+        return ["ok"] * len(messages)
 
 
 def _mac(key: bytes, action: str, scope: str, by: str, nonce: str, ts: str, prefix: str) -> str:
-    return hmac.new(key, "|".join((action, scope, by, nonce, ts, prefix)).encode("utf-8"), hashlib.sha256).hexdigest()
+    return _Key(key).results([_auth_msg(action, scope, by, nonce, ts, prefix)])[0]
+
+
+def _made(signer, message: dict) -> str:
+    """A new check value; the keychain helper's answer is checked for shape before it goes in the ledger."""
+    mac = signer.results([message])[0]
+    if not _HEX64.fullmatch(mac):
+        raise keychain.KeychainError(keychain.OTHER, "the keychain helper answered something else")
+    return mac
+
+
+def _batch(root: Path, data: bytes, name: str) -> list[dict]:
+    probe = _Probe()
+    _keyed_check(root, data, {name: probe}, set(), set())
+    return probe.messages
+
+
+class _WrongKey(Exception):
+    """The keychain holds a key whose check value is not the store's marker."""
+
+
+def _from_keychain(tty, name: str, rec: dict, intent: dict | None, batch: list[dict], on_fail=None):
+    """A keychain session for `name`, after Touch ID, or None: type the passphrase instead. The store's
+    `keychain` marker (the check value of KEYCHECK) is advisory. The helper words the prompt itself
+    from `intent`, the one authorization it may make; `batch` is what the keyed check will ask, which
+    must fit what the helper takes. A failed or cancelled Touch ID calls `on_fail`."""
+    marker = rec.get("keychain")
+    if not (isinstance(marker, str) and _HEX64.fullmatch(marker)) or not keychain.available():
+        return None
+    asks = [*batch, *([intent] if intent else [])]
+    if len(asks) + 1 > keychain.MAX_MESSAGES or not all(_askable(m) for m in asks):
+        _say(tty, "keychain: this check is more than the keychain helper takes; type the passphrase instead\n")
+        return None
+    try:
+        session = keychain.Session(name, intent)
+    except keychain.KeychainError as e:
+        _say(tty, f"keychain: {show(e, 200)}; type the passphrase instead\n")
+        if e.code == keychain.AUTH_FAILED and on_fail:
+            on_fail()
+        return None
+    if not (_HEX64.fullmatch(session.keycheck) and hmac.compare_digest(session.keycheck, marker)):
+        session.close()
+        raise _WrongKey()
+    return session
+
+
+def _refuse_if_locked_out(root: Path, name: str, action: str = "", scope: str = "") -> None:
+    if (left := _locked_out(root, name)):
+        if action:
+            _record_refusal(root, action, scope, "locked-out", name)
+        raise SystemExit(f"{MAX_FAILS} wrong passphrases in a row for {name}: wait {left // 60 + 1} minute(s) and try "
+                         "again; nothing was changed")
+
+
+def _ask(root: Path, tty, words: str, scope: str, detail: str, name: str, rec: dict, action: str, batch: list[dict]):
+    """Shows what is authorized, then returns what makes the check values: a keychain session after
+    Touch ID, else the key of the typed passphrase. A wrong passphrase, a failed Touch ID or a keychain
+    key that does not match the store is logged and counts toward the lockout."""
+    def failed() -> None:
+        memory.log_event(root, STAGE, AGENT, _artifact(scope), "info", note=f"auth-fail {action} scope={scope} by={name}")
+
+    def touch_failed() -> None:
+        failed()
+        _refuse_if_locked_out(root, name, action, scope)
+
+    _refuse_if_locked_out(root, name, action, scope)
+    # one line per line of the detail (a release lists what it releases), each made safe for the terminal
+    shown = "".join(f"  {show(line, 400)}\n" for line in (detail or scope).split("\n")[:15])
+    _say(tty, f"\nnu-sdlc asks {show(name)} to authorize: {words}\n{shown}")
+    try:
+        session = _from_keychain(tty, name, rec, {"action": action, "scope": scope, "by": name}, batch, touch_failed)
+    except _WrongKey:
+        failed()
+        raise SystemExit(f"the key in the keychain does not match the store; nothing was changed (the attempt is in the "
+                         f"ledger). Run `nu-sdlc human keychain enable --name {name}` again") from None
+    if session is not None:
+        return session
+    verifier, key = _derive(_read_secret(tty, f"passphrase for {name}: "), rec)
+    if not hmac.compare_digest(verifier, bytes.fromhex(rec["verifier"])):
+        failed()
+        raise SystemExit("wrong passphrase; nothing was changed (the attempt is in the ledger)")
+    return _Key(key)
 
 
 def authorize(root: Path, action: str, scope: str, by: str | None = None, *, detail: str = "",
               humans: dict[str, dict] | None = None) -> str:
-    """Ask the enrolled human for the passphrase at the terminal and log the authorization; returns
-    its nonce, which the caller's effect cites. Refuses at once without a terminal: no prompt on
-    stdin, no wait. `scope` is one line: the story, decision, criterion or setting it covers.
-    `humans` (enrollment only) are the names that may authorize, when not those of config.json."""
+    """Ask the enrolled human for the passphrase at the terminal (or Touch ID, when the key is in the
+    keychain) and log the authorization; returns its nonce, which the caller's effect cites. Refuses at
+    once without a terminal: no prompt on stdin, no wait. `scope` is one line: the story, decision,
+    criterion or setting it covers. `humans` (enrollment only) are the names that may authorize, when
+    not those of config.json."""
     root = Path(root)
     words = ACTIONS.get(action, action)
     if "\n" in scope or "\r" in scope:
         raise SystemExit("a scope is one line")
-    tty = _terminal(words)
+    tty = _terminal_for(root, words, action, scope)
     try:
         name, rec = _check_name(root, by if humans is not None else default_name(root, by), words, humans)
-        key = _ask(root, tty, words, scope, detail, name, rec, action)
+        p = memory._events_path(root)
+        data = p.read_bytes() if p.exists() else b""
+        signer = _ask(root, tty, words, scope, detail, name, rec, action, _batch(root, data, name) if humans is None else [])
     finally:
         tty.close()
-    if humans is None and (wrong := _own_audit(root, name, key)):
-        # the key is in hand: every earlier authorization by this human is checked before a new one counts
-        raise SystemExit(f"`nu-sdlc {words}` is refused and nothing was changed: the ledger does not hold up to "
-                         f"{name}'s passphrase. " + "; ".join(wrong[:5]) + (" ..." if len(wrong) > 5 else "")
-                         + ". A human looks at nu-sdlc/.ledger/events.jsonl; the audit command lists every failure")
-    nonce = secrets.token_hex(8)
+    try:
+        wrong: list[str] = []
+        if humans is None:
+            wrong, checked = _own_audit_counted(root, name, signer, data)
+            note = check_note(action, [name], checked, len(wrong))
+            if wrong:                                # recorded best effort: the refusal below stands either way
+                with contextlib.suppress(Exception, SystemExit):
+                    memory.log_event(root, STAGE, AGENT, _artifact(scope), "info", note=note)
+            else:                                    # a verdict that cannot be recorded refuses the action
+                memory.log_event(root, STAGE, AGENT, _artifact(scope), "info", note=note)
+        if wrong:
+            # every earlier authorization by this human is checked before a new one counts
+            raise SystemExit(f"`nu-sdlc {words}` is refused and nothing was changed: the ledger does not hold up to "
+                             f"{name}'s passphrase. " + "; ".join(wrong[:5]) + (" ..." if len(wrong) > 5 else "")
+                             + ". A human looks at nu-sdlc/.ledger/events.jsonl; the audit command lists every failure")
+        nonce = secrets.token_hex(8)
 
-    def seal(ts: str, prefix: str) -> str:
-        return (f"auth {action} scope={scope} by={name} nonce={nonce} prefix={prefix} "
-                f"mac={_mac(key, action, scope, name, nonce, ts, prefix)}")
-    memory.log_event(root, STAGE, AGENT, _artifact(scope), "info", seal=seal)
-    if humans is None:              # what this action saw, kept outside the repository: a later cut-back is seen
-        _save_checkpoint(root, memory._events_path(root).read_bytes(), {name: key})
+        def seal(ts: str, prefix: str) -> str:
+            mac = _made(signer, _auth_msg(action, scope, name, nonce, ts, prefix))
+            return f"auth {action} scope={scope} by={name} nonce={nonce} prefix={prefix} mac={mac}"
+        memory.log_event(root, STAGE, AGENT, _artifact(scope), "info", seal=seal)
+        if humans is None:          # what this action saw, kept outside the repository: a later cut-back is seen
+            _save_checkpoint(root, memory._events_path(root).read_bytes(), {name: signer})
+    except keychain.KeychainError as e:
+        raise SystemExit(f"the keychain helper stopped ({e}); run the command again, or type the passphrase after "
+                         f"`nu-sdlc human keychain disable --name {name}`") from None
+    finally:
+        signer.close()
     return nonce
 
 
@@ -502,6 +721,51 @@ def enroll(root: Path, name: str, by: str | None = None, *, tty=None) -> dict:
     return {"name": name, "fingerprint": fp, "store": str(store_path()), "authorized_by": authorizer if nonce else None}
 
 
+def keychain_enable(name: str) -> dict:
+    """Type the passphrase once at the terminal; when the store's check value takes it, keep the key it
+    derives (never the passphrase) in the login keychain behind Touch ID, and mark the store's record
+    with the key's check value of KEYCHECK."""
+    words = "human keychain enable"
+    tty = _terminal(words)
+    try:
+        if not keychain.available():
+            raise SystemExit("the keychain needs macOS and /usr/bin/swiftc (the Xcode command line tools); "
+                             "nothing was changed")
+        rec = _record(_store().get(name))
+        if rec is None:
+            raise SystemExit(f"the human store {store_path()} holds no check value for {name!r}; run `nu-sdlc human "
+                             f"enroll --name {name}` first; nothing was changed")
+        _say(tty, f"\nnu-sdlc keeps {show(name)}'s authorization key in the login keychain, used behind Touch ID\n")
+        verifier, key = _derive(_read_secret(tty, f"passphrase for {name}: "), rec)
+    finally:
+        tty.close()
+    if not hmac.compare_digest(verifier, bytes.fromhex(rec["verifier"])):
+        raise SystemExit("wrong passphrase; nothing was changed")
+    try:
+        keychain.store(name, key)
+    except keychain.KeychainError as e:
+        raise SystemExit(f"the keychain did not store it ({e}); nothing was changed") from None
+    marker = hmac.new(key, KEYCHECK.encode("utf-8"), hashlib.sha256).hexdigest()
+    store = _store()
+    _save_store({**store, name: {**(_record(store.get(name)) or rec), "keychain": marker}})
+    return {"name": name, "keychain": "enabled", "service": keychain.SERVICE}
+
+
+def keychain_disable(name: str) -> dict:
+    """Remove the keychain item and the store's marker; the passphrase is typed again."""
+    _terminal("human keychain disable").close()
+    removed = False
+    if keychain.available():
+        try:
+            removed = keychain.delete(name)
+        except keychain.KeychainError as e:
+            raise SystemExit(f"the keychain did not remove the item ({e}); the marker was kept") from None
+    store = _store()
+    if (rec := _record(store.get(name))) is not None and "keychain" in rec:
+        _save_store({**store, name: {k: v for k, v in rec.items() if k != "keychain"}})
+    return {"name": name, "keychain": "disabled", "item_removed": removed}
+
+
 def offer_enrollment(root: Path) -> str:
     """`nu-sdlc init`: with no enrolled human, offer to enroll at a terminal, or say how."""
     how = ("no human is enrolled in this repository; before any human-only action a human runs "
@@ -556,7 +820,8 @@ _ABANDON = re.compile(r"^abandoned \(was [^)]*\)")
 _PR_OPEN = re.compile(r"^pull request push and open")
 _RELEASE = re.compile(r"^release recorded (?P<tag>\S+) commit=(?P<commit>\S+)")   # release.RECORD_NOTE
 _ROLLBACK = re.compile(r"^release rolled back (?P<tag>\S+) commit=(?P<commit>\S+)")   # release.ROLLBACK_NOTE
-_PROFILE = re.compile(r"^profile set (?P<scope>.*?)(?: auth=[0-9a-f]{16})?$")
+_PROFILE = re.compile(r"^profile set (?P<scope>.*?)(?: policy=\S+)?(?: auth=[0-9a-f]{16})?$")
+_ACCEPT = re.compile(r"^profile accept policy=(?P<policy>\S+?)(?: auth=[0-9a-f]{16})?$")   # profile.accept
 _INSTALL = re.compile(r"^install (?P<scope>.*?)(?: auth=[0-9a-f]{16})?$")
 _FIT_AFTER = re.compile(r"^fit fits: .* auth=[0-9a-f]{16}$")      # interview.record_fit after a does-not-fit
 # review_records.restamp: a recorded review file re-recorded as it is now, or withdrawn when it is gone
@@ -579,6 +844,9 @@ def human_record(stage: str, outcome: str, note: str, aid: str = "") -> tuple[st
         return f"{aid} (Abandoned)", "abandon", aid
     if stage == "profile" and (m := _PROFILE.match(note)):
         return f"profile set {m['scope']}", "profile-set", m["scope"]
+    if stage == "profile" and (m := _ACCEPT.match(note)):
+        sha = hashlib.sha256(m["policy"].encode("utf-8")).hexdigest()[:16]     # profile.map_sha
+        return f"profile accept sha={sha}", "profile-accept", f"config sha={sha}"
     if stage == "12-release" and _PR_OPEN.match(note):
         return f"{aid} (pull request)", "pr-open", aid
     if stage == "12-release" and (m := _RELEASE.match(note)):
@@ -590,6 +858,8 @@ def human_record(stage: str, outcome: str, note: str, aid: str = "") -> tuple[st
         return f"{rid} (restamp)", "review-restamp", f"{rid}@{m['sha'] or 'withdrawn'}"
     if stage == "quick" and _FIT_AFTER.match(note):
         return f"{aid} (fits after a does-not-fit)", "fit", aid
+    if stage == "readiness" and (m := _READINESS.match(note)):          # approvals.STAGE
+        return note, "readiness-approve", f"{m['kind']}={m['value']}"
     if stage == STAGE and (m := _INSTALL.match(note)):
         return f"install {m['scope']}", "install", m["scope"]
     if stage == STAGE and (m := _ENROLL_NOTE.match(note)) and m["by"]:
@@ -737,14 +1007,22 @@ def legacy(root: Path) -> list[str]:
     return _check(Path(root))[1]
 
 
-def cited_problem(root: Path, nonce: str | None, action: str, scope: str) -> str | None:
-    """Why `nonce` is not an authorization of `action` on `scope` in the ledger, or None."""
+def cited_problem(root: Path, nonce: str | None, action: str, scope: str, *, enrolled_only: bool = True) -> str | None:
+    """Why `nonce` is not an authorization of `action` on `scope` in the ledger, or None. The authorizer
+    must be enrolled in this repository: an authorization copied in from another project's ledger
+    names a human this repository does not know (the gate says so too; this keeps the loop from
+    acting on it in the meantime). `enrolled_only=False` is for an act that only stops work (a pause):
+    a script that drops its human from config.json must not lift it."""
     if not nonce:
         return "it cites no human authorization"
     for e in memory.read_events(root, stage=STAGE, agent=AGENT):
         m = _AUTH_NOTE.match(e["note"])
         if m and m["nonce"] == nonce:
-            return None if (m["action"], m["scope"]) == (action, scope) else f"its authorization is for {m['action']} {m['scope']}"
+            if (m["action"], m["scope"]) != (action, scope):
+                return f"its authorization is for {m['action']} {m['scope']}"
+            if enrolled_only and (humans := enrolled(root)) and m["by"] not in humans:
+                return f"its authorization is by {m['by']}, who is not enrolled in this repository"
+            return None
     return f"the ledger holds no authorization {nonce}"
 
 
@@ -768,36 +1046,50 @@ def audit(root: Path, name: str | None = None) -> tuple[list[str], int]:
     p = memory._events_path(root)
     data = p.read_bytes() if p.exists() else b""
     failures: list[str] = []
-    keys: dict[str, bytes] = {}
-    tty = _terminal(ACTIONS["audit"])
-    try:
-        store = _store()
-        for n in names:
-            rec = _record(store.get(n))
-            if n not in humans:
-                failures.append(f"{n}: not enrolled in this repository (config.json)")
-                continue
-            if rec is None:
-                failures.append(f"{n}: the store {store_path()} holds no check value")
-                continue
-            if fingerprint(rec) != humans[n]["fp"]:
-                failures.append(f"{n}: the store's check value does not match the fingerprint in config.json")
-            if latest_fp.get(n) != humans[n]["fp"]:
-                failures.append(f"{n}: config.json's fingerprint is not the one the ledger's last enrollment of {n} recorded")
-            verifier, key = _derive(_read_secret(tty, f"passphrase for {n}: "), rec)
-            if not hmac.compare_digest(verifier, bytes.fromhex(rec["verifier"])):
-                failures.append(f"{n}: the passphrase does not match the stored check value")
-                continue
-            keys[n] = key
-    finally:
-        tty.close()
-    ledger_failures, checked = _audit_ledger(data, keys, set(humans), set(names))
-    failures += ledger_failures + _checkpoint_problems(root, data, keys)
-    failures += [f"ledger hash chain: {x}" for x in memory.chain_problems(root)]
-    if load_config(root).get("human_auth_required"):  # a human added without one, whoever is audited (S-1)
-        failures += _unauthorized_enrollments(events)
-    if not failures and keys:
-        _save_checkpoint(root, data, keys)
+    signers: dict = {}                 # name -> the typed key, or a keychain session (one prompt each)
+    with contextlib.ExitStack() as opened:
+        tty = _terminal_for(root, ACTIONS["audit"], "audit")
+        try:
+            store = _store()
+            for n in names:
+                rec = _record(store.get(n))
+                if n not in humans:
+                    failures.append(f"{n}: not enrolled in this repository (config.json)")
+                    continue
+                if rec is None:
+                    failures.append(f"{n}: the store {store_path()} holds no check value")
+                    continue
+                if fingerprint(rec) != humans[n]["fp"]:
+                    failures.append(f"{n}: the store's check value does not match the fingerprint in config.json")
+                if latest_fp.get(n) != humans[n]["fp"]:
+                    failures.append(f"{n}: config.json's fingerprint is not the one the ledger's last enrollment of {n} recorded")
+                try:
+                    signer = _from_keychain(tty, n, rec, None, _batch(root, data, n))
+                except _WrongKey:
+                    failures.append(f"{n}: the key in the keychain does not match the stored check value")
+                    continue
+                if signer is None:
+                    verifier, key = _derive(_read_secret(tty, f"passphrase for {n}: "), rec)
+                    if not hmac.compare_digest(verifier, bytes.fromhex(rec["verifier"])):
+                        failures.append(f"{n}: the passphrase does not match the stored check value")
+                        continue
+                    signer = _Key(key)
+                opened.callback(signer.close)
+                signers[n] = signer
+        finally:
+            tty.close()
+        try:
+            ledger_failures, checked = _keyed_check(root, data, signers, set(humans), set(names))
+            failures += ledger_failures + [f"ledger hash chain: {x}" for x in memory.chain_problems(root)]
+            if load_config(root).get("human_auth_required"):  # a human added without one, whoever is audited (S-1)
+                failures += _unauthorized_enrollments(events)
+            if not failures and signers:
+                _save_checkpoint(root, data, signers)
+            with contextlib.suppress(Exception, SystemExit):     # evidence (S1); the report stands either way
+                memory.log_event(root, STAGE, AGENT, "", "info", note=check_note("audit", names, checked, len(failures)))
+        except keychain.KeychainError as e:
+            raise SystemExit(f"the keychain helper stopped ({e}); the audit is not complete. Run it again, or type "
+                             "the passphrase after `nu-sdlc human keychain disable`") from None
     return failures, checked
 
 
@@ -815,46 +1107,56 @@ def _repo_key(root: Path) -> str:
     return hashlib.sha256(str(state_root(root).resolve()).encode("utf-8")).hexdigest()[:32]
 
 
-def _checkpoint_mac(key: bytes, repo: str, length: int, digest: str) -> str:
-    return hmac.new(key, f"checkpoint|{repo}|{length}|{digest}".encode("utf-8"), hashlib.sha256).hexdigest()
-
-
-def _checkpoint_problems(root: Path, data: bytes, keys: dict[str, bytes]) -> list[str]:
+def _checkpoint_rows(root: Path, data: bytes, signers: dict, ask) -> list[tuple[str, tuple | None, str]]:
+    """The checkpoint check as rows for _keyed_check: (failure, the asked check value or None, the answer
+    that makes it a failure). A rolled-back ledger is reported only under a good check value."""
     cps = _store().get(_CHECKPOINTS)
     cp = cps.get(_repo_key(root)) if isinstance(cps, dict) else None
     if not isinstance(cp, dict):
         return []
-    by, length, digest = cp.get("by"), cp.get("length"), cp.get("sha256")
-    if by not in keys:
+    by, length, digest, mac = cp.get("by"), cp.get("length"), cp.get("sha256"), cp.get("mac")
+    if by not in signers:
         return []                    # made by a human not asked this time
     if type(length) is not int or not isinstance(digest, str):
-        return ["the checkpoint of the last audit is malformed"]
-    if not hmac.compare_digest(_checkpoint_mac(keys[by], _repo_key(root), length, digest), str(cp.get("mac"))):
-        return ["the checkpoint of the last audit has a wrong check value: it was changed outside the audit"]
+        return [("the checkpoint of the last audit is malformed", None, "")]
+    wrong = "the checkpoint of the last audit has a wrong check value: it was changed outside the audit"
+    if not (isinstance(mac, str) and _HEX64.fullmatch(mac)):
+        return [(wrong, None, "")]
+    ref = ask(by, _checkpoint_msg(_repo_key(root), length, digest, mac))
+    rows = [(wrong, ref, "bad")]
     if len(data) < length or hashlib.sha256(data[:length]).hexdigest() != digest:
-        return [f"the ledger no longer starts with what the audit of {cp.get('ts')} saw ({length} bytes): "
-                "it was rolled back or rewritten since"]
-    return []
+        rows.append((f"the ledger no longer starts with what the audit of {cp.get('ts')} saw ({length} bytes): "
+                     "it was rolled back or rewritten since", ref, "ok"))
+    return rows
 
 
-def _save_checkpoint(root: Path, data: bytes, keys: dict[str, bytes]) -> None:
-    by = sorted(keys)[0]
+def _save_checkpoint(root: Path, data: bytes, signers: dict) -> None:
+    by = sorted(signers)[0]
     digest = hashlib.sha256(data).hexdigest()
+    repo = _repo_key(root)
+    mac = _made(signers[by], _checkpoint_msg(repo, len(data), digest))
     store = _store()
     old = store.get(_CHECKPOINTS)
-    repo = _repo_key(root)
     cps = {**(old if isinstance(old, dict) else {}),
            # `checked`: the humans whose authorizations this keyed check verified (authorize: the one who
            # typed the passphrase; audit: every name asked), so another human's are not read as checked
-           repo: {"by": by, "length": len(data), "sha256": digest, "ts": now(), "checked": sorted(keys),
-                  "mac": _checkpoint_mac(keys[by], repo, len(data), digest)}}
+           repo: {"by": by, "length": len(data), "sha256": digest, "ts": now(), "checked": sorted(signers), "mac": mac}}
     _save_store({**store, _CHECKPOINTS: cps})
 
 
-def _audit_ledger(data: bytes, keys: dict[str, bytes], humans: set[str], asked: set[str]) -> tuple[list[str], int]:
-    """Walk the ledger once: check every authorization by a name in `keys`; any other by a name not
-    enrolled, or by a name asked for, is a failure (not checked). The prefix hash covers every byte."""
-    failures, checked = [], 0
+def _keyed_check(root: Path, data: bytes, signers: dict, humans: set[str], asked: set[str]) -> tuple[list[str], int]:
+    """Walk the ledger once: check every authorization by a name in `signers`; any other by a name not
+    enrolled, or by a name asked for, is a failure (not checked). The prefix hash covers every byte.
+    Then the checkpoint of the last keyed check, when its maker is in `signers`. Every check value of one
+    human goes in one batch: through the keychain, one request after the one prompt."""
+    batches: dict[str, list[dict]] = {}
+
+    def ask(by: str, message: dict) -> tuple[str, int]:
+        batches.setdefault(by, []).append(message)
+        return by, len(batches[by]) - 1
+
+    rows: list[tuple[str, tuple | None, str]] = []
+    checked = 0
     h = hashlib.sha256()
     for raw in data.splitlines(keepends=True):
         try:
@@ -866,16 +1168,20 @@ def _audit_ledger(data: bytes, keys: dict[str, bytes], humans: set[str], asked: 
         if m:
             by = m["by"]
             what = f"{show(by, 64)}: authorization {m['nonce']} ({e.get('ts')}, {m['action']} {show(m['scope'])})"
-            if by in keys:
+            if by in signers:
                 checked += 1
                 if m["prefix"] != h.hexdigest():
-                    failures.append(f"{what}: the ledger before it was changed after it was written")
-                if not hmac.compare_digest(_mac(keys[by], m["action"], m["scope"], by, m["nonce"], str(e.get("ts")),
-                                                m["prefix"]), m["mac"]):
-                    failures.append(f"{what}: the check value is wrong; it was not made with {by}'s passphrase")
+                    rows.append((f"{what}: the ledger before it was changed after it was written", None, ""))
+                rows.append((f"{what}: the check value is wrong; it was not made with {by}'s passphrase",
+                             ask(by, _auth_msg(m["action"], m["scope"], by, m["nonce"], str(e.get("ts")), m["prefix"],
+                                               m["mac"])), "bad"))
             elif by not in humans:
-                failures.append(f"{what}: not checked: {show(by, 64)} is not enrolled in this repository")
+                rows.append((f"{what}: not checked: {show(by, 64)} is not enrolled in this repository", None, ""))
             elif by in asked:
-                failures.append(f"{what}: not checked: no check value or passphrase of {by} on this machine")
+                rows.append((f"{what}: not checked: no check value or passphrase of {by} on this machine", None, ""))
         h.update(raw)
-    return failures, checked
+    rows += _checkpoint_rows(root, data, signers, ask)
+    answers = {by: signers[by].results(batch) for by, batch in batches.items()}
+    # a "bad" row fails on any answer but "ok" (an odd answer is no pass); an "ok" row only on "ok"
+    return [text for text, ref, when in rows
+            if ref is None or (when == "ok") == (answers[ref[0]][ref[1]] == "ok")], checked

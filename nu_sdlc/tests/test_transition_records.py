@@ -117,3 +117,31 @@ def test_a_repository_without_the_key_is_asked_for_no_record(repo):
     s = new_story(repo)
     by_hand(repo, s, ":** Draft", ":** Ready")
     assert gate.run(repo) == []
+
+
+def status_out(root, capsys):
+    from nu_sdlc import cli
+    assert cli.main(["--root", str(root), "status"]) == 0
+    return capsys.readouterr().out
+
+
+def test_status_marks_a_status_the_ledger_does_not_hold(repo, capsys):
+    """Audit G7: `status` showed a hand-made status as real until someone ran the gate."""
+    s, t = new_story(repo), new_story(repo)
+    assert "?" not in status_out(repo, capsys).split(s.id)[1].split("\n")[0]
+    by_hand(repo, s, ":** Draft", ":** Done")
+    out = status_out(repo, capsys)
+    assert "warning: 1 story(ies) show a status the ledger does not hold" in out
+    assert f"{s.id}: Status Done is not what `nu-sdlc transition` last recorded (Draft)" in out
+    row = next(ln for ln in out.splitlines() if ln.startswith(f"  {s.id}  "))
+    other = next(ln for ln in out.splitlines() if ln.startswith(f"  {t.id}  "))
+    assert "Done?" in row and "?" not in other.split()[1]
+
+
+def test_status_marks_nothing_without_the_key(repo, capsys):
+    cfgp = repo / "nu-sdlc" / "config.json"
+    cfgp.write_text(json.dumps({k: v for k, v in json.loads(cfgp.read_text()).items() if k != "transition_records"}))
+    s = new_story(repo)
+    by_hand(repo, s, ":** Draft", ":** Done")
+    out = status_out(repo, capsys)
+    assert "does not hold" not in out and "Done?" not in out

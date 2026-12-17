@@ -30,13 +30,104 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import decisions, floor, gitio, human, index, interview, loop, memory, scan, status, tier, verify
+from . import decisions, floor, gitio, human, index, inflight, interview, loop, memory, scan, status, tier, verify
 from . import release as rel
 from . import reviews as review_checks
 from .artifacts import (CLOSED, KIND_DIRS, STATUSES, TIERS, depends_on as artifacts_depends, load_all, load_config,
                         state_root, unparsable)
 
 _STORY_ID = re.compile(r"^(US-[0-9A-Z]{12}):")
+_RADIUS_NOTE = "Blast-Radius set to "
+_CREATED_NOTE = re.compile(r"^created tier=\S+ radius=(.*)$")
+
+
+def record_created(root: Path, story) -> None:
+    """Put a new story's tier and Blast-Radius (also an empty one) on the hash-chained record, so neither can
+    be changed in the file without the gate seeing it: `radius_problem` here, `tier._chained_tiers`."""
+    memory.log_event(root, "loop", floor.AGENT, story.id, "info",
+                     note=f"created tier={story.tier} radius={story.fields.get('Blast-Radius', '')}")
+
+
+def recorded_radii(root: Path) -> dict[str, str]:
+    """Story id -> the Blast-Radius the CLI last recorded (`new story`, `adopt`, `nu-sdlc field`), from the
+    hash-chained ledger under the reserved name (`nu-sdlc log` refuses it)."""
+    out: dict[str, str] = {}
+    for e in memory.read_events(root, stage="loop", agent=floor.AGENT):
+        if not e["artifact_id"]:
+            continue
+        if e["note"].startswith(_RADIUS_NOTE):
+            out[e["artifact_id"]] = e["note"][len(_RADIUS_NOTE):]
+        elif (m := _CREATED_NOTE.match(e["note"])):
+            out[e["artifact_id"]] = m[1]
+    return out
+
+
+def radius_problem(story, radii: dict[str, str]) -> str | None:
+    """A Blast-Radius written into the story file by any route but the CLI: the release's path checks read
+    the file, so a widened radius would let undeclared paths through. A story whose radius was never put
+    on record (made before this check) is not judged."""
+    want = radii.get(story.id)
+    have = story.fields.get("Blast-Radius", "")
+    if want is not None and have != want:
+        return (f"{story.id}: Blast-Radius {have!r} is not the one on record ({want!r}); it changes only "
+                f"through `nu-sdlc field {story.id} Blast-Radius ...`")
+    return None
+
+
+RESULT_STAGE = "gate"
+RESULT_NOTE = re.compile(r"^gate (?P<scope>repo|release) (?P<word>ok|fail) violations=(?P<n>[0-9]+) "
+                         r"problems=(?P<problems>[0-9a-f]{12}) commit=(?P<commit>[0-9a-f]*)$")
+
+
+def record_result(root: Path, *, release: bool, errs: list[str]) -> bool:
+    """Evidence (IG1): a repo-wide gate result under the reserved name, which `nu-sdlc log` refuses. Logged
+    only when it differs from the last one of the same scope (result, count, the set of problems as a
+    hash, the commit), so a gate run again on an unchanged repo adds nothing. The problem text is hashed,
+    never copied: it can name paths and branches. A write that fails (a service-owned repo, read-only
+    state) changes nothing about the gate's own answer. True when an event was written."""
+    import hashlib
+    scope = "release" if release else "repo"
+    digest = hashlib.sha256("\n".join(sorted(errs)).encode("utf-8")).hexdigest()[:12]
+    note = (f"gate {scope} {'fail' if errs else 'ok'} violations={len(errs)} problems={digest} "
+            f"commit={gitio.head(root) or ''}")
+    try:
+        last = next((e["note"] for e in reversed(memory.read_events(root, stage=RESULT_STAGE))
+                     if e.get("agent") == "nu-sdlc" and (m := RESULT_NOTE.match(e.get("note") or ""))
+                     and m["scope"] == scope), None)
+        if last == note:
+            return False
+        memory.log_event(root, RESULT_STAGE, "nu-sdlc", "", "info", note=note)
+        return True
+    except (OSError, SystemExit):
+        return False
+
+
+POLICY_NOTE = "policy check "        # S7: `record_policy`
+
+
+def record_policy(root: Path) -> bool:
+    """Evidence (S7, IG1): the verification policy check of a repo-wide gate, under the reserved name, stage
+    `gate`: `policy check held|changed problems=<n> policy=<sha256[:12] of config.json's policy>`. `changed`
+    when config.json is not the policy a human last recorded (profile.policy_problems). Logged only when it
+    differs from the last one, as `record_result`; a write that fails changes nothing about the gate's
+    answer. It shows the gate looked and what it found; a scripted weakening it misses leaves nothing, so
+    the S7 contract also needs recorded canaries (IG4). True when an event was written."""
+    from . import profile
+    try:
+        problems = profile.policy_problems(root)
+        try:
+            sha = profile.map_sha(profile.policy_map(profile._load(root)))[:12]
+        except (ValueError, OSError):
+            sha = "unreadable"
+        note = f"{POLICY_NOTE}{'changed' if problems else 'held'} problems={len(problems)} policy={sha}"
+        last = next((e["note"] for e in reversed(memory.read_events(root, stage=RESULT_STAGE))
+                     if e.get("agent") == "nu-sdlc" and (e.get("note") or "").startswith(POLICY_NOTE)), None)
+        if last == note:
+            return False
+        memory.log_event(root, RESULT_STAGE, "nu-sdlc", "", "info", note=note)
+        return True
+    except (OSError, SystemExit):
+        return False
 
 
 def run(root: Path, *, release: bool = False, story: str | None = None, check_only: bool = False) -> list[str]:
@@ -72,6 +163,9 @@ def check(root: Path, *, release: bool = False, story: str | None = None,
     if moves and not cfg.get("transition_records"):
         repo.append("config.json no longer sets `transition_records` and the ledger holds recorded moves: the key was "
                     "removed outside the CLI; a human puts `\"transition_records\": true` back")
+    from . import profile
+    repo.extend(profile.policy_problems(root))
+    radii = recorded_radii(root)
     for s in stories:
         if cfg.get("transition_records") and (p := status.record_problem(s, moves.get(s.id, []))):
             add(s.id, p)
@@ -80,6 +174,8 @@ def check(root: Path, *, release: bool = False, story: str | None = None,
                       f"`nu-sdlc fit {s.fields['Epic']} ...`, or the request goes through the full pipeline")
         if s.status not in STATUSES:
             add(s.id, f"{s.id}: Status {s.status!r} not in {STATUSES}")
+        if (rp := radius_problem(s, radii)):
+            add(s.id, rp)
         if s.tier and s.tier not in TIERS:
             add(s.id, f"{s.id}: Tier {s.tier!r} not in {TIERS}")
         if s.fields.get("Epic") not in epics:
@@ -109,6 +205,8 @@ def check(root: Path, *, release: bool = False, story: str | None = None,
                 add(s.id, p)
     repo += index.check(root)
     repo += memory.chain_problems(root)   # the ledger's hash chain is unbroken
+    repo += inflight.interrupted_problems(root)   # files a crashed state-service request changed, not rolled back
+    repo += rel.sbom_problems(root)        # a kept SBOM still matches the sha256 on record (S6)
     repo += human.problems(root)   # every human-only effect cites its authorization (no check value: `human audit`)
     clean = not repo and not any(per.values())
     for e in tier.check(root, write_ledger=clean and not check_only):
@@ -134,9 +232,13 @@ def check(root: Path, *, release: bool = False, story: str | None = None,
                 continue                         # never ships: no re-verify, no sign-off
             if s.status in ("Verified", "Done") and not dirty:
                 errs += _recheck(root, s, story is not None, check_only)
+                if s.status == "Done" and not check_only:
+                    review_checks.log_release_review(root, s, rcache)   # V3, V5 evidence; the answer is done_problems'
+                    rel.log_release_paths(root, s, rcache)   # A1 evidence: once per Done story and tip; no answer
             if story is not None and s.status != "Done":   # a Done story's floor and paths were checked at the move
                 errs += floor.release_problems(root, s.id)   # AGENTS.md rule 9
-                errs += rel.coverage_problems(root, s)
+                # A1 evidence only where the gate judges a commit: `--check` and a dirty tree write nothing
+                errs += rel.coverage_problems(root, s) if check_only or dirty else rel.checked_coverage(root, s)
                 errs += review_checks.done_problems(root, s, reviews.get(s.id, []), rcache)
                 errs += review_checks.release_problems(root, s, rcache)   # a review of an older commit is stale (F-02)
             t = s.tier or cfg["tier_default"]

@@ -28,7 +28,7 @@ section 16).
 | 2 | Fail-closed guard | implemented and verified | `nu_sdlc/_hooks/fallback.py`, guard `main()`, `hooks._PRE_TOOL_USE_CMD`; `test_fail_closed.py` (50) |
 | 2 | Human authorization: narrowed first enrollment | implemented and verified | `human.enroll` vouch; `test_ledger_chain.py` (2) |
 | 3 | Ledger hash chain | implemented and verified | `memory.chain_report`, gate; `test_ledger_chain.py` |
-| 3 | Rollback checkpoint (keyed, outside the repo) | implemented and verified | `human._checkpoint_problems`, `_save_checkpoint`; `test_ledger_chain.py` (3) |
+| 3 | Rollback checkpoint (keyed, outside the repo) | implemented and verified | `human._checkpoint_rows`, `_save_checkpoint`; `test_ledger_chain.py` (3) |
 | 3 | State folder redirection | implemented and verified | `artifacts._foreign_state`; `test_ledger_chain.py` (6) |
 | 4 | Evidence provenance and clean verification | implemented and verified (partial scope) | `nu_sdlc/evidence.py`, `floor.run(clean=)`, `release_problems`; `test_evidence.py` (8) |
 | 5 | Review coverage: every changed path named | implemented and verified | `reviews._checked_problem`; existing review tests adjusted |

@@ -31,11 +31,12 @@ Blocked, in order of precedence:
   human-only     Anything only a human may do, whichever tool carries it:
                  `nu-sdlc decision resolve`, `nu-sdlc verify mark`,
                  `nu-sdlc signoff`, `nu-sdlc pause`, `nu-sdlc resume`,
-                 `nu-sdlc profile set`, `nu-sdlc pr open`,
+                 `nu-sdlc profile set`, `nu-sdlc profile accept`, `nu-sdlc pr open`,
                  `nu-sdlc transition <id> Abandoned`, `nu-sdlc human enroll`,
-                 `nu-sdlc human audit`, `nu-sdlc install` with `--assets`,
+                 `nu-sdlc human audit`, `nu-sdlc human keychain`,
+                 `nu-sdlc install` with `--assets`,
                  `--mcp`, `--user` or `--progress`, `nu-sdlc release record`,
-                 `nu-sdlc release rollback`, and any
+                 `nu-sdlc release rollback`, `nu-sdlc readiness approve`, and any
                  text writing an `Operator-Signoff:` line -- including via
                  `nu-sdlc new review --body`. The human runs these in a
                  terminal, not through an agent. (AGENTS.md rules 5, 7.)
@@ -138,6 +139,7 @@ reads of any kind.
 from __future__ import annotations
 
 import json
+import os
 import re
 import signal
 import sys
@@ -145,8 +147,8 @@ from pathlib import PurePath
 
 STATE_DIR = "nu-sdlc"
 _ARTIFACT_DIRS = {"epics", "stories", "reviews"}
-_CLI_OWNED_DIRS = {".ledger", "pr", "interviews", "plans"}   # plans/: the accepted plan `graph --record` stores
-_CLI_OWNED_FILES = {"INDEX.md", "config.json", "decisions.jsonl", "stage-registry.json", "baseline.json"}
+_CLI_OWNED_DIRS = {".ledger", "pr", "interviews", "plans", "sbom"}   # plans/: `graph --record`; sbom/: `release sbom`
+_CLI_OWNED_FILES = {"INDEX.md", "config.json", "decisions.jsonl", "stage-registry.json", "baseline.json", "codemap.json"}
 _TIER_ORDER = {"autonomous": 0, "async-review": 1, "hard-gate": 2}
 
 _PROTECTED = re.compile(r"(?:\*\*)?(Status|Verified|Operator-Signoff):(?:\*\*)?")
@@ -169,7 +171,7 @@ _SESSION_MARKER = re.compile(r"\b(?:NU_SDLC_HUMAN_STORE|CLAUDECODE)\b")
 _ANY_CLI_CALL = re.compile(r"python[\d.]*\s+(?:-\w+\s+)*-m\s+nu_sdlc\b|(?<![\w/.-])nu-sdlc\s+[a-z]")   # also after `VAR=x`
 # state files by their bare names: after a `cd` into the state folder the path no longer says `nu-sdlc/`
 _CLI_OWNED_BARE = re.compile(
-    r"(?<![\w-])\.ledger\b|\bhuman-turns\b|\bdecisions\.jsonl\b|\bEP-[0-9A-Z]+\.jsonl\b|nu-sdlc/(?:interviews|pr|plans)\b"
+    r"(?<![\w-])\.ledger\b|\bhuman-turns\b|\bdecisions\.jsonl\b|\bEP-[0-9A-Z]+\.jsonl\b|nu-sdlc/(?:interviews|pr|plans|sbom)\b"
 )
 _ID_HEADER = re.compile(r"#\s*(EP|US|RV)-[0-9A-Z]{12}:")
 _TIER_LINE = re.compile(r"\*\*Tier:\*\*\s*([a-z-]+)")
@@ -180,8 +182,8 @@ _NU_SDLC_CLI = re.compile(r"python3?\s+-m\s+nu_sdlc\b|(?:^\s*|[;&|]\s*)(?:\S*/)?
 _ARG = r"(?:'[^']*'|\"[^\"]*\"|\S+)"   # one shell word, quoted or not
 _HUMAN_ONLY_CLI = re.compile(   # any python, `nu_sdlc.cli`, and `--root <path>` before the verb
     r"(?:python[\d.]*\s+(?:-\w+\s+)*-m\s+nu_sdlc(?:\.cli)?|\bnu-sdlc)(?:\s+--root(?:=|\s+)" + _ARG + r")*"
-    r"\s+(?:decision\s+resolve|verify\s+mark|signoff|pause|resume|profile\s+set|pr\s+open|human\s+(?:enroll|audit)"
-    r"|release\s+(?:record|rollback)|review\s+restamp"
+    r"\s+(?:decision\s+resolve|verify\s+mark|signoff|pause|resume|profile\s+(?:set|accept)|pr\s+open|human\s+(?:enroll|audit|keychain)"
+    r"|release\s+(?:record|rollback)|review\s+restamp|readiness\s+approve"
     r"|install\b[^;&|\n]*?\s--(?:assets|mcp|user|progress)\b"
     r"|transition\s+" + _ARG + r"\s+[\"']?Abandoned\b)"
 )
@@ -253,7 +255,7 @@ _REVIEW_FIELD = re.compile(r"\*\*(?:Verdict|Author|Reviewer|Story):\*\*")
 # the fields the CLI stamps on a review (reviews.py): refused in a review file, and in a Bash write
 # that names a reviews/ folder (a `**Commit:**` line in a changelog is no review field)
 _REVIEW_STAMP = re.compile(r"\*\*(?:Kind|Commit|Paths-SHA1|Request|Findings-SHA256|Scope-Paths|Epic):\*\*")
-_CLI_OWNED_PATH = re.compile(r"nu-sdlc/(?:INDEX\.md|config\.json|decisions\.jsonl|stage-registry\.json|baseline\.json|\.ledger\b|pr/|interviews/|plans/|\*)")
+_CLI_OWNED_PATH = re.compile(r"nu-sdlc/(?:INDEX\.md|config\.json|decisions\.jsonl|stage-registry\.json|baseline\.json|codemap\.json|\.ledger\b|pr/|interviews/|plans/|\*)")
 _READ_ONLY_VERBS = {
     "cat", "less", "more", "head", "tail", "grep", "rg", "egrep", "fgrep", "ls", "find", "wc", "diff",
     "stat", "file", "jq", "yq", "md5sum", "sha256sum", "sort", "cut", "awk", "tr", "echo",
@@ -275,6 +277,18 @@ _SHADOW_BASH = re.compile(
     r"(?<![\w./-])(?:\./)?(?:nu_sdlc/|nu_sdlc\.py\b|(?:site|user)customize\.py\b|[\w.-]+\.pth\b)"
     r"|\b(?:mkdir|cp|mv|ln|rsync|touch)\b[^;&|\n]*\s(?:\./)?nu_sdlc/?(?=\s|$)"
 )
+# A restore from a backup (docs/platform/BACKUP-AND-RECOVERY.md) is a human's: it can rewind the ledger.
+# A command that is not a read and names the state copy inside a backup (`nu-sdlc-backup-<time>/nu-sdlc`),
+# or removes a backup, is refused. A seatbelt (a renamed copy or a script is not seen), like the rest.
+_BACKUP_STATE = re.compile(r"nu-sdlc-backup-[^\s/'\"]*/+nu-sdlc(?![\w-])")
+# the same rewind from git: the state folder (or a file in it) checked out or restored from another revision
+_STATE_PATH = r"(?<![\w./-])(?:\./)?nu-sdlc(?![\w-])"
+_GIT_STATE_REWIND = re.compile(
+    r"\bgit\s+checkout\b[^\n;&|]*?\s--\s+[^\n;&|]*?" + _STATE_PATH
+    + r"|\bgit\s+checkout\s+(?!--)\S+\s+" + _STATE_PATH
+    + r"|\bgit\s+restore\b(?=[^\n;&|]*?(?:\s--source\b|\s-s\s*\S))[^\n;&|]*?" + _STATE_PATH
+)
+_BACKUP_REMOVE = re.compile(r"\b(?:rm|mv|shred|unlink|trash)\b[^\n;&|]*nu-sdlc-backup-")
 _SEGMENT_SPLIT = re.compile(r"\s*(?:&&|\|\||[;|\n]|(?<![>&])&(?![>&]))\s*")
 _PY_WRITE = re.compile(r"open\([^)]*['\"](?:w|a|x|r\+|w\+|a\+)['\"]|write_text|write_bytes|shutil\.|os\.(?:remove|unlink|rename|replace|truncate)|Path\([^)]*\)\.(?:unlink|rename|replace)")
 
@@ -409,14 +423,19 @@ def _touches_protected_unsafely(cmd: str, path_re: re.Pattern) -> bool:
         return True
     return False
 
-R_HUMAN_ONLY = ("Human-only action: decision resolve, verify mark, signoff, pause, resume, profile set, pr open, "
-                "transition <id> Abandoned, human enroll, human audit, install with --assets, --mcp, --user or "
-                "--progress, release record, release rollback, review restamp, and any "
+R_HUMAN_ONLY = ("Human-only action: decision resolve, verify mark, signoff, pause, resume, profile set, profile accept, pr open, "
+                "transition <id> Abandoned, human enroll, human audit, human keychain, install with --assets, --mcp, --user or "
+                "--progress, release record, release rollback, review restamp, readiness approve, and any "
                 "`Operator-Signoff:` line are done by a human in a terminal, never by an agent "
                 "(AGENTS.md rules 5 and 7): the CLI asks for the human's passphrase at a terminal. Defer with "
                 "`nu-sdlc decision defer` and continue on other work.")
 R_DESTRUCTIVE = ("Destructive command blocked: force-push, hard reset, discarding the working tree, "
                  "branch -D, or rm/mv of the workspace or anything under nu-sdlc/ are human decisions.")
+R_RESTORE = ("A restore from a backup is a human's decision, done by hand at a terminal "
+             "(docs/platform/BACKUP-AND-RECOVERY.md): it can rewind the ledger and the record of human "
+             "authorizations. An agent may run `nu-sdlc backup create` and `nu-sdlc backup verify`; it does not copy a "
+             "backup's state folder anywhere, remove or move a backup, or check nu-sdlc/ out of another git "
+             "revision. Defer with `nu-sdlc decision defer`.")
 R_OUTWARD = ("Outward action blocked: an agent does not push a branch and does not open, merge or mark ready a "
              "pull request. Write the record with `nu-sdlc pr preview <US-id>` and stop; a human runs "
              "`nu-sdlc pr open <US-id>` in a terminal.")
@@ -455,8 +474,9 @@ R_STATE_DIR = ("A shell command inside the state folder nu-sdlc/ (a `cd`, `pushd
                "it) only reads; and the ledger file events.jsonl is written only by the CLI. Use `python3 -m nu_sdlc` "
                "for every change of state.")
 R_CLI_OWNED = ("This file under nu-sdlc/ is owned by the nu-sdlc CLI (INDEX.md, config.json, "
-               "decisions.jsonl, stage-registry.json, baseline.json, .ledger/, pr/, interviews/, plans/). Use `python3 -m nu_sdlc index` / "
-               "`decision` / `interview` / `log` / `install` / `adopt` instead of editing it directly.")
+               "decisions.jsonl, stage-registry.json, baseline.json, codemap.json, .ledger/, pr/, interviews/, plans/, sbom/). Use "
+               "`python3 -m nu_sdlc index` / `decision` / `interview` / `log` / `install` / `adopt` / `codemap` instead of "
+               "editing it directly.")
 R_RULE_1 = ("AGENTS.md rule 1: ids, Status:, Verified: and Operator-Signoff: lines are written only by "
             "`python3 -m nu_sdlc` (new / transition / verify / gate), never by hand. Use the CLI.")
 R_TIER = "AGENTS.md rule 2: a tier may only tighten (autonomous -> async-review -> hard-gate), never loosen."
@@ -731,6 +751,8 @@ def _decide_bash(cmd: str, cwd: str = "") -> tuple[int, str]:
         return 2, R_SESSION_MARKER
     if _DESTRUCTIVE.search(cmd):
         return 2, R_DESTRUCTIVE
+    if _BACKUP_REMOVE.search(cmd) or _GIT_STATE_REWIND.search(cmd) or _touches_protected_unsafely(cmd, _BACKUP_STATE):
+        return 2, R_RESTORE
     if _OUTWARD.search(words):
         return 2, R_OUTWARD
     if _REMOTE_CHANGE.search(cmd) or _remote_change(cmd):
@@ -926,6 +948,14 @@ def main() -> int:
         rc, reason = fallback.decide(raw, tool, f"the check failed: {type(e).__name__}")
     if rc == 2:
         sys.stderr.write(reason + "\n")
+        try:                                       # IG2 evidence, after the decision; it never changes it
+            from nu_sdlc._hooks import refusals
+            cwd = payload.get("cwd") if isinstance(locals().get("payload"), dict) else None
+            refusals.record(cwd if isinstance(cwd, str) else os.getcwd(), tool, reason)
+        except Exception:
+            pass
+    elif rc == 0 and (nonce := os.environ.get("NU_SDLC_GUARD_NONCE")):
+        sys.stdout.write(f"nu-sdlc-guard-allow {nonce}\n")   # the hook wrapper allows only with this line
     return rc
 
 

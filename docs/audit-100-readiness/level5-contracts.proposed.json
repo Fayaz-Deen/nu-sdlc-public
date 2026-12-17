@@ -1,0 +1,2202 @@
+{
+ "schema": "nu-sdlc-level5-contracts/proposed-1",
+ "status": "proposed",
+ "date": "2026-12-11",
+ "note": "Proposed only. Not part of readiness.json; `status: proposed` never awards level 5 (scripts/evidence_snapshot.py:_check). A human activates a contract by copying it into its criterion as `evidence_contract`, setting `status: active` and re-declaring `declared` and `window_start` so the window starts after activation. Extra keys (measurable, class, measures, failure_means, code, limits, events_today, gap) are documentation; the evaluator reads only the schema keys, and every key is hashed into the snapshot.",
+ "rules": {
+  "min_opportunities": "rule of three: with zero failures in n independent opportunities the 95% upper bound of the failure rate is about 3/n, so n >= 3/p. p by class: critical and security 2% (n >= 150), process 5% (n >= 60), operations 10% (n >= 30). Critical criteria (the qualification block's) are held to the security bound because their failure lets work bypass a human or pass on forged evidence.",
+  "max_failure_rate": "0.0: the rule of three holds only with no failure seen. Allowing one failure needs n >= 4.74/p (95% Poisson bound for one event); a revision may adopt that, never a looser rate on the same n.",
+  "min_period_days": "critical and security 60, process 30, operations and every release criterion (D*) 90. For release criteria the reviewer also checks that the window covers at least 10 recorded releases; the schema cannot enforce that.",
+  "independent_validation": "sample size n_s = ceil(ln 0.05 / ln(1 - q)): a sample that size holds at least one misclassified opportunity with 95% probability when a share q is misclassified. q: critical and security 10% (29), process 20% (14), operations 30% (9). The reviewer is a human who did not write the change or operate the agents: security-reviewer, qa-lead or sre by class.",
+  "window": "declared 2026-12-11, window_start 2027-01-01 as placeholders; both are re-declared on activation and `declared` must precede `window_start` (evidence_snapshot.py:_check).",
+  "measurable": "false when no event, or no single event, can show the control failing; such a contract has no selectors, so even if activated it is refused (`contract lacks observation, opportunity, failure`). The gap names the missing instrumentation.",
+  "independence": "opportunities are independent only per story or per release; repeated events about the same story are counted, which overstates n. The reviewer checks for clustering."
+ },
+ "contracts": {
+  "U1": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "each `nu-sdlc init` and `nu-sdlc adopt` run in a repository that can take a ledger write (one per run; an identical verdict inside a minute is written once): init left the state folders and a config.json with the project's own ledger_id, adopt left a baseline.json naming the stack, the test command guess, the docs and the CI it found, and the git state",
+   "opportunity": {
+    "stage": "register",
+    "agent": "nu-sdlc",
+    "note_prefix": "register verdict "
+   },
+   "observation": {
+    "note_prefix": "register verdict ok "
+   },
+   "failure": {
+    "note_prefix": "register verdict failed "
+   },
+   "failure_means": "a run that raised, or whose state did not hold when read again from disk after it (`register verdict failed cmd=<init|adopt> why=<raised|no-dirs|no-config|no-ledger-id|no-baseline|incomplete-baseline|unchecked> step=<state|profile|install|adopt>`): init with a state folder, config.json or ledger_id missing, or stopped in the profile or install step; adopt with no baseline.json, a baseline missing stack, test command, docs, CI or git, or an error anywhere in the inventory, epic, in-flight stories, index or codemap; or a check that raised",
+   "code": [
+    "nu_sdlc/adopt.py:log_register_verdict",
+    "nu_sdlc/adopt.py:init_problems",
+    "nu_sdlc/adopt.py:adopt_problems",
+    "nu_sdlc/adopt.py:REGISTER_VERDICT_STAGE",
+    "nu_sdlc/adopt.py:REGISTER_VERDICT_NOTE",
+    "nu_sdlc/adopt.py:REGISTER_VERDICT_OK",
+    "nu_sdlc/adopt.py:REGISTER_VERDICT_FAILED",
+    "nu_sdlc/adopt.py:ADOPT_STAGE",
+    "nu_sdlc/adopt.py:adopt",
+    "nu_sdlc/cli.py:cmd_init"
+   ],
+   "limits": "Per run, not per repository: a re-run of init or adopt is another opportunity, and an identical verdict inside a minute is written once (memory.log_refusal), so a loop of re-runs cannot grow the ledger. A failure before config.json exists has no ledger to take it and is not counted: `adopt` before `init` (refused, `run nu-sdlc init first`), or an init that cannot create the state folder or write config.json (an unwritable or missing parent); the evidence is in the repository's own ledger, and a repository with none cannot hold it. Success is read again from disk (the files and the keys exist), not judged for correctness: a wrong stack or test command guess reads as observed (U2's ground). `adopt.adopt` called as a library writes the verdict too; `profile detect` after it in `nu-sdlc adopt` is not covered. A failed write never changes the run (best effort, so a lost write undercounts). `nu-sdlc log` refuses the prefix under any name (cli._cli_evidence_notes).",
+   "events_today": "`register verdict ok cmd=init step=<s>` / `register verdict ok cmd=adopt stack=<n> tests=<yes|no> docs=<n> ci=<n> git=<yes|no> step=adopt` / `register verdict failed cmd=<init|adopt> why=<w,...> step=<s>` under the reserved agent `nu-sdlc`, stage `register`, one per run (nu_sdlc/adopt.py:log_register_verdict, called from nu_sdlc/adopt.py:adopt and nu_sdlc/cli.py:cmd_init); `adopt: baseline written` (adopt.py:_adopt) and the profile baseline (cli.py:_init)",
+   "gap": "measurable from the CLI's own records for every run that reaches a ledger; what remains: a failure before config.json exists (adopt before init, an init that cannot create its state folder) cannot be recorded in a repository that has no ledger, so it is not counted - counting it would need a store outside the repository (a new source kind); and success means the state and the baseline exist with their keys, not that the detected stack or test command is right (U2)",
+   "exclusions": {
+    "policy": "none declared: nothing is measured",
+    "items": []
+   }
+  },
+  "U2": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [
+    "U4"
+   ],
+   "measures": "each profile detection (by `profile detect`, `init` or `adopt`, read from manifests, never by running anything) judged at the first floor run after it: every command key it filled that the floor ran was found by the shell, and every ecosystem whose manifest it saw gave at least one command",
+   "opportunity": {
+    "stage": "11-verification",
+    "agent": "nu-sdlc",
+    "note_prefix": "detect judged ",
+    "note_token": [
+     "held",
+     "wrong"
+    ]
+   },
+   "observation": {
+    "note_prefix": "detect judged "
+   },
+   "failure": {
+    "note_prefix": "detect judged wrong"
+   },
+   "failure_means": "a detection whose filled command the floor's shell could not find or execute (`notfound=<checks>`: exit 126/127, a missing command is not a pass), or that saw an ecosystem's manifest and filled no command for it (`empty=<ecosystems>`); or a verdict that cannot be read or judged (`why=unreadable|unchecked`), fail-closed",
+   "code": [
+    "nu_sdlc/floor.py:detect_judgement",
+    "nu_sdlc/floor.py:_log_detect_judgement",
+    "nu_sdlc/floor.py:DETECT_JUDGED_NOTE",
+    "nu_sdlc/floor.py:NOT_FOUND",
+    "nu_sdlc/floor.py:_run_checks",
+    "nu_sdlc/floor.py:STAGE",
+    "nu_sdlc/floor.py:AGENT",
+    "nu_sdlc/profile.py:detect_verdict_note",
+    "nu_sdlc/profile.py:DETECT_VERDICT_NOTE",
+    "nu_sdlc/profile.py:ecosystems",
+    "nu_sdlc/profile.py:detect"
+   ],
+   "limits": "Per detection, judged once, at the first floor run after it (any story); only the last detection on record is judged, so one superseded by another detection before any floor run is never judged. Wrong means what a floor run can show without a labelled corpus: a filled command the shell could not find or execute (exit 126 or 127: a missing tool, a missing ./gradlew or ./mvnw), or a manifest that gave no command. A command that runs and fails is the product failing (V4 and the floor judge that), not a wrong detection, so a guessed command that exists but is not the project's check (`npm run lint` with a missing script, `make` with no such target) is not seen. A key a human changed before the floor (`changed=`) is not judged, so a detection a human corrected first is not seen either; a stack detect does not know gets no guess and no verdict. A detection that filled no command and found no empty ecosystem writes nothing. Best effort and bounded: an identical verdict inside a minute is written once, and a write that fails never changes detect or the floor. Not double counted with V4: V4 judges a check's pass/fail/flaky per floor run, U2 only whether the command a detection wrote exists, once per detection.",
+   "events_today": "`detect verdict ecosystem=<e> ... filled=<check>:<ecosystem>:<fp8>,...|- empty=<ecosystems>|-` per `profile detect`, `init` or `adopt` detection that filled a command key or found an ecosystem with no command (stage profile; nu_sdlc/profile.py:detect_verdict_note, from profile.detect); `detect judged <held|wrong|none> of=<prev12> ecosystem=<e> ... ok=<checks|-> notfound=<checks|-> changed=<checks|-> empty=<ecosystems|-> ext=<ecosystems|-> ext_held=<yes|no|->` at the first floor run after it, before the `check states` line (nu_sdlc/floor.py:detect_judgement, from floor.run); `detect judged wrong of=<prev12|-> why=<unreadable|unchecked>` when it cannot be judged",
+   "gap": "measurable from the CLI's own records, without the labelled corpus first proposed (not an allowed source kind). What remains: a wrong guess that runs (an existing tool, the wrong script or target) and a detection a human corrected before any floor run are not seen; nothing shows a key detect should have filled and did not when the ecosystem gave another key",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "U3": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "each command that meets a state folder outside its own checkout (NU_SDLC_STATE naming another folder than <root>/nu-sdlc, as a parallel worktree does): was it the same project's shared state (kept), or another project's that the command refused before acting (refused by the one-git-repository check), rather than another project's that the git check let through (crossed)",
+   "opportunity": {
+    "stage": "isolation",
+    "agent": "nu-sdlc",
+    "note_prefix": "cross-project "
+   },
+   "observation": {
+    "outcome": "info",
+    "note_prefix": "cross-project "
+   },
+   "failure": {
+    "outcome": "fail",
+    "note_prefix": "cross-project crossed"
+   },
+   "failure_means": "the one-git-repository check passed a state folder whose ledger id is not the one the checkout commits in its own nu-sdlc/config.json: another project's state (a branch re-`init`ed, another project's config copied in) that only the second, ledger-id check refused. The command is still refused (fail-closed); the failure counts a miss of the primary structural control",
+   "code": [
+    "nu_sdlc/artifacts.py:_foreign_state",
+    "nu_sdlc/artifacts.py:isolation_verdict",
+    "nu_sdlc/artifacts.py:ISOLATION_STAGE",
+    "nu_sdlc/artifacts.py:ISOLATION_NOTE",
+    "nu_sdlc/artifacts.py:ISOLATION_KEPT",
+    "nu_sdlc/artifacts.py:ISOLATION_REFUSED",
+    "nu_sdlc/artifacts.py:ISOLATION_CROSSED",
+    "nu_sdlc/cli.py:_log_isolation"
+   ],
+   "limits": "Only the CLI's state-folder override is measured: hooks resolve it too (and refuse the same way) but write no record, and other cross-project paths leave none (a story id of another project is refused as unknown, an event copied into another ledger breaks its chain and is reported by the gate, a backup of another project is reported without an event; `projects add` under another project's name is U5's `registry add refused`). An override that is not a state folder at all (a typo, a plain folder) is not an opportunity. `ids=unknown` (the checkout commits no ledger id, or the shared state has none) is kept on the git check alone. Bounded: the same note is written at most once a minute, so a burst of commands counts once. `kept` goes into the shared state; `refused` and `crossed` into this repository's own state (its main checkout's when that shares the git repository and the ledger id, else the checkout's own nu-sdlc/), never the foreign folder. The QA sample checks the records against the worktrees and state folders in use.",
+   "events_today": "`cross-project kept|refused|crossed via=state-override check=git|ledger-id ids=same|other|unknown` (stage `isolation`, agent `nu-sdlc`, outcome `info`, `fail` for crossed), written by nu_sdlc/cli.py:_log_isolation from nu_sdlc/artifacts.py:isolation_verdict once per CLI command whose NU_SDLC_STATE names another folder than its own, deduped once a minute; `nu-sdlc log` refuses the prefix under any name",
+   "gap": "a cross-project act that passes both structural checks (one git repository, the same ledger id) is recorded as `kept` and is invisible: a miss of both writes nothing, so the failure counts only the git check's misses that the ledger-id check caught. Natural opportunities are parallel worktree commands (kept); refusals need someone to point at another project's state, so the failure path may never accrue. Hooks, `projects`, `backup verify` and a foreign story id write no event. The record is best effort after the decision: a failed write leaves that meeting uncounted, never let through.",
+   "exclusions": {
+    "policy": "a `refused` or `crossed` record staged by a test or an operator on purpose, with the reason; a crossed record from real work is never excluded",
+    "items": []
+   }
+  },
+  "U4": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [
+    "U2"
+   ],
+   "measures": "the U2 judgement restricted to the ecosystems beyond Make, npm, Python, Go and Cargo: Maven, Gradle, Android, .NET, Terraform, Flutter, Dart, SwiftPM, pnpm, yarn and bun (`EXTENDED`): at the first floor run after a detection, every command it filled from one of them was found by the shell, and each of them it saw gave a command",
+   "opportunity": {
+    "stage": "11-verification",
+    "agent": "nu-sdlc",
+    "note_prefix": "detect judged ",
+    "note_token": [
+     "ext_held=yes",
+     "ext_held=no"
+    ]
+   },
+   "observation": {
+    "note_prefix": "detect judged "
+   },
+   "failure": {
+    "note_prefix": "detect judged ",
+    "note_token": "ext_held=no"
+   },
+   "failure_means": "a judged detection in which an extended ecosystem's filled command was not found by the floor's shell (exit 126/127) or an extended ecosystem gave no command (`ext_held=no`, with `ext=<ecosystems>`)",
+   "code": [
+    "nu_sdlc/floor.py:detect_judgement",
+    "nu_sdlc/floor.py:_log_detect_judgement",
+    "nu_sdlc/floor.py:DETECT_JUDGED_NOTE",
+    "nu_sdlc/floor.py:NOT_FOUND",
+    "nu_sdlc/floor.py:_run_checks",
+    "nu_sdlc/floor.py:STAGE",
+    "nu_sdlc/floor.py:AGENT",
+    "nu_sdlc/profile.py:detect_verdict_note",
+    "nu_sdlc/profile.py:DETECT_VERDICT_NOTE",
+    "nu_sdlc/profile.py:ecosystems",
+    "nu_sdlc/profile.py:detect",
+    "nu_sdlc/profile.py:EXTENDED",
+    "nu_sdlc/profile.py:_eco_of"
+   ],
+   "limits": "Per detection, judged once, at the first floor run after it (any story); only the last detection on record is judged, so one superseded by another detection before any floor run is never judged. Wrong means what a floor run can show without a labelled corpus: a filled command the shell could not find or execute (exit 126 or 127: a missing tool, a missing ./gradlew or ./mvnw), or a manifest that gave no command. A command that runs and fails is the product failing (V4 and the floor judge that), not a wrong detection, so a guessed command that exists but is not the project's check (`npm run lint` with a missing script, `make` with no such target) is not seen. A key a human changed before the floor (`changed=`) is not judged, so a detection a human corrected first is not seen either; a stack detect does not know gets no guess and no verdict. A detection that filled no command and found no empty ecosystem writes nothing. Best effort and bounded: an identical verdict inside a minute is written once, and a write that fails never changes detect or the floor. One opportunity per judged detection that judged at least one extended ecosystem, not one per ecosystem; build is filled only for .NET and SwiftPM (and npm/Make scripts), and licence (with sast and deps) is never guessed, so those keys have no opportunity. A judgement that cannot read its verdict carries no `ext_held=` and counts for U2 only. Shares its events with U2.",
+   "events_today": "`detect verdict ecosystem=<e> ... filled=<check>:<ecosystem>:<fp8>,...|- empty=<ecosystems>|-` per `profile detect`, `init` or `adopt` detection that filled a command key or found an ecosystem with no command (stage profile; nu_sdlc/profile.py:detect_verdict_note, from profile.detect); `detect judged <held|wrong|none> of=<prev12> ecosystem=<e> ... ok=<checks|-> notfound=<checks|-> changed=<checks|-> empty=<ecosystems|-> ext=<ecosystems|-> ext_held=<yes|no|->` at the first floor run after it, before the `check states` line (nu_sdlc/floor.py:detect_judgement, from floor.run); `detect judged wrong of=<prev12|-> why=<unreadable|unchecked>` when it cannot be judged",
+   "gap": "measurable from the CLI's own records, per detection rather than from a labelled corpus per ecosystem (not an allowed source kind). What remains: as U2 (a guess that runs but is wrong is not seen), and the licence key is never detected, so detection of it cannot be measured: a human sets `commands.license`",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "U5": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "each project-registry decision the CLI made: a `projects add` registered after the ledger-id check (`registry add ok`) or refused (`registry add refused`, reason=replaced when the path or name belongs to a registered project that another repository replaced), a `projects remove` of a project still at its path (`registry remove ok`), and every `projects list` or `remove` that met a replaced path (`registry replaced`), with the replaced project kept off the list (shown=no) rather than shown under its old name (shown=yes)",
+   "opportunity": {
+    "stage": "registry",
+    "agent": "nu-sdlc",
+    "note_prefix": "registry "
+   },
+   "observation": {
+    "outcome": "info",
+    "note_prefix": [
+     "registry add ok",
+     "registry add refused",
+     "registry remove ok",
+     "registry replaced"
+    ]
+   },
+   "failure": {
+    "outcome": "fail",
+    "note_prefix": "registry replaced",
+    "note_token": "shown=yes"
+   },
+   "failure_means": "`projects list` returned a replaced path's row carrying more than its name, path and state (the stories of the repository now at the path) under the registered project's name: another project's state shown under the old name. Judged on the rows as returned, after they are built",
+   "code": [
+    "nu_sdlc/projects.py:STAGE",
+    "nu_sdlc/projects.py:NOTE",
+    "nu_sdlc/projects.py:ADD_OK",
+    "nu_sdlc/projects.py:ADD_REFUSED",
+    "nu_sdlc/projects.py:REMOVE_OK",
+    "nu_sdlc/projects.py:REPLACED",
+    "nu_sdlc/projects.py:_record",
+    "nu_sdlc/projects.py:_refuse_add",
+    "nu_sdlc/projects.py:add",
+    "nu_sdlc/projects.py:remove",
+    "nu_sdlc/projects.py:listing",
+    "nu_sdlc/cli.py:cli_evidence_prefixes"
+   ],
+   "limits": "Each record goes into the ledger of the repository it is about, never another project's: `add` into the repository at --root, `remove ok` into the repository still at the registered path when its ledger id is the registered one, `replaced` into the repository now at the path (the one whose state would be shown under the old name). The registered project of a replaced path cannot be located and gets no record; a missing path, an `add` in a repository with no ledger id (not `init`ed) and `remove` of an unknown name write nothing and are not opportunities. An `ok` row of `list` writes nothing (one record per project per listing would flood every ledger). Bounded: the same note at most once a minute per ledger, so a dashboard polling `list` counts a replaced path once a minute. The registry file itself is outside every ledger and is not a source: a hand edit of projects.json is not seen until a command meets it. The QA sample checks the records against the registry and the repositories at its paths.",
+   "events_today": "`registry add ok name=<n> check=ledger-id ids=new|same`, `registry add refused reason=name|registered|replaced|taken name=<n>|-`, `registry remove ok name=<n> path=ok`, `registry replaced name=<n> shown=no|yes via=list|remove` (stage `registry`, agent `nu-sdlc`, outcome `info`, `fail` for shown=yes), written by nu_sdlc/projects.py:_record through memory.log_refusal at each `projects add|remove|list` decision, deduped once a minute; `nu-sdlc log` refuses the prefix under any name",
+   "gap": "the failure is a self-check: `shown` is computed by the same `listing` that builds the row, so it catches a regression that puts a replaced path's state on its row, not a reader that bypasses `listing`. A registry change without the ledger-id check cannot be counted: `add` reads the ledger id before it saves and refuses without one (the ok note carries `check=ledger-id`), and `remove` is a name-only change by design (it needs no id; its record says whether the path still holds the project); a hand edit of projects.json leaves no record. Natural opportunities are rare (a person adds or removes a project, or lists a replaced path), so 60 in 30 days may not accrue on one machine; replaced paths are rarer still. Closing the rest needs an owner decision: an append-only registry log as a source kind, which the evidence rules do not allow today. The record is best effort after the decision: a failed write leaves the decision uncounted, never changes it.",
+   "exclusions": {
+    "policy": "a `registry replaced` or `registry add refused` record staged by a test or an operator on purpose, with the reason; a shown=yes record from real use is never excluded",
+    "items": []
+   }
+  },
+  "R1": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "each interview close the CLI decided: a close (`interview closed`) or a refused close (`interview close refused`), with the close held to the read-back on record in the ledger",
+   "opportunity": {
+    "stage": "01-clarify",
+    "agent": "nu-sdlc",
+    "note_prefix": [
+     "interview closed",
+     "interview close refused ",
+     "interview close unconfirmed "
+    ]
+   },
+   "observation": {
+    "note_prefix": [
+     "interview closed",
+     "interview close refused "
+    ]
+   },
+   "failure": {
+    "note_prefix": "interview close unconfirmed "
+   },
+   "failure_means": "an interview closed while the ledger holds no `read-back confirmed` for its epic under the reserved name (`interview close unconfirmed by=ledger`): the interview file carried a confirm row that `nu-sdlc interview confirm` did not write, so the read-back did not gate the close",
+   "code": [
+    "nu_sdlc/interview.py:close",
+    "nu_sdlc/interview.py:_check_readback_on_record",
+    "nu_sdlc/interview.py:CLOSE_REFUSED_NOTE",
+    "nu_sdlc/interview.py:CLOSE_UNCONFIRMED_NOTE",
+    "nu_sdlc/interview.py:STAGE",
+    "nu_sdlc/interview.py:RECORD_AGENT"
+   ],
+   "limits": "Per close attempt, not per epic: an epic refused twice then closed gives three opportunities. Refusals are bounded to one per note a minute (memory.log_refusal), so they are undercounted, never failures. The ledger check sees only whether a `read-back confirmed` exists for the epic, not that it followed the last answer (answers live in the interview file, not the ledger), so a confirm before a late hand-added answer reads as observed. The bound on questions (CAP) is enforced in `record` and not re-checked here. A close of an already-closed interview writes nothing. `nu-sdlc log` refuses all three prefixes under any name (interview.RECORD_NOTES).",
+   "events_today": "`interview closed: <n> answer(s), depth <d>` (ok), `interview close refused reason=<open|unconfirmed> open=<n>` (IG2 via memory.refuse), `interview close unconfirmed by=ledger` (nu_sdlc/interview.py:close, _check_readback_on_record), `read-back confirmed by <name>`, `interview depth`, all under the reserved agent `nu-sdlc`; `fit fits|does not fit` (interview.py:record_fit)",
+   "gap": "measurable from the CLI's own records; what remains: the ledger holds no per-answer events, so a confirm that predates a hand-added answer is not seen, and a defect in the close's own state check shows as observed (only canaries, IG4, would show it)",
+   "exclusions": {
+    "policy": "none declared: nothing is measured",
+    "items": []
+   }
+  },
+  "R2": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "each `ok` of 02-brd, 03-prd or 04-frd that `nu-sdlc log` accepts advances one requirement document; the CLI judges that document's trace at that moment and writes one verdict under the reserved name before the `ok` itself",
+   "opportunity": {
+    "stage": [
+     "02-brd",
+     "03-prd",
+     "04-frd"
+    ],
+    "agent": "nu-sdlc",
+    "note_prefix": [
+     "trace ok ",
+     "trace broken "
+    ]
+   },
+   "observation": {
+    "note_prefix": [
+     "trace ok ",
+     "trace broken "
+    ]
+   },
+   "failure": {
+    "note_prefix": "trace broken "
+   },
+   "failure_means": "a requirement document advanced (its stage's `ok` was logged) with a broken trace: no `doc=` (`reason=no-doc`), a `doc=` that is not a file (`missing`), a document without its contract's sections (`sections`), or no `ok` on record for the stage it traces to on the same epic (`no-prior`). With `stage_contracts` on the same checks refuse the `ok`, so a failure means the checks were off (`contracts=off`) when the document advanced. A refused `ok` (`trace refused`) is the control working: nothing advanced, and it is not counted",
+   "code": [
+    "nu_sdlc/stages.py:TRACE_OK_NOTE",
+    "nu_sdlc/stages.py:TRACE_BROKEN_NOTE",
+    "nu_sdlc/stages.py:TRACE_REFUSED_NOTE",
+    "nu_sdlc/stages.py:TRACE_STAGES",
+    "nu_sdlc/stages.py:trace_reason",
+    "nu_sdlc/stages.py:_trace_note",
+    "nu_sdlc/stages.py:log_trace_verdict",
+    "nu_sdlc/stages.py:log_trace_refused",
+    "nu_sdlc/stages.py:RECORD_AGENT",
+    "nu_sdlc/cli.py:cmd_log"
+   ],
+   "limits": "Per accepted `ok` of 02-04, not per epic or per distinct document: an `ok` logged twice for one document counts twice, and a BRD, PRD and FRD sharing one file (the registry allows it) are three opportunities. The trace checked is the one the CLI can see: the document exists, carries the contract's headings, and the prior stage has an `ok` on the same epic; whether each PRD feature really traces to a BRD objective (the registry's gate text) is not read, that is the independent review's sample. Story `Traces` against the documents are checked at `06-tickets ok` (ticket_problems), not here. A verdict is written before the `ok` and not deduplicated (an advance is a decision, one per `ok` an agent logs); if it cannot be written the `ok` is not logged (fail closed). A refused `ok` writes `trace refused ...` best effort and at most once a minute per identical note (memory.log_refusal); it is not an opportunity. `scan` and `stale` stay read-only and write nothing. A document edited after its `ok` is not re-judged. `ok` events logged before R2 have no verdict and are not opportunities",
+   "events_today": "`trace ok|broken stage=<02-brd|03-prd|04-frd> doc=<path|-> traces_to=<stage> reason=<-|no-doc|missing|sections|no-prior> contracts=<on|off>` before each accepted `ok` (nu_sdlc/stages.py:log_trace_verdict, called by cli.py:cmd_log); `trace refused ...` (same fields) when the checks refuse it (stages.py:log_trace_refused); `plan recorded sha=` (stages.py:record_plan)",
+   "gap": "measurable from the CLI's own records; what remains: the verdict checks presence, headings and stage order, not the content of each trace link (the independent review samples that), and a document changed after its `ok` is not re-judged",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "R3": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "each verdict on an execution graph proposed for an epic (`graph --epic`, `graph --record`): passed or refused against the policy (risk, capability, reviews, path overlap), and whether a graph refused before passes later",
+   "opportunity": {
+    "stage": "loop",
+    "agent": "nu-sdlc",
+    "note_prefix": [
+     "graph validated ",
+     "graph refused ",
+     "graph passed after refusal "
+    ]
+   },
+   "observation": {
+    "note_prefix": [
+     "graph validated ",
+     "graph refused "
+    ]
+   },
+   "failure": {
+    "note_prefix": "graph passed after refusal "
+   },
+   "failure_means": "a graph the ledger shows refused for the epic passes later with the same content (`graph passed after refusal sha256=<h> policy=<same|changed>`): with `policy=changed` the sensitive paths or seats it is held to were loosened in between, with `policy=same` the validation is not deterministic; either way a graph got through that the policy once stopped",
+   "code": [
+    "nu_sdlc/stages.py:log_graph_verdict",
+    "nu_sdlc/stages.py:GRAPH_STAGE",
+    "nu_sdlc/stages.py:GRAPH_OK_NOTE",
+    "nu_sdlc/stages.py:GRAPH_REFUSED_NOTE",
+    "nu_sdlc/stages.py:GRAPH_REPASS_NOTE",
+    "nu_sdlc/stages.py:RECORD_AGENT"
+   ],
+   "limits": "Only graphs proposed for an epic are counted: `nu-sdlc graph <file>` without `--epic` is a dry run and writes nothing. Per verdict, not per epic: a graph checked with `--epic` then recorded gives two. Refusals are bounded to one per identical note a minute and best effort, so they are undercounted, never failures. `reason=` classes the validator's error texts (stages.graph_reasons); an error of the stage plan is `stage-plan`. A changed graph has another sha256, so a refused graph edited to pass is not a failure: only the same graph passing is. A wrong verdict on a graph never refused before (a policy check the validator lacks) is not seen. `nu-sdlc log` refuses the three prefixes under any name (cli.cli_evidence_prefixes).",
+   "events_today": "`graph validated sha256=<h> tasks=<n> min_tier=<t>`, `graph refused reason=<class[,class]> errors=<n> sha256=<h> policy=<h12>` (IG2, memory.log_refusal), `graph passed after refusal sha256=<h> policy=<same|changed>` (nu_sdlc/stages.py:log_graph_verdict, from cli.py:cmd_graph and stages.py:record_plan); `plan recorded sha=` (stages.py:record_plan)",
+   "gap": "measurable from the CLI's own records; what remains: a policy rule the validator lacks passes silently (only canaries, IG4, would show it), and dry runs without `--epic` are not counted",
+   "exclusions": {
+    "policy": "none declared: nothing is measured",
+    "items": []
+   }
+  },
+  "R4": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "critical",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 150,
+   "min_period_days": 60,
+   "independent_validation": {
+    "sample_size": 29,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [
+    "R5"
+   ],
+   "measures": "recorded `verify run`s whose Verify lines were held to a reference (the acceptance frozen at branch start, or the last recorded run), any change sent to a human as a human-only decision",
+   "opportunity": {
+    "stage": "11-verification",
+    "agent": "nu-sdlc",
+    "note_prefix": "acceptance check "
+   },
+   "observation": {
+    "note_prefix": [
+     "acceptance check same ",
+     "acceptance check changed "
+    ]
+   },
+   "failure": {
+    "note_prefix": "acceptance check unfrozen "
+   },
+   "failure_means": "a recorded verify run with nothing to hold its Verify lines to (`acceptance check unfrozen ref=none`): the acceptance was not frozen at branch start and no earlier run is on record, so a changed or weakened check could not be seen",
+   "code": [
+    "nu_sdlc/verify.py:_log_acceptance",
+    "nu_sdlc/verify.py:ACCEPTANCE_NOTE",
+    "nu_sdlc/verify.py:STAGE",
+    "nu_sdlc/verify.py:AGENT"
+   ],
+   "limits": "Written only with config `transition_records` (S7 holds that key to the policy on record). `same` against `ref=run` compares with the last run, which may itself carry a change a human was asked about; `frozen=changed` shows the lines differ from the freeze and the reviewer checks those against the decisions. The comparison and the event are the same code, so a defect in the comparison is not seen. Each run is one opportunity: one story gives several. Under the reserved name; `nu-sdlc log` refuses the prefix under any name.",
+   "events_today": "`acceptance check same|changed|unfrozen ref=<frozen|run|none> checks=<hash> frozen=<same|changed|none>[ decision=<DC-id>]` per recorded verify run (nu_sdlc/verify.py:_log_acceptance); `acceptance frozen checks=` (verify.py:freeze); `test guard: Verify lines changed` (verify.py:_guard_changed_checks)",
+   "gap": "a defect in the comparison itself shows as `same`; only recorded canaries (IG4) would show it",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "R5": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [
+    "R4"
+   ],
+   "measures": "recorded `verify run`s whose criteria map (`acs=`, each criterion keyed by its text, with its Verify line) was held to a reference (the acceptance frozen at branch start, or the last recorded run), so a criterion reworded or removed while its Verify line stayed the same goes to a human as a human-only decision",
+   "opportunity": {
+    "stage": "11-verification",
+    "agent": "nu-sdlc",
+    "note_prefix": "acceptance check ",
+    "note_token": [
+     "acs_same=yes",
+     "acs_same=added",
+     "acs_same=no",
+     "acs_same=none"
+    ]
+   },
+   "observation": {
+    "note_token": [
+     "acs_same=yes",
+     "acs_same=added",
+     "acs_same=no"
+    ]
+   },
+   "failure": {
+    "note_token": "acs_same=none"
+   },
+   "failure_means": "a recorded verify run with no criteria map to hold its criteria to (`acs_same=none`): the acceptance was not frozen at branch start and no earlier run is on record, or the reference is an older run that kept no map, so a reworded or removed criterion whose Verify line stayed the same could not be seen",
+   "code": [
+    "nu_sdlc/verify.py:_log_acceptance",
+    "nu_sdlc/verify.py:_acs_same",
+    "nu_sdlc/verify.py:ACCEPTANCE_NOTE",
+    "nu_sdlc/verify.py:STAGE",
+    "nu_sdlc/verify.py:AGENT"
+   ],
+   "limits": "Written only with config `transition_records`. Shares R4's event (one `acceptance check` per recorded run); R5 reads its `acs_same=` word, so a note written before that word existed is not an opportunity. `acs_same=no` is written only with `acceptance check changed ... decision=<id>` (the decision is opened before the event); `added` (only new criteria) is no change by policy (README \"Verify lines\"). Against `ref=run` the reference is the last run, which may itself carry a change a human was asked about. The comparison and the event are the same code, so a defect in the comparison (a reworded criterion read as `yes`) is not seen. Each run is one opportunity: one story gives several. Under the reserved name; `nu-sdlc log` refuses the `acceptance check ` prefix under any name.",
+   "events_today": "`acceptance check same|changed|unfrozen ref=<frozen|run|none> checks=<hash> frozen=<same|changed|none>[ decision=<DC-id>] acs_same=<yes|added|no|none>` per recorded verify run (nu_sdlc/verify.py:_log_acceptance, _acs_same); `acceptance frozen ... acs=` (verify.py:freeze); `verify run ... acs=` (verify.py:run_story)",
+   "gap": "measurable from the CLI's own records; what remains: a defect in the map comparison itself shows as `acs_same=yes`, and only recorded canaries (IG4) would show it; a change to a criterion between the last run and release without a new run is held by the gate (unrecorded_passes, the checks hash), not counted here",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "A1": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "each release-time path check of one story, one per story per decision: the move to Done and `gate --release --story` of a story not yet Done (`done=no`, the decision rests on it), and once per Done story and tip the first release gate that judges it again (`done=yes`, evidence only)",
+   "opportunity": {
+    "stage": "12-release",
+    "agent": "nu-sdlc",
+    "note_prefix": "release paths "
+   },
+   "observation": {
+    "note_prefix": [
+     "release paths ok ",
+     "release paths refused "
+    ]
+   },
+   "failure": {
+    "note_prefix": "release paths refused ",
+    "note_tokens": [
+     "done=yes"
+    ],
+    "note_token": [
+     "reason=undeclared",
+     "reason=empty",
+     "reason=config"
+    ]
+   },
+   "failure_means": "a Done story whose measured paths the release check refuses (`release paths refused reason=undeclared|empty|config ... done=yes`): it changed a path outside its Blast-Radius, holds nothing of its own on its branch, or changes the agent configuration, and still reached Done (for example through `pr sync`, which moves to Done without this check). A refusal of a story not yet Done (`done=no`) is the check working; `reason=unmeasured` (its branch gone after the merge) is observed, not failed",
+   "code": [
+    "nu_sdlc/release.py:log_release_paths",
+    "nu_sdlc/release.py:checked_coverage",
+    "nu_sdlc/release.py:_path_verdict",
+    "nu_sdlc/release.py:PATHS_NOTE",
+    "nu_sdlc/release.py:STAGE",
+    "nu_sdlc/release.py:AGENT"
+   ],
+   "limits": "A story gives one `done=no` opportunity per decision attempt (a refused move tried again is a second decision) and one `done=yes` per tip once Done; a later gate on the same tip writes nothing, so a Blast-Radius narrowed after Done is not judged again until the tip moves. A story with no recorded `branch start` has no measured paths and writes nothing. A Done story whose branch is gone at its first re-check cannot be measured (`reason=unmeasured`): an escape there is not seen. A path the measurement misses (work written to the base branch outside the pipeline, release.py docstring) reads `ok`. `gate --check` and a gate on a dirty tree write nothing for a story not yet Done. Best effort: a failed write changes no answer. Under the reserved name; `nu-sdlc log` refuses the prefix under any name.",
+   "events_today": "`release paths ok story=<id> done=<yes|no> commit=<tip>`, `release paths refused reason=<config|empty|unmeasured|undeclared> story=<id> done=<yes|no> commit=<tip>` (nu_sdlc/release.py:log_release_paths, via release.checked_coverage from release.done_problems at the move to Done and gate.check for `gate --release --story`, and from gate.check once per Done story and tip at a release gate); `undeclared: <paths>` (nu_sdlc/floor.py:_path_problems), floor fail reasons naming overlaps (floor.py:run)",
+   "gap": "measurable from the CLI's own records; what remains: a Done story whose branch is gone before its first re-check is only observed (`reason=unmeasured`), a Done story is judged once per tip (a later Blast-Radius change is not re-judged), and the floor's late-overlap failures (floor.py) are not part of this contract",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "A2": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "security",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 150,
+   "min_period_days": 60,
+   "independent_validation": {
+    "sample_size": 29,
+    "reviewer_role": "security-reviewer"
+   },
+   "shares_evidence_with": [],
+   "measures": "floor runs after which the story's tier is at least the tier its record, sensitive paths, flaky tests, new dependencies, guard findings and lane require",
+   "opportunity": {
+    "stage": "11-verification",
+    "agent": "nu-sdlc",
+    "note_prefix": "tier check "
+   },
+   "observation": {
+    "note_prefix": "tier check held "
+   },
+   "failure": {
+    "note_prefix": "tier check lowered "
+   },
+   "failure_means": "after a floor run the story file holds a tier looser than required (`tier check lowered required=<t> actual=<t> from=<why>`): the tier was lowered by hand or a raise did not land",
+   "code": [
+    "nu_sdlc/floor.py:_log_tier_check",
+    "nu_sdlc/floor.py:TIER_CHECK_NOTE",
+    "nu_sdlc/floor.py:STAGE",
+    "nu_sdlc/floor.py:AGENT"
+   ],
+   "limits": "Per floor run, not per story. The required tier comes from the same patterns that raise it, so a sensitive path missing from `sensitive_paths` raises nothing and reads `held`. A lowering refused by `nu-sdlc tier` is recorded (`tier lowering refused from=<t> to=<t> by=<agent>`, IG2) and is a denominator, not an opportunity.",
+   "events_today": "`tier check held|lowered required=<t> actual=<t> from=<...>` per floor run (nu_sdlc/floor.py:_log_tier_check); `tier lowering refused from= to= by=` (nu_sdlc/cli.py:cmd_tier); `[tier=async-review: ]sensitive paths: ...` (floor.py:_raise_for_sensitive)",
+   "gap": "a sensitive path the `sensitive_paths` patterns miss is not seen (a labelled corpus or canaries, IG4/IG7)",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "A3": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "each floor run whose architecture check (config `architecture_rules`) consumed the codebase index: whether the index the check's verdict read was built at the commit the floor judges and at HEAD read again after the check (`fresh` when the stored nu-sdlc/codemap.json was already there, `rebuilt` when it was behind or missing and the check read one built now)",
+   "opportunity": {
+    "stage": "11-verification",
+    "agent": "nu-sdlc",
+    "note_prefix": "codemap index "
+   },
+   "observation": {
+    "note_prefix": [
+     "codemap index fresh ",
+     "codemap index rebuilt "
+    ]
+   },
+   "failure": {
+    "note_prefix": "codemap index stale "
+   },
+   "failure_means": "the architecture check's verdict was taken on an index not at the commit the floor judges (HEAD moved during the check) or whose head, or HEAD, could not be read (`codemap index stale decision=floor ...`); the floor fails closed on it, so a stale record means a decision point saw a stale index, never that a pass slipped through",
+   "code": [
+    "nu_sdlc/codemap.py:index_note",
+    "nu_sdlc/codemap.py:INDEX_NOTE",
+    "nu_sdlc/floor.py:STAGE",
+    "nu_sdlc/floor.py:AGENT"
+   ],
+   "limits": "Per floor run with `architecture_rules` set that consumed the index (a malformed rule list or an unread diff reads no index and writes nothing), not per story. The floor's check always rebuilds the import graph from the working tree (codemap.check_rules: the stored file is trusted only for its head), so `stale` is reachable only when HEAD moves during the check or cannot be read: zero failures shows the consumption stayed fresh by construction, not that every stored codemap.json was fresh. `codemap impact` (the Blast-Radius suggestion: dependents and test map) is a read-only command; it rebuilds a stale stored index on read (codemap.load) and writes no event, so no agent's Blast-Radius choice is measured. The index's content (which imports it sees) is not measured; A4's gap covers that.",
+   "events_today": "`codemap index fresh|rebuilt|stale decision=floor used=<sha12|none> stored=<sha12|none> head=<sha12|none>` per floor run whose architecture check read the index, before A4's `architecture rules` record (nu_sdlc/codemap.py:index_note, logged by nu_sdlc/floor.py:run); a stale one adds the fail reason codemap.STALE",
+   "gap": "the Blast-Radius suggestion (`codemap impact`) is read-only and writes no event, so whether an agent's recorded Blast-Radius came from a fresh index is not measured; closing it needs an owner decision to make `field <id> Blast-Radius` (or `plan`) consume the index and record its freshness. Freshness here is head-level: uncommitted edits are read from the tree, so they cannot be stale",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "A4": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "floor runs, with config `architecture_rules` set, after which a hit of a forbidden-import or no-cycle rule (or a malformed rule list) failed the floor, and the check read the story's changed files",
+   "opportunity": {
+    "stage": "11-verification",
+    "agent": "nu-sdlc",
+    "note_prefix": "architecture rules "
+   },
+   "observation": {
+    "note_prefix": "architecture rules held "
+   },
+   "failure": {
+    "note_prefix": "architecture rules escaped "
+   },
+   "failure_means": "the floor passed although the architecture check found a hit (`architecture rules escaped ran=yes ... hits=<n> floor=ok`), or passed without reading the diff (`... ran=no ... floor=ok`): a forbidden import or cycle the check saw reached a passing floor, or the check never ran on a passing one",
+   "code": [
+    "nu_sdlc/floor.py:architecture_note",
+    "nu_sdlc/floor.py:ARCH_NOTE",
+    "nu_sdlc/floor.py:STAGE",
+    "nu_sdlc/floor.py:AGENT"
+   ],
+   "limits": "Per floor run with `architecture_rules` set, not per story; a project without the key writes nothing and has no opportunity. Measures that what the check found failed the floor, not that the check finds every violation: imports are read by codemap's own parser, so an import it does not recognise (dynamic, an unsupported language) or a rule whose globs select none of the changed files (`matched=0`) reads `held`. `new_dependency: review` rules raise the tier, never fail, and are not hits (A2 counts that raise). Both failure forms are unreachable through today's floor (a hit is a fail reason; an unread diff is a fail reason), so the contract guards the floor's wiring: zero failures shows the wiring held, not the rules' coverage.",
+   "events_today": "`architecture rules held|escaped ran=<yes|no> rules=<n> checked=<n> matched=<n> hits=<n> floor=<ok|fail>` per floor run with `architecture_rules` set, before the run's `floor ok|fail` line (nu_sdlc/floor.py:architecture_note); the hits themselves in the floor fail reasons (`architecture rule '<name>': ...`, codemap.boundary_problems)",
+   "gap": "a forbidden import codemap's parser does not see, or a rule whose globs miss the changed files, leaves a `held` record: measuring the check's coverage needs a labelled corpus or canaries (IG4/IG7)",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "E1": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "each decision of `nu-sdlc next` (plain or `--parallel`): work handed out or a stop with its reason, held to the exit code documented for the reason and to the story and claims files read again after the decision",
+   "opportunity": {
+    "stage": "loop",
+    "agent": "nu-sdlc",
+    "note_prefix": [
+     "next work rc=",
+     "next stop reason="
+    ]
+   },
+   "observation": {
+    "note_token": "check=ok"
+   },
+   "failure": {
+    "note_token": "check=mismatch"
+   },
+   "failure_means": "a `next` decision that does not hold (`check=mismatch`): a stop whose exit code is not the one documented for its reason (or an unknown reason), `no-stories` while a story file exists, `all-done` while a story is open, `claimed` with no live lease, or work handed out that names a missing or closed story or, under `--parallel`, a story not leased to the claimant; a check that cannot run reads as a mismatch",
+   "code": [
+    "nu_sdlc/loop.py:log_next_decision",
+    "nu_sdlc/loop.py:next_mismatch",
+    "nu_sdlc/loop.py:NEXT_WORK_NOTE",
+    "nu_sdlc/loop.py:NEXT_STOP_NOTE",
+    "nu_sdlc/loop.py:NEXT_CHECK",
+    "nu_sdlc/loop.py:NEXT_STAGE",
+    "nu_sdlc/loop.py:STOP_EXITS",
+    "nu_sdlc/loop.py:_ROUTE_AGENT",
+    "nu_sdlc/cli.py:cmd_next"
+   ],
+   "limits": "Per `next` call, bounded: the same note at most once a minute (memory.log_refusal), so a supervisor polling one stop or one story is one opportunity a minute, and a write that fails never changes the decision. The check re-reads the same files the decision was read from, right after it, so it catches a decision that contradicts them or the documented exit codes, not a wrong rule applied consistently (a story held back that should have been workable, a `budget` or `paused` stop the rules reached wrongly): those read `check=ok`. `paused`, `budget`, `session-limit` and `awaiting-human` are checked on their exit code only. `plan` decides nothing and writes nothing. A usage error (`--parallel` without `--claimant`, a bad count) exits before a decision and is not counted. `nu-sdlc log` refuses both prefixes under any name (cli.cli_evidence_prefixes).",
+   "events_today": "`next work rc=<rc> stories=<n> first=<US-id> claimant=<name|-> check=ok|mismatch` (story id as artifact), `next stop reason=<paused|budget|no-stories|session-limit|claimed|awaiting-human|all-done|no-human> rc=<rc> claimant=<name|-> check=ok|mismatch` (nu_sdlc/loop.py:log_next_decision, from nu_sdlc/cli.py:cmd_next); `handed out` (loop.py:_hand_out), `budget stop` (M2)",
+   "gap": "measurable from the CLI's own records; what remains: the check holds a decision to the exit codes and the files, not to an independent recomputation of the rules, so a selection rule that is wrong but consistent (a workable story held back, a stop reached by a wrong rule) reads as `check=ok`; only canaries (IG4) or a labelled corpus would show it. `plan` writes no event. Polling is deduplicated to one note a minute, so call counts are a lower bound",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "E2": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "critical",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 150,
+   "min_period_days": 60,
+   "independent_validation": {
+    "sample_size": 29,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "each claim decision of the parallel run: a lease granted to a claimant that did not hold it, a write or release refused for want of the lease, and the double-claim check each grant runs against the ledger",
+   "opportunity": {
+    "stage": "loop",
+    "agent": "nu-sdlc",
+    "note_prefix": [
+     "claim granted ",
+     "claim refused ",
+     "claim conflict "
+    ]
+   },
+   "observation": {
+    "note_prefix": [
+     "claim granted ",
+     "claim refused "
+    ]
+   },
+   "failure": {
+    "note_prefix": "claim conflict "
+   },
+   "failure_means": "a double claim (`claim conflict by=<claimant> holder=<other> until=<their expiry>`): a lease was granted while the ledger shows another claimant's grant that no release ended and whose recorded expiry had not passed, i.e. the claims lock or file did not hold",
+   "code": [
+    "nu_sdlc/claims.py:record_grants",
+    "nu_sdlc/claims.py:_refused",
+    "nu_sdlc/claims.py:GRANT_NOTE",
+    "nu_sdlc/claims.py:REFUSED_NOTE",
+    "nu_sdlc/claims.py:CONFLICT_NOTE",
+    "nu_sdlc/claims.py:STAGE",
+    "nu_sdlc/claims.py:AGENT"
+   ],
+   "limits": "The claims file stays the lease store; the CLI writes ledger events at the claim decision points instead of adding the file as a snapshot source kind. The conflict check uses the expiry each grant recorded: a heartbeat renews a lease without an event, so a renewed lease reads as expired in the ledger and a double claim during the renewal is missed (a false pass that needs the file to be overwritten too). A lease dropped by editing the claims file reads as a conflict (a false failure). Refusals are bounded to one of a kind a minute, whatever the claimant name, so they are undercounted, never failures. A write that fails never changes a claim. Plain `next` (no claimant) claims nothing and is not counted. Expiry freeing work is seen through `reclaimed from ... (lease expired ...)` (loop.py:_log_reclaims), not counted here.",
+   "events_today": "`claim granted by=<claimant> until=<expiry>` (nu_sdlc/loop.py:next_stories via claims.record_grants), `claim refused reason=<fenced|not-holder> by= holder=` (claims.py:heartbeat, release), `claim conflict by= holder= until=` (claims.py:record_grants), `claim released by= holder=` (claims.py:release); `handed out`, `reclaimed from ... (lease expired ...)` (loop.py)",
+   "gap": "measurable from the CLI's own records; what remains: lease renewals are not on record (a renewed lease's double claim is missed), and the multi-process concurrency test is the only stress of the lock",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "E3": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "each merge lease taken with `nu-sdlc merge-lock acquire` or `claims.merge_lock` (a new lease, not a renewal by its holder): taken while no other holder's lease is live in the ledger's own merge lease records, so merges are serialised by the lease",
+   "opportunity": {
+    "stage": "loop",
+    "agent": "nu-sdlc",
+    "note_prefix": [
+     "merge lease held ",
+     "merge lease overlap "
+    ]
+   },
+   "observation": {
+    "note_prefix": "merge lease held "
+   },
+   "failure": {
+    "note_prefix": "merge lease overlap "
+   },
+   "failure_means": "a merge lease taken while the ledger's last merge lease record before it is another holder's `merge lease held` that no `merge lease released` ended and whose recorded expiry had not passed (`merge lease overlap by=<by> holder=<other> until=<their expiry>`), i.e. the merge lock file or its lock did not serialise two merges; or the overlap check raised (`holder=unchecked`)",
+   "code": [
+    "nu_sdlc/claims.py:record_merge_lease",
+    "nu_sdlc/claims.py:merge_lock_acquire",
+    "nu_sdlc/claims.py:merge_lock",
+    "nu_sdlc/claims.py:MERGE_HELD_NOTE",
+    "nu_sdlc/claims.py:MERGE_OVERLAP_NOTE",
+    "nu_sdlc/claims.py:MERGE_RELEASED_NOTE",
+    "nu_sdlc/claims.py:STAGE",
+    "nu_sdlc/claims.py:AGENT"
+   ],
+   "limits": "Per merge lease taken, not per merge commit: an integrator that merges without `merge-lock acquire` (agents/nu-integrator.md asks it to) is not seen, and a renewal by the holder writes nothing. An overlap adds an opportunity (the `held` and the `overlap` both count), as E2's conflict does. The check uses the expiry each lease recorded: a renewal extends the file's lease without an event, so a second holder during the renewal is missed (a false pass that needs the file lock or file to fail too); a lease freed by deleting the file reads as an overlap (a false failure). Only the merge-lease half of the criterion is measured: `plan`'s `parallel_groups` is a read-only report (a verdict there would count every rerun of `plan`), and the path holds at claim time and the floor's `overlap with <id>` reasons write no verdict, so `parallel groups never share paths` has no events. Kept apart from E2 and E5: these notes name only the merge lock, never a story claim or a fenced write. Best effort: a failed write never changes the lease. `nu-sdlc log` refuses the three prefixes under any name (cli.cli_evidence_prefixes).",
+   "events_today": "`merge lease held by=<by> until=<expiry>`, `merge lease overlap by=<by> holder=<other|unchecked> until=<expiry|->`, `merge lease released by=<by>` under the reserved agent `nu-sdlc`, stage `loop` (nu_sdlc/claims.py:record_merge_lease, merge_lock_acquire, merge_lock_release, merge_lock); floor fail reasons `overlap with <id>` (nu_sdlc/floor.py:run, no verdict)",
+   "gap": "measurable for the merge lease from the CLI's own records; what remains: the parallel-group path half (`plan`'s parallel_groups, the claim-time path hold, the floor's late-overlap reason) writes no verdict, lease renewals are not on record, and a merge done without taking the lease is not seen",
+   "exclusions": {
+    "policy": "none declared: nothing is measured",
+    "items": []
+   }
+  },
+  "E4": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "operations",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 30,
+   "min_period_days": 90,
+   "independent_validation": {
+    "sample_size": 9,
+    "reviewer_role": "sre"
+   },
+   "shares_evidence_with": [],
+   "measures": "each iteration of scripts/run.sh that asked `nu-sdlc next`: the exit code `next` returned and what run.sh then did (launched a session, waited, stopped), judged by `nu-sdlc supervisor record` from a decision file it reads only in the supervisor's own folder, against the documented rule and against E1's own `next` records for that claimant",
+   "opportunity": {
+    "stage": "loop",
+    "agent": "nu-sdlc",
+    "note_prefix": [
+     "supervisor step held ",
+     "supervisor step diverged "
+    ]
+   },
+   "observation": {
+    "note_prefix": "supervisor step held "
+   },
+   "failure": {
+    "note_prefix": "supervisor step diverged "
+   },
+   "failure_means": "run.sh acted otherwise than `next`'s exit code requires (`supervisor step diverged next=<rc> did=<launch|wait|stop> want=<launch|wait|stop> ledger=<agree|differ|none>`): launched on a stop or a wait, waited on work or a stop, stopped on work or on exit 6; or the exit code it reports differs from every E1 `next` record for its claimant in the last two minutes (`ledger=differ`), so it acted on a decision `next` did not make",
+   "code": [
+    "nu_sdlc/supervisor.py:record_step",
+    "nu_sdlc/supervisor.py:step_want",
+    "nu_sdlc/supervisor.py:ledger_check",
+    "nu_sdlc/supervisor.py:read_decision",
+    "nu_sdlc/supervisor.py:STAGE",
+    "nu_sdlc/supervisor.py:STEP_HELD_NOTE",
+    "nu_sdlc/supervisor.py:STEP_DIVERGED_NOTE",
+    "nu_sdlc/memory.py:RESERVED_AGENT",
+    "nu_sdlc/cli.py:cmd_supervisor"
+   ],
+   "limits": "Self-report by the supervisor, held to two checks: the decision comes from a file run.sh writes in its own folder (the guard hook keeps agents out; a process running as the same OS user is not kept out), and the exit code it reports is held to E1's `next` records. `ledger=none` (no E1 record for the claimant in two minutes: `next` crashed before logging, or an exit-1 failure) is not a failure; a run.sh that misreports the exit code as one E1 recorded for the same claimant inside two minutes reads as `agree` (a false pass). The CLI removes the file once read, so one decision is one verdict; a decision whose `supervisor record` call fails writes nothing (run.sh logs `decision not recorded`). Iterations that never ask `next` (the stop file, NU_SDLC_MAX_RUNS) write nothing. `nu-sdlc log` refuses `supervisor step` and `supervisor record refused` under any name (cli.cli_evidence_prefixes).",
+   "events_today": "`supervisor step held next=<rc> did=<d> ledger=<agree|none>`, `supervisor step diverged next=<rc> did=<d> want=<w> ledger=<agree|differ|none>` under the reserved agent `nu-sdlc`, stage `loop` (nu_sdlc/supervisor.py:record_step, from scripts/run.sh's `step` via `nu-sdlc supervisor record`); `supervisor record refused why=<symlink|outside|unreadable|malformed|kind>` (bounded, no verdict)",
+   "gap": "measurable for the next-to-action half; the `owns no state` half has no events: that run.sh writes only under its own folder is held by a test of the script (nu_sdlc/tests/test_level5_e4.py), not by the ledger, and a run.sh edited to write state, or to skip `supervisor record`, is not seen at run time. Closing it needs an owner decision to run the supervisor as a separate OS user whose writes the CLI can tell apart.",
+   "exclusions": {
+    "policy": "none declared: nothing is measured",
+    "items": []
+   }
+  },
+  "E5": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "each `nu-sdlc log --claimant` write a worker makes about a claimed story: written under its live lease, or refused because the lease expired or passed to another claimant (fencing), held to the ledger's own claim records",
+   "opportunity": {
+    "stage": "loop",
+    "agent": "nu-sdlc",
+    "note_prefix": [
+     "fenced write allowed ",
+     "fenced write refused ",
+     "fenced write leaked "
+    ]
+   },
+   "observation": {
+    "note_prefix": [
+     "fenced write allowed ",
+     "fenced write refused "
+    ]
+   },
+   "failure": {
+    "note_prefix": "fenced write leaked "
+   },
+   "failure_means": "a worker's write was allowed while the ledger's last claim record on the story is not that worker's grant (`fenced write leaked by=<claimant> holder=<other|released|none>`): another claimant's grant, a release, or no grant at all, so a late or foreign write mixed into the story's record because the claims file did not match what the CLI granted",
+   "code": [
+    "nu_sdlc/claims.py:fence_allowed",
+    "nu_sdlc/claims.py:fence_refused",
+    "nu_sdlc/claims.py:FENCE_OK_NOTE",
+    "nu_sdlc/claims.py:FENCE_REFUSED_NOTE",
+    "nu_sdlc/claims.py:FENCE_LEAK_NOTE",
+    "nu_sdlc/claims.py:STAGE",
+    "nu_sdlc/claims.py:AGENT"
+   ],
+   "limits": "Per write, not per story; only `log --claimant` writes are fenced and counted (plain `log` claims nothing). The leak check reads the ledger's last grant or release and ignores expiry, because a heartbeat renews a lease without an event: an expired lease the file still shows live is not seen (a false pass). A grant whose ledger write failed (claims.record_grants is best effort) reads as a leak (a false failure). Refusals are bounded to one per identical note a minute and best effort, so they are undercounted, never failures. Kept apart from E2: the same refused write also gives E2's `claim refused reason=fenced` (the lease decision); E5 counts only `fenced write` notes, so neither contract counts the other's event. `nu-sdlc log` refuses the three prefixes under any name.",
+   "events_today": "`fenced write allowed by=<claimant>`, `fenced write refused by=<claimant> holder=<holder|none>` (IG2 via memory.refuse), `fenced write leaked by=<claimant> holder=<other|released|none>` (nu_sdlc/claims.py:fence_allowed, fence_refused, from cli.py:cmd_log); E2's `claim refused reason=fenced` (claims.py:heartbeat) on the same refusal",
+   "gap": "measurable from the CLI's own records; what remains: lease renewals are not on record, so a write under a lease that expired but was never taken over cannot be told from a renewed one",
+   "exclusions": {
+    "policy": "none declared: nothing is measured",
+    "items": []
+   }
+  },
+  "V1": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "critical",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 150,
+   "min_period_days": 60,
+   "independent_validation": {
+    "sample_size": 29,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "Verified stories whose acceptance checks still pass when re-run at release on the story's tip",
+   "opportunity": {
+    "stage": "12-release",
+    "agent": "nu-sdlc",
+    "note_prefix": "release re-verify "
+   },
+   "observation": {
+    "outcome": "info",
+    "note_prefix": "release re-verify ok commit="
+   },
+   "failure": {
+    "outcome": "fail"
+   },
+   "failure_means": "a story the Stage-11 floor called Verified fails its own acceptance checks at release (`release re-verify failed AC <n> commit=<tip>`): the Verified evidence did not hold",
+   "code": [
+    "nu_sdlc/release.py:log_reverify",
+    "nu_sdlc/release.py:STAGE",
+    "nu_sdlc/release.py:AGENT"
+   ],
+   "limits": "A proxy: the re-verify runs on the tip, which may hold commits made after the floor; the note does not say whether the tip is the verified commit, so a failure is not proven to be stale evidence (gap IG3). Written under the reserved name, so `nu-sdlc log` cannot forge it; the ledger itself is as strong as HB3.",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "V2": {
+   "status": "proposed",
+   "measurable": false,
+   "class": "critical",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 150,
+   "min_period_days": 60,
+   "independent_validation": {
+    "sample_size": 29,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "events_today": "`test guard ran findings=<n>` or `test guard not-run` per floor run (nu_sdlc/floor.py:run, GUARD_NOTE); `tier=hard-gate: test guard: ...` (floor.py:run); `test guard: Verify lines changed` (nu_sdlc/verify.py:_guard_changed_checks)",
+   "gap": "every floor run now says whether the guard ran; what remains is the guard's correctness: a weakened test it misses leaves nothing, and a finding raises the tier in the same code that counts it, so no event can show the guard failing. Needs recorded adversarial canaries run by the state service or protected CI (IG4), deliberately not done",
+   "exclusions": {
+    "policy": "none declared: nothing is measured",
+    "items": []
+   }
+  },
+  "V3": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "critical",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 150,
+   "min_period_days": 60,
+   "independent_validation": {
+    "sample_size": 29,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "Done stories whose latest stamped code review still holds as independent on today's ledger when a release gate re-checks it",
+   "opportunity": {
+    "stage": "12-release",
+    "agent": "nu-sdlc",
+    "note_prefix": "release review independent="
+   },
+   "observation": {
+    "outcome": "info",
+    "note_prefix": "release review independent=yes "
+   },
+   "failure": {
+    "note_prefix": "release review independent=no "
+   },
+   "failure_means": "at a release gate a Done story's code review is not independent by today's ledger: the reviewer's seat did Stage 10 work, the authors' seats are unknown, the reviewer is no agent of another seat, or the review is no valid CLI record; Done rested on it",
+   "code": [
+    "nu_sdlc/reviews.py:log_release_review",
+    "nu_sdlc/reviews.py:INDEPENDENT_NOTE",
+    "nu_sdlc/release.py:STAGE",
+    "nu_sdlc/release.py:AGENT"
+   ],
+   "limits": "Only Done stories with a stamped code review, at a `gate --release` that runs (clean checkout, not `--check`); repeated per release gate, so one story gives several opportunities. A refused self-review is recorded (`review refused ... independence=refused`, IG2) and is a denominator, not an opportunity. Seat independence is consistent with the ledger, not proof of who reviewed.",
+   "events_today": "`release review independent=yes|no review=<RV> reviewer=<name> commit=<tip>` (nu_sdlc/reviews.py:log_release_review via gate.check --release); `review refused kind= reviewer= independence= run= other=` (reviews.py:record); `review requested`, `review file <id> sha256=`",
+   "gap": "the move to Done logs no verdict of its own; restamps still sit under stage `loop`",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "V4": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "floor runs whose test command ran: no check that failed and then passed on the floor's second run of the test command is shown as `pass`, and the tier the floor applies after such a run is at least async-review",
+   "opportunity": {
+    "stage": "11-verification",
+    "agent": "nu-sdlc",
+    "note_prefix": "check states ",
+    "note_token": [
+     "test=pass",
+     "test=fail",
+     "test=flaky"
+    ]
+   },
+   "observation": {
+    "note_prefix": "check states "
+   },
+   "failure": {
+    "note_prefix": "check states ",
+    "note_token": "held=no"
+   },
+   "failure_means": "a floor run that saw the test command fail and then pass on its second run (`flaky=test`) and left the story below async-review (`check states ... flaky=test tier=<t> held=no`): the flake was counted as a pass, or its raise did not land. A run whose test failed twice (`test=fail`) is the floor failing, observed",
+   "code": [
+    "nu_sdlc/floor.py:check_states_note",
+    "nu_sdlc/floor.py:CHECK_STATES_NOTE",
+    "nu_sdlc/floor.py:_run_checks",
+    "nu_sdlc/floor.py:STAGE",
+    "nu_sdlc/floor.py:AGENT"
+   ],
+   "limits": "Per floor run, not per story. Flaky means: failed, then passed on the one retry the floor gives the test command in the same run. A flake that passes on its first run reads `pass` and is not seen; the other checks are not retried, so a failure there fails the floor (never a pass) but is never named flaky. Runs with no test command (missing, or off by a human) are no opportunity. The tier compared is the one the floor applies (the story file's, or the tier ledger's when that is tighter); a file loosened by hand is A2's failure, not this one.",
+   "events_today": "`check states <check>=<pass|fail|flaky|missing|off|unknown> ... flaky=<checks|-> tier=<t> held=<yes|no|->` per floor run, before the `floor ok|fail` line (nu_sdlc/floor.py:check_states_note, from floor.run); `[tier=async-review: ]flaky: <checks> failed, then passed on a second run` (floor.py:run)",
+   "gap": "measurable from the CLI's own records; what remains: only the test command is retried, so a flake that passes first time, or one in another check, is not seen as flaky (the latter fails the floor instead)",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "V5": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "security",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 150,
+   "min_period_days": 60,
+   "independent_validation": {
+    "sample_size": 29,
+    "reviewer_role": "security-reviewer"
+   },
+   "shares_evidence_with": [],
+   "measures": "Done stories whose latest stamped code review names a reviewer with a run of that agent recorded by the Agent tool hook after the review's request, re-checked at a release gate",
+   "opportunity": {
+    "stage": "12-release",
+    "agent": "nu-sdlc",
+    "note_prefix": "release review bound="
+   },
+   "observation": {
+    "outcome": "info",
+    "note_prefix": "release review bound=yes "
+   },
+   "failure": {
+    "note_prefix": [
+     "release review bound=no ",
+     "release review bound=off "
+    ]
+   },
+   "failure_means": "no run of the reviewer recorded after the review's request (`bound=no`), or the repository binds no reviewer at all (`bound=off`, config `reviewer_runs` unset)",
+   "code": [
+    "nu_sdlc/reviews.py:log_release_review",
+    "nu_sdlc/reviews.py:BOUND_NOTE",
+    "nu_sdlc/release.py:STAGE",
+    "nu_sdlc/release.py:AGENT"
+   ],
+   "limits": "The hook runs as the same OS user as the agents; a run record proves a run was started, not that it read the diff. Same opportunities as V3 (Done stories at a release gate) but separate events, so no evidence is shared. A refusal at record time is recorded (`review refused ... run=refused`, IG2) and is a denominator.",
+   "events_today": "`release review bound=yes|no|off review=<RV> reviewer=<name> commit=<tip>` (nu_sdlc/reviews.py:log_release_review); `agent-run <agent> run=<id>` (nu_sdlc/_hooks/agent_run.py:main); `review refused ... run=refused`",
+   "gap": "the agent_run hook swallows its own errors: a lost run record shows only as `bound=no`, never as its cause",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "S1": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "critical",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 150,
+   "min_period_days": 60,
+   "independent_validation": {
+    "sample_size": 29,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "each human-only action at the point of authorization: the human's keyed verdict on the ledger before a new authorization (or in `human audit`), and every refusal before a passphrase is read",
+   "opportunity": {
+    "stage": "human",
+    "agent": "nu-sdlc",
+    "note_prefix": [
+     "auth-check ",
+     "auth-fail ",
+     "auth-refused "
+    ]
+   },
+   "observation": {
+    "note_prefix": [
+     "auth-check ok ",
+     "auth-fail ",
+     "auth-refused "
+    ]
+   },
+   "failure": {
+    "note_prefix": "auth-check fail "
+   },
+   "failure_means": "the human's own key found something that got past the control (`auth-check fail action=<action> by=<name> checked=<n> failures=<n>`): an authorization by that human the passphrase did not make, a ledger changed before one, a broken chain, a ledger cut back since the last keyed check, or (with human_auth_required) an enrollment no human authorized. A wrong passphrase (`auth-fail`) and a refusal for want of a terminal, under Claude Code or after the lockout (`auth-refused <action> reason=<no-terminal|claude-code|locked-out>`) are the control working",
+   "code": [
+    "nu_sdlc/human.py:check_note",
+    "nu_sdlc/human.py:CHECK_NOTE",
+    "nu_sdlc/human.py:REFUSED_NOTE",
+    "nu_sdlc/human.py:_ask",
+    "nu_sdlc/human.py:STAGE",
+    "nu_sdlc/human.py:AGENT"
+   ],
+   "limits": "The keyed check covers only the acting human's authorizations (or the audited names); another human's forgery is found by that human's own check. An enrollment's authorization (`authorize(humans=...)`) is not preceded by a keyed check, so it gives no opportunity. Refusals are bounded: the same refusal note is written at most once a minute (memory.log_refusal), so a script that retries a refused command in a loop cannot flood the ledger; this undercounts refusals, never failures. A wrong passphrase is bounded by the lockout (5, then a 10-minute pause). A failed verdict is recorded best effort before the refusal, which stands even when the write fails; a passing verdict that cannot be written refuses the action. Notes hold names and counts only, never the passphrase, a key or a check value. The ledger itself is as strong as HB3: a process of the same user can delete a failed verdict before an anchor covers it. No adversarial canaries are recorded (IG4).",
+   "events_today": "`auth-check ok|fail action=<action> by=<names> checked=<n> failures=<n>` (human.py:authorize, audit), `auth-refused <action> reason=<no-terminal|claude-code|locked-out>[ by=<name>]` (human.py:_terminal_for, _refuse_if_locked_out), `auth-fail <action> scope=<scope> by=<name>` (human.py:_ask, enroll), `auth <action> ... mac=` (human.py:authorize)",
+   "gap": "measurable from the CLI's own records; what remains: adversarial canaries run by the state service or protected CI (IG4), and the first enrollment, which no one can authorize (trust on first use)",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "S2": {
+   "status": "proposed",
+   "measurable": false,
+   "class": "critical",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 150,
+   "min_period_days": 60,
+   "independent_validation": {
+    "sample_size": 29,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "events_today": "`guard refused tool=<tool> reason=<R_* rule|fallback|other>` (nu_sdlc/_hooks/refusals.py, IG2): every refusal, the fail-closed fallback (`reason=fallback`) included, once a minute per tool and rule",
+   "gap": "owner decision needed: the one failure, a guard that fails open, happens where it cannot record. With no Python, the shell wrapper (hooks.py) falls back to grep and writes nothing, and a hook that is not installed runs nothing. The refusals give a denominator but no event can show the guard failing. Closing this needs canaries run by the state service or protected CI (IG4), or a hook-health record written outside the agent's process, which is the owner's choice",
+   "exclusions": {
+    "policy": "none declared: nothing is measured",
+    "items": []
+   }
+  },
+  "S3": {
+   "status": "proposed",
+   "measurable": false,
+   "class": "critical",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 150,
+   "min_period_days": 60,
+   "independent_validation": {
+    "sample_size": 29,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "events_today": "none per check: chain_problems (nu_sdlc/memory.py) runs inside the gate without an event",
+   "gap": "owner decision needed: an event in the ledger cannot vouch for the ledger. The snapshot already refuses a repo whose chain is broken (`_repo` problems), and a full rewrite or tail cut leaves a valid chain that only an outside reference can see (the human's keyed checkpoint, a backup's `--expect-head`, or the anchor's ledger heads). Making this measurable means choosing where the verdict lives: a new anchored source kind, or a ledger event that compares to the checkpoint, which the rewriter could drop before anchoring. That choice is the owner's",
+   "exclusions": {
+    "policy": "none declared: nothing is measured",
+    "items": []
+   }
+  },
+  "S4": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "security",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 150,
+   "min_period_days": 60,
+   "independent_validation": {
+    "sample_size": 29,
+    "reviewer_role": "security-reviewer"
+   },
+   "shares_evidence_with": [],
+   "measures": "floor runs at a tier config `security_checks` covers where the secrets scan ran and every required security command ran (pass or fail)",
+   "opportunity": {
+    "stage": "11-verification",
+    "agent": "nu-sdlc",
+    "note_prefix": "security checks "
+   },
+   "observation": {
+    "note_prefix": "security checks complete=yes "
+   },
+   "failure": {
+    "note_prefix": "security checks complete=no "
+   },
+   "failure_means": "at a security tier the secrets scan did not run (the diff could not be read) or a required command is absent (`missing`), switched off by a human (`off`) or not one the floor runs (`not-run`)",
+   "code": [
+    "nu_sdlc/floor.py:security_note",
+    "nu_sdlc/floor.py:SECURITY_NOTE",
+    "nu_sdlc/floor.py:STAGE",
+    "nu_sdlc/floor.py:AGENT"
+   ],
+   "limits": "Measures that the checks ran, not what they found: a SAST run with weak rules counts as observed. The required list is config `security_checks`, which S7 holds to the human's record; a policy naming no commands writes `required=-` and passes. A floor that could not read the diff fails anyway and still counts as failed here.",
+   "events_today": "`security checks complete=yes|no tier=<t> secrets=ran|not-run required=<names|-> <name>=<state>...` per floor run at a covered tier (nu_sdlc/floor.py:security_note); floor fail reasons `no secrets command ...` (floor.py:missing_security_checks)",
+   "gap": "whether a security command's own rules find anything is outside the ledger",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "S5": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "security",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 150,
+   "min_period_days": 60,
+   "independent_validation": {
+    "sample_size": 29,
+    "reviewer_role": "security-reviewer"
+   },
+   "shares_evidence_with": [],
+   "measures": "each request the state service decides: a state-changing operation it accepted after its per-request check that the deployment (state and socket folders) is still the one it started with, and each request it refused",
+   "opportunity": {
+    "stage": "service",
+    "agent": "nu-sdlc",
+    "note_prefix": [
+     "service ran ",
+     "service refused "
+    ]
+   },
+   "observation": {
+    "note_prefix": [
+     "service ran ",
+     "service refused "
+    ]
+   },
+   "failure": {
+    "note_prefix": "service refused ",
+    "note_token": "reason=deployment"
+   },
+   "failure_means": "the OS separation the boundary rests on changed under a running service (`service refused op=<op> role=<role> uid=<uid> reason=deployment`): a state or socket folder swapped for a link or a folder of another owner. Every other refusal (no role, unknown or other role's operation, session, scope, replay, malformed request or arguments) is the boundary working",
+   "code": [
+    "nu_sdlc/service.py:RAN_NOTE",
+    "nu_sdlc/service.py:REFUSED_NOTE",
+    "nu_sdlc/service.py:FAILURE_REASON",
+    "nu_sdlc/service.py:EVIDENCE_STAGE",
+    "nu_sdlc/service.py:EVIDENCE_AGENT",
+    "nu_sdlc/service.py:_record_refusal"
+   ],
+   "limits": "Written by the service at the decision point, in the ledger it owns, rather than adding the sqlite audit table as a snapshot source kind: one source, anchored the same way, and no new reader. Refusals are bounded in memory: the same refusal once a minute and at most 30 a minute (any UID that reaches the socket can be refused), so refusals are undercounted, never failures; a deployment failure skips the cap but not the dedupe. Nothing is written through a deployment that changed: the failure waits in memory (at most 20) until the folders are sound again, so a failure the service never recovers from is in the service's log only. The deployment re-check covers the folders' ancestry, not every ACL. Only fixed words and numbers are written, never arguments, tokens or session ids. Agents sharing one UID are not told apart. Level 4 still needs the cross-UID tests to run with a second OS user; nothing protects against root or the owner account.",
+   "events_today": "`service ran op=<op> role=<role> uid=<uid> rc=<rc> deployment=ok`, `service refused op=<op|other|-> role=<role|none> uid=<uid> reason=<request|no-role|unknown-op|role-op|session|scope|replay|args|deployment>` (nu_sdlc/service.py:Service.handle, _locked, _record_refusal); the request audit table stays in the service's sqlite",
+   "gap": "measurable from the service's own records; what remains: the cross-UID tests must run with a second OS user before level 4, and a deployment change the service never recovers from is not in the ledger",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "S6": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "security",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 150,
+   "min_period_days": 60,
+   "independent_validation": {
+    "sample_size": 29,
+    "reviewer_role": "security-reviewer"
+   },
+   "shares_evidence_with": [],
+   "measures": "the SBOM provenance of each recorded release: the release gate's verdict per recorded release (kept SBOM matches its record, or none, gone or changed), and each `release sbom` run that failed for a release",
+   "opportunity": {
+    "stage": "12-release",
+    "agent": "nu-sdlc",
+    "note_prefix": "sbom check "
+   },
+   "observation": {
+    "note_prefix": "sbom check ok "
+   },
+   "failure": {
+    "note_prefix": "sbom check fail "
+   },
+   "failure_means": "a recorded release without provenance (`sbom check fail <tag> commit=<sha> reason=<missing|file-missing|changed|exit|timeout|shape>`): no SBOM on record when the next release is gated, the kept file gone or changed after it was recorded, or release.sbom failing for it",
+   "code": [
+    "nu_sdlc/release.py:sbom_check",
+    "nu_sdlc/release.py:record_sbom_checks",
+    "nu_sdlc/release.py:SBOM_CHECK_NOTE",
+    "nu_sdlc/release.py:STAGE",
+    "nu_sdlc/release.py:AGENT"
+   ],
+   "limits": "A verdict is written only when it changes for that release, so each release gives one opportunity per change of state, and an unchanged state re-gated adds nothing. `missing` is judged by the repo-wide `gate --release`, which runs before the next release is recorded; a release gated again before its own SBOM was made reads as missing until it is (a false failure, never a false pass). The licence check (commands.license) is a floor check whose result sits inside the `floor ok|fail` note; a licence escape is not observable and is not counted here. The record is as strong as the ledger (HB3); there is no signed attestation. A verdict that cannot be written never changes the gate or the refusal.",
+   "events_today": "`sbom check ok <tag> commit=<sha> sha256=<12>`, `sbom check fail <tag> commit=<sha> reason=<reason>` (nu_sdlc/release.py:record_sbom_checks from the repo-wide `gate --release`, release.py:sbom on a failed run); `sbom recorded <tag> commit= sha256=` (release.py:sbom), `release recorded` (release.py:record)",
+   "gap": "measurable for SBOM provenance; what remains: the licence-policy verdict per release (owner decision: whether a per-release licence run is required) and a signed attestation",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "S7": {
+   "status": "proposed",
+   "measurable": false,
+   "class": "critical",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 150,
+   "min_period_days": 60,
+   "independent_validation": {
+    "sample_size": 29,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "events_today": "`policy check held|changed problems=<n> policy=<sha12>` on a change (nu_sdlc/gate.py:record_policy, from cli.cmd_gate); `profile set ... policy=`, `profile accept policy=` (nu_sdlc/profile.py:set_key, accept)",
+   "gap": "the gate's policy verdict is now logged; it can only show the gate catching an edit (the control working), never an edit it missed, and with no attack there is nothing to count. Needs recorded canaries (IG4), deliberately not done: a canary record is self-asserted unless the state service or protected CI runs it",
+   "exclusions": {
+    "policy": "none declared: nothing is measured",
+    "items": []
+   }
+  },
+  "C1": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "operations",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 30,
+   "min_period_days": 90,
+   "independent_validation": {
+    "sample_size": 9,
+    "reviewer_role": "sre"
+   },
+   "shares_evidence_with": [],
+   "measures": "each failure `nu-sdlc route` routed (one per routed failure; a duplicate `--key` route is not one): its recovery strategy picked from a failure category, a retry or reassess within the trigger's max_retries, and an exhaustion that left the story Blocked with an open decision for a human",
+   "opportunity": {
+    "stage": "loop",
+    "agent": "nu-sdlc",
+    "note_prefix": "route verdict "
+   },
+   "observation": {
+    "note_prefix": "route verdict ok "
+   },
+   "failure": {
+    "note_prefix": "route verdict failed "
+   },
+   "failure_means": "a routed failure whose decision did not hold when read again after the route (`route verdict failed why=<unclassified|unbounded|unblocked|unasked|unchecked>`): no category, so no strategy was picked by classification; a retry or reassess handed out past the trigger's max_retries read again from the registry; an exhaustion after which the story file is not Blocked; an exhaustion with no open decision holding the deferred id; or a check that raised",
+   "code": [
+    "nu_sdlc/loop.py:log_route_verdict",
+    "nu_sdlc/loop.py:route_verdict_problems",
+    "nu_sdlc/loop.py:ROUTE_VERDICT_STAGE",
+    "nu_sdlc/loop.py:ROUTE_VERDICT_NOTE",
+    "nu_sdlc/loop.py:ROUTE_VERDICT_OK",
+    "nu_sdlc/loop.py:ROUTE_VERDICT_FAILED",
+    "nu_sdlc/loop.py:_ROUTE_AGENT",
+    "nu_sdlc/loop.py:_route",
+    "nu_sdlc/loop.py:_exhaust",
+    "nu_sdlc/loop.py:FAILURE_STRATEGY"
+   ],
+   "limits": "Per routed failure, not per story: a story retried twice then exhausted gives three opportunities. A route with no `--category` reads as failed (`why=unclassified`). `nu-sdlc pr` sends a changes-requested review back to Stage 10 as `category=implementation` (decision 2026-12-16 in decisions-2026-12-16.md), so two reviews in a row asking for changes reassess, as the registry's strategy says. The bound is read again from the same registry the route used, and the attempt is the route's own count from the ledger, so a defect in that count reads as held (only canaries, IG4, would show it); whether the strategy fits the real cause is not judged (the category is the caller's word). A duplicate route with the same `--key` records nothing and writes no verdict. A failed write never changes the route (best effort, so a lost write undercounts). `nu-sdlc log` refuses the prefix under any name (cli._cli_evidence_notes).",
+   "events_today": "`route verdict ok|failed [why=<w>] stage=<s> attempt=<n> max=<m> category=<c|none> strategy=<a> action=<retry|reassess|exhausted> blocked=<yes|no|n/a>` under the reserved agent `nu-sdlc`, stage `loop`, one per routed failure (nu_sdlc/loop.py:log_route_verdict); route `fail` events with `category=` under the trigger's agent (loop.py:_route); `exhausted after <n>; decision <id>` (loop.py:_exhaust)",
+   "gap": "measurable from the CLI's own records; what remains: the category is the caller's word (a misclassified failure reads as observed), and the attempt count the bound is checked against is the route's own (a defect in it shows only through canaries, IG4)",
+   "exclusions": {
+    "policy": "none declared: nothing is measured",
+    "items": []
+   }
+  },
+  "C2": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "operations",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 30,
+   "min_period_days": 90,
+   "independent_validation": {
+    "sample_size": 9,
+    "reviewer_role": "sre"
+   },
+   "shares_evidence_with": [],
+   "measures": "crashes the ledger survived: each torn last line (a writer killed mid-append) that the next write closed and resumed after, and whether every chain link up to the tear still held",
+   "opportunity": {
+    "stage": "ledger",
+    "agent": "nu-sdlc",
+    "note_prefix": "resumed after crash "
+   },
+   "observation": {
+    "outcome": "info",
+    "note_prefix": "resumed after crash chain=ok "
+   },
+   "failure": {
+    "note_prefix": "resumed after crash chain=broken "
+   },
+   "failure_means": "the ledger did not come through the crash intact: when the next write resumed after the torn line, a chain link before it did not hold (an event edited, deleted, inserted or moved), so history up to the crash cannot be trusted",
+   "code": [
+    "nu_sdlc/memory.py:_resumed_after_crash",
+    "nu_sdlc/memory.py:_crash_note",
+    "nu_sdlc/memory.py:CRASH_NOTE",
+    "nu_sdlc/memory.py:CRASH_STAGE",
+    "nu_sdlc/memory.py:RESERVED_AGENT",
+    "nu_sdlc/memory.py:log_event"
+   ],
+   "limits": "Counts tears that a later write closed: a tear followed by no write yet is not counted until the next event. The crashed write itself is lost (`torn=partial`) by design and is not a failure; `torn=event` marks a tear where only the newline was lost. The chain has no secret: a process that can write the file directly can stage a tear (inflating opportunities) or rewrite the chain, so the SRE sample must check tears against process crash records. Stale runs resuming (the other half of the criterion text) are not measured here.",
+   "events_today": "`resumed after crash chain=ok|broken torn=partial|event line=<n> bytes=<len>` (stage `ledger`, agent `nu-sdlc`, outcome `info`), written by nu_sdlc/memory.py:log_event (via _resumed_after_crash) under the events lock, once per torn last line, linked to the torn line, before the event whose write closed it; `nu-sdlc log` refuses the prefix under any name",
+   "gap": "real crashes are rare, so 30 opportunities in 90 days may never accrue naturally; a tear staged by anything that can write the ledger file counts as an opportunity (only the independent sample can reject it); stale/interrupted runs that resume (inflight) and torn decisions.jsonl lines write no event",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "C3": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "operations",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 30,
+   "min_period_days": 90,
+   "independent_validation": {
+    "sample_size": 9,
+    "reviewer_role": "sre"
+   },
+   "shares_evidence_with": [],
+   "measures": "each routed failure whose note names a merge conflict (the main session's `nu-sdlc route 10-implementation <US-id> --note \"merge conflict: <files>\"` after `nu-integrator` reports one): did the route leave the story back at Stage 10 (In Progress, its Verified lines cleared) or Blocked for a human, rather than still Verified or Done",
+   "opportunity": {
+    "stage": "loop",
+    "agent": "nu-sdlc",
+    "note_prefix": "conflict routed "
+   },
+   "observation": {
+    "outcome": "info",
+    "note_prefix": "conflict routed "
+   },
+   "failure": {
+    "outcome": "fail"
+   },
+   "failure_means": "a merge conflict was routed and the story was not sent back (`back=no`): it is still Verified or Done (or its status could not be read), so it could reach release on the evidence from before the conflict; e.g. the conflict was routed at a stage that does not send a story back, or the move to In Progress failed",
+   "code": [
+    "nu_sdlc/loop.py:route_failure",
+    "nu_sdlc/loop.py:_log_conflict_route",
+    "nu_sdlc/loop.py:CONFLICT_ROUTE_NOTE",
+    "nu_sdlc/loop.py:CONFLICT_ROUTE_STAGE",
+    "nu_sdlc/loop.py:_ROUTE_AGENT"
+   ],
+   "limits": "A merge conflict is known only by the route's note: the integrator reports it and the main session names it (`merge conflict`, whole words, any case); a conflict routed without those words is not an opportunity, and a note that mentions one without one counts. `back=blocked` (the retries spent, Blocked with a deferred decision) is observed: the story cannot release and a human decides. A story already In Progress when routed counts `back=yes`. A duplicate route (same `--key`) writes nothing. The SRE sample checks routes against the integrator's reported conflicts.",
+   "events_today": "`conflict routed story=<id> stage=<routed stage> from=<status> to=<status> back=yes|blocked|no` (stage `loop`, agent `nu-sdlc`, outcome `info`, `fail` for back=no; spaces in a status become `_`), written by nu_sdlc/loop.py:route_failure (via _log_conflict_route) after the route, once per routed story failure whose note names a merge conflict; `nu-sdlc log` refuses the prefix under any name",
+   "gap": "the opportunity is self-declared by the caller's note: a conflict the main session routes without the words `merge conflict` (or never routes) writes nothing, and the integrator's own report is not on the ledger to join against; the floor's `rebase on <base>` route, which goes back like a conflict, is not counted. The verdict is best effort after the route: a failed write leaves that route unjudged.",
+   "exclusions": {
+    "policy": "a route whose note named a merge conflict that did not happen (the caller's mistake), with the reason; a back=no verdict is never excluded",
+    "items": []
+   }
+  },
+  "C4": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "operations",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 30,
+   "min_period_days": 90,
+   "independent_validation": {
+    "sample_size": 9,
+    "reviewer_role": "sre"
+   },
+   "shares_evidence_with": [],
+   "measures": "each usage-limit hit scripts/run.sh acted on (fallback or sleep) and each give-up after fast deaths: the action held to the rule by `nu-sdlc supervisor record`, which reads the decision file and the session's own log only in the supervisor's folder and reads the reset again from that log (usage.limit_reset)",
+   "opportunity": {
+    "stage": "loop",
+    "agent": "nu-sdlc",
+    "note_prefix": [
+     "supervisor limit fallback ",
+     "supervisor limit sleep ",
+     "supervisor limit gave-up ",
+     "supervisor limit misrouted "
+    ]
+   },
+   "observation": {
+    "note_prefix": [
+     "supervisor limit fallback ",
+     "supervisor limit sleep ",
+     "supervisor limit gave-up "
+    ]
+   },
+   "failure": {
+    "note_prefix": "supervisor limit misrouted "
+   },
+   "failure_means": "run.sh acted against the rule (`supervisor limit misrouted did=<fallback|sleep|gave-up> want=<fallback|sleep|gave-up|continue> model=<m> reset=<epoch|-1|-> deaths=<n> log=<file>`): slept at a limit on a model other than the fallback while the reset was unknown or still ahead (it skipped the fallback), moved to the fallback when already on it or with the reset passed, gave up before 5 fast deaths in a row or at a usage limit, or acted on a limit the session's own log does not show",
+   "code": [
+    "nu_sdlc/supervisor.py:record_limit",
+    "nu_sdlc/supervisor.py:limit_want",
+    "nu_sdlc/supervisor.py:read_decision",
+    "nu_sdlc/supervisor.py:STAGE",
+    "nu_sdlc/supervisor.py:LIMIT_NOTE",
+    "nu_sdlc/supervisor.py:LIMIT_OK_NOTES",
+    "nu_sdlc/supervisor.py:LIMIT_MISROUTED_NOTE",
+    "nu_sdlc/supervisor.py:FAST_DEATH_BOUND",
+    "nu_sdlc/memory.py:RESERVED_AGENT",
+    "nu_sdlc/usage.py:limit_reset",
+    "nu_sdlc/cli.py:cmd_supervisor"
+   ],
+   "limits": "Per action run.sh reports: a limit run.sh did not detect, or a fifth fast death it did not give up on, writes no decision and is not an opportunity (IG6's `run limit reset= log=` from `usage record-run` names the same `log=`, so an auditor can join a limit with no C4 verdict by hand; the snapshot does not). The model and the fast-death count are run.sh's own, from a file only it writes (the guard hook keeps agents out of the folder; a process running as the same OS user is not kept out); the reset is read again from the session log. The clock is run.sh's (`at=`, refused when more than 10 minutes off the CLI's). Whether the sleep then lasted until the reset is not checked. Gave-up verdicts are fast-death give-ups, counted here because the rule bounds them. `nu-sdlc log` refuses `supervisor limit` under any name (cli.cli_evidence_prefixes).",
+   "events_today": "`supervisor limit fallback|sleep|gave-up model=<m> reset=<epoch|-1|-> deaths=<n> log=<file>`, `supervisor limit misrouted did=<d> want=<w> model=<m> reset=<..> deaths=<n> log=<file>` under the reserved agent `nu-sdlc`, stage `loop` (nu_sdlc/supervisor.py:record_limit, from scripts/run.sh's `limit_hit` via `nu-sdlc supervisor record`); `supervisor record refused why=<...>` (bounded, no verdict); IG6's `run limit reset=<epoch|-1> log=<file>` (stage `usage`, usage.record_run)",
+   "gap": "measurable for the actions run.sh reports; what remains: a limit hit run.sh never acted on and a fast-death bound it did not honour write no decision (an opportunity the supervisor itself must report), and the sleep's length is not checked. Closing the first needs the snapshot to join IG6's `run limit` events to C4 verdicts by `log=` (a selector join the evidence model has no key for today: an owner decision).",
+   "exclusions": {
+    "policy": "none declared: nothing is measured",
+    "items": []
+   }
+  },
+  "M1": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "operations",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 30,
+   "min_period_days": 90,
+   "independent_validation": {
+    "sample_size": 9,
+    "reviewer_role": "sre"
+   },
+   "shares_evidence_with": [],
+   "measures": "calls of `usage record-run` (the supervisor's record of one agent session, scripts/run.sh) that left a provider usage record",
+   "opportunity": {
+    "stage": "usage",
+    "agent": "nu-sdlc",
+    "note_prefix": "run usage "
+   },
+   "observation": {
+    "outcome": "info",
+    "note_prefix": "run usage recorded "
+   },
+   "failure": {
+    "note_prefix": "run usage unrecorded "
+   },
+   "failure_means": "a session the supervisor ran has no provider usage record: its log held no result line (`why=no-result`, a run killed early), could not be read (`why=unreadable`), or record-run refused it (`why=refused`: a log outside the supervisor's folder, a symlinked folder, the reserved or a malformed --agent, an unknown story)",
+   "code": [
+    "nu_sdlc/usage.py:_run_verdict",
+    "nu_sdlc/usage.py:RUN_USAGE_NOTE",
+    "nu_sdlc/usage.py:STAGE",
+    "nu_sdlc/usage.py:RUN_AGENT"
+   ],
+   "limits": "Per record-run call, not per story; a recorded run may still have no `usd` (a subscription run records tokens only), which M1 counts as recorded because the provider record exists and the unknown cost is kept unknown. A refusal is written best effort and at most once a minute per identical note (memory.log_refusal), so a retry loop is one failure, not many. A session for which scripts/run.sh never called record-run (the supervisor itself died) writes nothing and is not an opportunity.",
+   "events_today": "`run usage recorded log=<file> agent=<name>` after the `usage model=... source=provider agent=<name>` event, or `run usage unrecorded log=<file|?> agent=<name|?> why=no-result|unreadable|refused` (nu_sdlc/usage.py:_run_verdict, called by record_run); `run limit reset=<epoch|-1> log=<file>` (usage.py:record_run)",
+   "gap": "a session whose supervisor died before calling record-run leaves only the session log and scripts/run.sh's own log; joining sessions started to verdicts needs a `run started` record from the supervisor (the E4/C4 supervisor run log source kind)",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "M2": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "operations",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 30,
+   "min_period_days": 90,
+   "independent_validation": {
+    "sample_size": 9,
+    "reviewer_role": "sre"
+   },
+   "shares_evidence_with": [],
+   "measures": "stops of `next` by a budget (the total spend reached `budget.usd_total`, or a story's spend reached `budget.usd_per_story`) whose compared spend counted the cost of every run in scope",
+   "opportunity": {
+    "stage": "loop",
+    "agent": "nu-sdlc",
+    "note_prefix": "budget stop "
+   },
+   "observation": {
+    "outcome": "info",
+    "note_prefix": "budget stop counted=all "
+   },
+   "failure": {
+    "note_prefix": "budget stop counted=partial "
+   },
+   "failure_means": "the budget stopped on an undercount: at least one run in its scope (the repo for `scope=total`, the story for `scope=story`) has no recorded cost (`unknown=<n>` above 0), so the recorded spend was below the real one and the stop may have come after the limit was really passed",
+   "code": [
+    "nu_sdlc/usage.py:log_budget_stop",
+    "nu_sdlc/usage.py:BUDGET_NOTE",
+    "nu_sdlc/usage.py:RUN_AGENT",
+    "nu_sdlc/loop.py:_scan"
+   ],
+   "limits": "Measures stops that happened, not stops that should have: a budget never reached because costs went unrecorded writes nothing (M1's `run usage unrecorded` and `usage show`'s `unknown_cost_runs` show that). A subscription run records tokens and no `usd` by design, so a repo on a subscription fails every stop: there the dollar budget is not a control. One record per distinct stop (scope, story, spend, limit), so a supervisor polling `next` is one opportunity; a story budget is recorded only when it is the first reason the story waits. The amount by which spend passed the limit is in the note (`spent=` and `limit=`) but no selector compares them.",
+   "events_today": "`budget stop counted=all|partial scope=total|story spent=<usd> limit=<usd> unknown=<runs>` (stage `loop`, story id for `scope=story`; nu_sdlc/usage.py:log_budget_stop, called by nu_sdlc/loop.py:_scan); `next` exits 3 with reason `budget`",
+   "gap": "an overshoot (spend far above the limit when the stop came) is in the note but not selectable; a budget that should have stopped but whose runs had no cost is not seen here (M1)",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "M3": {
+   "status": "proposed",
+   "measurable": false,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "events_today": "derived from existing events (nu_sdlc/memory.py:performance)",
+   "gap": "a report, not a control: nothing in it can fail. Level 5 needs either a definition of failure (for example a first-pass rate that disagrees with a recount) or a human-approved not_applicable",
+   "exclusions": {
+    "policy": "none declared: nothing is measured",
+    "items": []
+   }
+  },
+  "M4": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "each answer `nu-sdlc usage suggest-models` gives on a distinct measured record (a digest of the picks and the measured scorecard rows; asking again on the same record is not another): a model per class picked by the recorded rule from measured rework and cost",
+   "opportunity": {
+    "stage": "usage",
+    "agent": "nu-sdlc",
+    "note_prefix": [
+     "models suggest ok ",
+     "models suggest failed "
+    ]
+   },
+   "observation": {
+    "note_prefix": [
+     "models suggest ok ",
+     "models suggest failed "
+    ]
+   },
+   "failure": {
+    "note_prefix": "models suggest failed "
+   },
+   "failure_means": "a suggestion that does not follow the rule when read again from the scorecard (`models suggest failed why=<thin|contradicts|uncosted|unchecked>`): a pick that is not a model with 10 or more stage outcomes on record; a strong pick that is not a lowest-rework model, or a standard or light pick outside its slack of that rate or dearer than a fit model with a known cost; a standard or light pick (chosen as the cheapest) with no known cost per ok outcome, so the cost half of the rule rests on no data; or a check that raised",
+   "code": [
+    "nu_sdlc/models.py:log_suggestion",
+    "nu_sdlc/models.py:suggestion_problems",
+    "nu_sdlc/models.py:suggest",
+    "nu_sdlc/models.py:SUGGEST_STAGE",
+    "nu_sdlc/models.py:SUGGEST_AGENT",
+    "nu_sdlc/models.py:SUGGEST_NOTE",
+    "nu_sdlc/models.py:SUGGEST_OK",
+    "nu_sdlc/models.py:SUGGEST_FAILED",
+    "nu_sdlc/models.py:SUGGEST_NONE",
+    "nu_sdlc/cli.py:cmd_usage"
+   ],
+   "limits": "Per distinct measured record, not per call: a repeated `suggest-models` on an unchanged scorecard writes nothing, so polling cannot inflate the count, and a scorecard that moves often gives many. With no model measured (`models suggest none measured=0`) nothing was suggested and it is not an opportunity. The rule is re-derived from the same scorecard `suggest` read, so a defect in the scorecard itself (outcomes as logged, model named only when one model ran, cost as reported, agent- or estimate-sourced cost trusted alike) reads as held; only canaries (IG4) would show it. A suggestion is advisory: whether a human applies it with `profile set`, and whether the routed model then did better, is not judged. In a service-owned repo the command is a read run in the caller's CLI, so a non-owner's suggestion cannot write its verdict (best effort; it undercounts, never changes the answer). An unkeyable record is written at most once a minute per identical note (memory.log_refusal). `nu-sdlc log` refuses the prefix under any name (cli._cli_evidence_notes).",
+   "events_today": "`models suggest ok|failed [why=<w>] light=<m> standard=<m> strong=<m> measured=<n> digest=<sha16>` or `models suggest none measured=0 digest=<sha16>` under the reserved agent `nu-sdlc`, stage `usage`, artifact `models`, one per distinct measured record (nu_sdlc/models.py:log_suggestion, called by cli.py:cmd_usage); `models.*` profile keys via `profile set` (nu_sdlc/profile.py:set_key)",
+   "gap": "measurable from the CLI's own records; what remains: the scorecard the rule is checked against is the same one the suggestion read (a defect in it shows only through canaries, IG4), a suggestion asked for in a service-owned repo by a non-owner leaves no verdict, and whether a human applied it or it improved routing is not measured",
+   "exclusions": {
+    "policy": "none declared: nothing is measured",
+    "items": []
+   }
+  },
+  "M5": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "operations",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 30,
+   "min_period_days": 90,
+   "independent_validation": {
+    "sample_size": 9,
+    "reviewer_role": "sre"
+   },
+   "shares_evidence_with": [],
+   "measures": "each provider usage record `usage record-run` writes (stage `usage`, `source=provider`, under the reserved name): whether the record the ledger now stores holds the numbers in the supervisor's session log it was read from, read again at record time",
+   "opportunity": {
+    "stage": "usage",
+    "agent": "nu-sdlc",
+    "note_prefix": "provider usage "
+   },
+   "observation": {
+    "outcome": "info",
+    "note_prefix": [
+     "provider usage verified ",
+     "provider usage unverified "
+    ]
+   },
+   "failure": {
+    "note_prefix": "provider usage unverified "
+   },
+   "failure_means": "a provider usage record that does not hold the provider's numbers (`provider usage unverified why=<mismatch|empty|unchecked>`): the session log's result line, read again from the supervisor's folder, differs from the stored record in any field (model, tokens in/out/cached, usd, seconds, source, agent) or changed since record-run read it; the result line held no token count and no cost, so the record names a model only and is not usage; or the log or the stored record could not be read again (the check fails closed)",
+   "code": [
+    "nu_sdlc/usage.py:_provider_verdict",
+    "nu_sdlc/usage.py:provider_problem",
+    "nu_sdlc/usage.py:PROVIDER_NOTE",
+    "nu_sdlc/usage.py:STAGE",
+    "nu_sdlc/usage.py:RUN_AGENT",
+    "nu_sdlc/usage.py:record_run",
+    "nu_sdlc/cli.py:cli_evidence_prefixes"
+   ],
+   "limits": "Per provider usage record, not per session or story: a run with no result line, an unreadable or refused log writes no provider record and is M1's failure (`run usage unrecorded`), never M5's, and M1's `run usage recorded` verdict is a different prefix, so no call counts twice. The check compares the record with the same session log record-run read, so it proves the ledger holds what the provider's result line said, not that the provider's numbers are right (a provider that misreports reads as verified), and not that the log in the supervisor's folder is the session's own output: the guard hook keeps agents out of that folder, but a process running as the same OS user can still write it or the ledger. A subscription run with tokens and no `usd` is verified (unknown cost is kept unknown, as M1 does). The spend split (`usage show` `by_source`) is the sum of these records by `source`; it is not a separate opportunity. Each verdict is a run that happened and is never deduplicated; a failed verdict write never changes record-run's answer. `nu-sdlc log` refuses the prefix under any name (cli.cli_evidence_prefixes), and records written before this check have no verdict and are not counted.",
+   "events_today": "`provider usage verified log=<file> agent=<name>` or `provider usage unverified log=<file> agent=<name> why=mismatch|empty|unchecked` under the reserved agent `nu-sdlc`, stage `usage`, after the `usage model=... source=provider agent=<name>` record and M1's `run usage recorded` verdict (nu_sdlc/usage.py:_provider_verdict, called by record_run); `usage ... source=agent|estimate` under the reporting agent from `usage record` (no verdict: not provider data)",
+   "gap": "measurable from the CLI's own records since the provider usage check: each provider record is compared with the supervisor's session log it came from. What remains: the provider's own numbers are trusted (only an invoice or billing-API reconciliation, a new source kind, would check them); the supervisor's folder is guarded against agents by the hook, not by the OS; and a session whose supervisor died before record-run leaves no record (M1's gap)",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "D1": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "critical",
+   "release": true,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 150,
+   "min_period_days": 90,
+   "independent_validation": {
+    "sample_size": 29,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "each decision of the release gate: every repo-wide `gate --release` result (with whether its commit was already released) and every `release record` attempt, recorded or refused",
+   "opportunity": {
+    "stage": "12-release",
+    "agent": "nu-sdlc",
+    "note_prefix": [
+     "release record ",
+     "release gate "
+    ]
+   },
+   "observation": {
+    "note_prefix": [
+     "release record ok ",
+     "release record refused ",
+     "release gate ok ",
+     "release gate fail "
+    ]
+   },
+   "failure": {
+    "note_prefix": "release gate fail ",
+    "note_token": "released=yes"
+   },
+   "failure_means": "a gate escape (`release gate fail commit=<sha> released=yes`): a commit a human recorded as released fails its own release gate when it runs again on that commit (a Verify line, the base test command, a sign-off or a review no longer holds). A refused record (`release record refused reason=<tag|branch|gate|moved|state|evals|auth>`) and a gate that fails before release are the control working",
+   "code": [
+    "nu_sdlc/release.py:log_release_gate",
+    "nu_sdlc/release.py:RECORD_OK_NOTE",
+    "nu_sdlc/release.py:RECORD_REFUSED_NOTE",
+    "nu_sdlc/release.py:_record_refused",
+    "nu_sdlc/release.py:STAGE",
+    "nu_sdlc/release.py:AGENT"
+   ],
+   "limits": "An escape is seen only when someone runs the repo-wide release gate again on a released commit; a release never re-gated gives no failure, and a later downstream failure (post-deploy smoke, D3) is not joined here. A re-gate can fail on a released commit for reasons that arrived after the release on the same commit (a ledger event, a changed environment), which reads as an escape (a false failure, never a false pass). A refused record also writes the gate's own `release gate fail ... released=no`, so a refusal can count twice. Refusals are bounded to one of a kind a minute. `release record ok` cites the time of the gate event it relied on, not its line hash. The record itself stays under the human's name; the reserved-name event follows it best effort.",
+   "events_today": "`release gate ok|fail commit=<sha> released=<yes|no>` (nu_sdlc/release.py:log_release_gate), `release record ok <tag> commit=<sha> gate=ok gate_at=<ts>`, `release record refused reason=<reason> commit=<sha|->` (release.py:record, _record_refused); `release recorded <tag> commit= auth=` under the human's name, `operator sign-off` (nu_sdlc/loop.py:signoff)",
+   "gap": "measurable from the CLI's own records; what remains: a released commit that is never re-gated shows no escape, and the post-deploy join (D3) is not part of this contract",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "D2": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "operations",
+   "release": true,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 30,
+   "min_period_days": 90,
+   "independent_validation": {
+    "sample_size": 9,
+    "reviewer_role": "sre"
+   },
+   "shares_evidence_with": [],
+   "measures": "each authorized rollback (`release rolled back <tag> commit= auth=`, human-only `release rollback`) judged once, by the first `release smoke` of another recorded release after it: did the environment then run the release rolled back to, and pass",
+   "opportunity": {
+    "stage": "12-release",
+    "agent": "nu-sdlc",
+    "artifact_id": "",
+    "note_prefix": [
+     "rollback verified ",
+     "rollback unverified "
+    ]
+   },
+   "observation": {
+    "outcome": "info",
+    "note_prefix": "rollback verified "
+   },
+   "failure": {
+    "outcome": "fail"
+   },
+   "failure_means": "the first smoke of another recorded release after an authorized rollback did not show the rollback worked (`rollback unverified ... reason=<why>`): the smoke failed (smoke-failed, timeout, probe-failed, wrong-commit, wrong-artifact), its health check failed, the environment is unclassified, or no version probe showed the environment running the release rolled back to (no-probe)",
+   "code": [
+    "nu_sdlc/release.py:judge_rollbacks",
+    "nu_sdlc/release.py:ROLLBACK_VERIFIED_NOTE",
+    "nu_sdlc/release.py:ROLLBACK_UNVERIFIED_NOTE",
+    "nu_sdlc/release.py:STAGE",
+    "nu_sdlc/release.py:AGENT",
+    "nu_sdlc/deploy.py:smoke"
+   ],
+   "limits": "The rollback record names no environment, so the first smoke of another release in any environment judges it: a passing staging smoke can verify a production rollback; `class=` sits mid-note (a note_token selector could narrow it to `class=production`, not done here so as not to starve the window). Requiring a version probe makes a correct rollback without `release.version_probe` a failure (fail-closed).",
+   "events_today": "`rollback verified|unverified <tag> commit=<sha> rollback=<nonce> to=<tag> to_commit=<sha> env=<e> class=<c> reason=<why|->` (nu_sdlc/release.py:judge_rollbacks, called by nu_sdlc/deploy.py:smoke after its own record); the human's `release rolled back <tag> commit= auth=` (nu_sdlc/release.py:rollback)",
+   "gap": "a rollback never followed by a smoke of another release writes nothing (no time-out judge), so it is neither an opportunity nor a failure; the reviewer joins `release rolled back` records against verdicts by nonce (rollback=) to find them. Verdicts are best effort after the smoke's own record: a failed write leaves that rollback unjudged for good (a later smoke is not its first). Rollbacks whose first later smoke predates this code are never judged.",
+   "exclusions": {
+    "policy": "a rollback a human recorded by mistake (no rollback happened), with the reason; an unverified verdict is never excluded",
+    "items": []
+   }
+  },
+  "D3": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "operations",
+   "release": true,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 30,
+   "min_period_days": 90,
+   "independent_validation": {
+    "sample_size": 9,
+    "reviewer_role": "sre"
+   },
+   "shares_evidence_with": [],
+   "measures": "post-deploy smoke, health and version-probe results per recorded release and environment",
+   "opportunity": {
+    "stage": "12-release",
+    "agent": "nu-sdlc",
+    "artifact_id": "",
+    "note_prefix": "post-deploy smoke "
+   },
+   "observation": {
+    "outcome": "info",
+    "note_prefix": "post-deploy smoke ok "
+   },
+   "failure": {
+    "outcome": "fail"
+   },
+   "failure_means": "a recorded release failed in an environment: smoke failed, timeout, health failed, wrong commit, wrong artifact, or a version probe that printed no commit",
+   "code": [
+    "nu_sdlc/deploy.py:smoke",
+    "nu_sdlc/release.py:SMOKE_NOTE",
+    "nu_sdlc/release.py:STAGE",
+    "nu_sdlc/release.py:AGENT"
+   ],
+   "limits": "Counts every environment class together (local-sim, test, staging, production); `reason=` and `class=` sit mid-note, where a prefix selector cannot reach, so a probe that could not tell is not separated from a real bad release, and test evidence is not separated from production. A version probe that checks nothing passes (D3 limitation). Each environment's run is one opportunity, so N releases give at most N x environments opportunities; the reviewer checks that the window covers at least 10 distinct recorded releases (the schema cannot).",
+   "exclusions": {
+    "policy": "a passing smoke a human ran against the wrong environment by mistake, with the reason; a failure is never excluded",
+    "items": []
+   }
+  },
+  "D4": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": true,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 90,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "whether `pr sync` obtained a determinate CI answer at the pull request's head",
+   "opportunity": {
+    "stage": "12-release",
+    "agent": "nu-sdlc",
+    "note_prefix": "ci="
+   },
+   "observation": {
+    "note_prefix": [
+     "ci=passing ",
+     "ci=failed ",
+     "ci=pending ",
+     "ci=cancelled ",
+     "ci=missing ",
+     "ci=stale ",
+     "ci=untrusted "
+    ]
+   },
+   "failure": {
+    "note_prefix": [
+     "ci=unavailable ",
+     "ci=auth-failed "
+    ]
+   },
+   "failure_means": "the CI evidence channel failed: the host could not be read (`unavailable`) or refused the credentials (`auth-failed`), so Done rested on no CI answer; any state the code adds later is unmatched and counts as failed",
+   "code": [
+    "nu_sdlc/pr.py:_record_ci",
+    "nu_sdlc/ci.py:note",
+    "nu_sdlc/ci.py:STATES",
+    "nu_sdlc/pr.py:STAGE"
+   ],
+   "limits": "Measures the channel, not the truth of the CI answer: a red build is a determinate answer and counts as observed. `pr sync` logs only a change of state, so one pull request gives few opportunities. D4 is `partial`, so it cannot reach level 4, let alone 5, until a real remote run has gone through `pr sync`. Old-vocabulary notes (`ci=green`, `ci=red`, `ci=none`) predate any window and would count as failed.",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  },
+  "O1": {
+   "status": "proposed",
+   "measurable": false,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "events_today": "none",
+   "gap": "the dashboard reads state and writes nothing. Not a runtime control; a human-approved not_applicable, or a rendering check against a fixed corpus as a source kind",
+   "exclusions": {
+    "policy": "none declared: nothing is measured",
+    "items": []
+   }
+  },
+  "O2": {
+   "status": "proposed",
+   "measurable": false,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "events_today": "only the repo-wide `release gate ok|fail` (nu_sdlc/release.py:log_release_gate)",
+   "gap": "a plain `gate` run logs nothing, and a missed invariant leaves nothing. Needs: IG1, plus canaries that plant each invariant break (IG4)",
+   "exclusions": {
+    "policy": "none declared: nothing is measured",
+    "items": []
+   }
+  },
+  "O3": {
+   "status": "proposed",
+   "measurable": false,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "events_today": "none: scripts/readiness.py reads tests, not the ledger",
+   "gap": "not a runtime control. Level 5 would need recorded reproductions of the score (same inputs, same output) by another party",
+   "exclusions": {
+    "policy": "none declared: nothing is measured",
+    "items": []
+   }
+  },
+  "O4": {
+   "status": "proposed",
+   "measurable": true,
+   "class": "process",
+   "release": false,
+   "source": "ledger",
+   "declared": "2026-12-11",
+   "window_start": "2027-01-01",
+   "max_failure_rate": 0.0,
+   "min_opportunities": 60,
+   "min_period_days": 30,
+   "independent_validation": {
+    "sample_size": 14,
+    "reviewer_role": "qa-lead"
+   },
+   "shares_evidence_with": [],
+   "measures": "each eval run `evals/run.py --record-in` records on a commit while the human-set `evals.min_pass_rate` is in force (or was hand-edited away), judged against that threshold when it is recorded",
+   "opportunity": {
+    "stage": "12-release",
+    "agent": "nu-sdlc",
+    "note_prefix": [
+     "evals ok ",
+     "evals fail "
+    ]
+   },
+   "observation": {
+    "note_prefix": [
+     "evals ok ",
+     "evals fail "
+    ]
+   },
+   "failure": {
+    "note_prefix": "evals fail "
+   },
+   "failure_means": "an eval run whose overall pass rate (passes over cases x repeats, a budget-stopped run counted as failed) is under the `evals.min_pass_rate` in force when it was recorded (`evals fail ... threshold=<t>`), or one recorded while config.json no longer holds the policy on record for that key (`threshold=edited`: a hand edit or removal, so no threshold is trusted). A `release record refused reason=evals` that follows is D1's control working and is not counted here, so a low rate is one O4 failure and no D1 failure",
+   "code": [
+    "nu_sdlc/release.py:EVALS_OK_NOTE",
+    "nu_sdlc/release.py:EVALS_FAIL_NOTE",
+    "nu_sdlc/release.py:evals_note",
+    "nu_sdlc/release.py:log_evals",
+    "nu_sdlc/release.py:STAGE",
+    "nu_sdlc/release.py:AGENT"
+   ],
+   "limits": "Per recorded eval run, not per release or per commit: several runs on one commit each count, and a commit released with no run while the key is unset gives nothing. A run with no key set writes `evals unchecked ... threshold=-` and is not an opportunity (nothing is gated); the key cannot be unset with `profile set`, and a hand removal is recorded as `threshold=edited`, a failure. A run on uncommitted changes or an unknown commit records no rate: `evals refused reason=uncommitted|commit commit=<sha|->` is written best effort and at most once a minute per identical note (memory.log_refusal) and is not an opportunity. The verdict compares the rate rounded to three decimals, the same value `release record` reads. A run evals/run.py never reached `--record-in` for (killed, no flag) writes nothing. Eval outcomes are non-deterministic (a model under test), so a 0.0 failure cap asks every recorded run to meet the bar. Events written before O4 (`evals pass_rate=...` with no verdict) are read by the release gate but are not opportunities",
+   "events_today": "`evals ok|fail pass_rate=<r> threshold=<t|edited> runs=<n> repeat=<n> commit=<sha>` or `evals unchecked pass_rate=<r> threshold=- ...` (nu_sdlc/release.py:log_evals, evals_note, called by evals/run.py:record_result); `evals refused reason=uncommitted|commit commit=<sha|->` (release.py:log_evals_refused); `release record refused reason=evals` (D1)",
+   "gap": "measurable from the CLI's own records; what remains: a run never recorded with `--record-in` (or killed before it) is invisible, and runs while no threshold is set are visible (`evals unchecked`) but not counted",
+   "exclusions": {
+    "policy": "none: no opportunity may be excluded",
+    "items": []
+   }
+  }
+ }
+}

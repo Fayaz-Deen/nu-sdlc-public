@@ -19,8 +19,13 @@ nu-sdlc usage show
 
 `nu-sdlc usage record-run <log> [--story <US-id>]` reads a session's saved json or stream-json output (`scripts/run.sh`
 calls it after every session), takes the last top-level `{"type": "result"}` line and records `modelUsage` model,
-`usage` tokens, `total_cost_usd` and `duration_ms` with `--source provider`. A field the result does not hold is not
-recorded; a log with no result line records nothing. A session that worked on several stories is recorded with no
+`usage` tokens, `total_cost_usd` and `duration_ms` with `--source provider`. The record is written under the reserved
+agent name `nu-sdlc`, with the session's agent last in the note (`... source=provider agent=<name>`), so an agent's
+own `usage record` or `nu-sdlc log` cannot pass for it. A field the result does not hold is not
+recorded; a log with no result line records nothing. Every call ends in one verdict under the reserved name (M1):
+`run usage recorded log=<file> agent=<name>`, or `run usage unrecorded log=<file> agent=<name> why=no-result|unreadable|refused`
+(a refusal is written best effort, at most once a minute). A run that ended at a usage limit writes
+`run limit reset=<epoch|-1> log=<file>`. A session that worked on several stories is recorded with no
 story, so it counts toward `budget.usd_total` only.
 
 ## Budgets (human-only, `nu-sdlc profile set`)
@@ -31,7 +36,10 @@ story, so it counts toward `budget.usd_total` only.
 | `budget.usd_per_story` | That story waits for a human (`plan` shows `budget`); other stories go on |
 
 Absent key: no limit. A human raises a limit to continue. `plan` reports `spend` (recorded USD, runs with no
-cost, the limits). Tests: `test_usage.py`.
+cost, the limits). Each stop `next` makes for a budget is recorded once under the reserved name, stage `loop`
+(level-5 M2): `budget stop counted=all|partial scope=total|story spent=<usd> limit=<usd> unknown=<runs>`;
+`counted=partial` means a run in scope had no recorded cost, so the spend compared was an undercount.
+Tests: `test_usage.py`.
 
 ## Not built
 

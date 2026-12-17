@@ -129,6 +129,20 @@ def test_the_hook_reads_the_older_task_tool_name():
         ("nu-developer", "US-0000000000AA", "toolu_01abc")]
 
 
+def test_the_hook_records_a_flow_worker_run_but_no_other_plugin_name():
+    # an audit trail of what nu-developer started; any other `plugin:agent` name is not recorded
+    for worker in hooks.FLOW_WORKERS:
+        assert agent_run.runs(json.loads(payload("fix US-0000000000AA", worker))) == [
+            (worker, "US-0000000000AA", "toolu_01abc")]
+    for other in ("someone:savvy-light", "savvy-flow:savvy-reviewer", "savvy-flow:savvy-light x"):
+        assert agent_run.runs(json.loads(payload("fix US-0000000000AA", other))) == []
+
+
+def test_a_flow_worker_record_never_stands_for_a_reviewer_run():
+    for worker in hooks.FLOW_WORKERS:
+        assert agent_run.NOTE.match(f"agent-run {worker} run=toolu_01abc") is None
+
+
 def test_the_hook_is_installed_for_the_agent_tool():
     (group,) = [g for g in hooks.HOOKS["PreToolUse"] if g["matcher"] == "Agent|Task"]
     assert "nu_sdlc._hooks.agent_run" in group["hooks"][0]["command"]

@@ -183,3 +183,7 @@ to Stage 10. Read `stages/10-implementation.md`, `stages/11-verification.md` and
 Nothing else is relaxed for a quick story: the specialists of Stage 11 run when their triggers
 fire, a hard-gate story waits for a human to run `nu-sdlc signoff`, and with `integration: pr` a
 human runs `nu-sdlc pr open` and merges.
+
+Stage 10's optional savvy-flow workers (`stages/10-implementation.md`) apply here with the same
+rules: only `nu-developer` starts one, for implementation sub-tasks only; it reviews the diff, the
+commit stays with the Stage 10 seats, and no one may delegate a review verdict to a savvy worker.

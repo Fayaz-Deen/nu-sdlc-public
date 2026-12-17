@@ -1,0 +1,63 @@
+{
+  "_about": "What `gh` answers for the CI and branch-protection reads of `pr sync` (D4). Shaped after GitHub's documented REST responses and gh's error output ('gh: <message> (HTTP <code>)'); NOT captured from a live repository: the agent's guard refuses `gh api`. docs/audit-100-readiness/deployment-ci.md lists the commands the owner runs to replace these with captures. {head} is the pull request's head commit, filled in by the test.",
+  "check_runs_passing": {"rc": 0, "stderr": "", "stdout": {"total_count": 2, "check_runs": [
+    {"id": 31000000001, "name": "test (3.10)", "head_sha": "{head}", "status": "completed", "conclusion": "success",
+     "started_at": "2026-12-09T10:00:00Z", "completed_at": "2026-12-09T10:04:00Z", "details_url": "https://github.com/o/r/actions/runs/1/job/31000000001",
+     "app": {"id": 15368, "slug": "github-actions", "name": "GitHub Actions"}},
+    {"id": 31000000002, "name": "test (3.13)", "head_sha": "{head}", "status": "completed", "conclusion": "success",
+     "started_at": "2026-12-09T10:00:00Z", "completed_at": "2026-12-09T10:05:00Z", "details_url": "https://github.com/o/r/actions/runs/1/job/31000000002",
+     "app": {"id": 15368, "slug": "github-actions", "name": "GitHub Actions"}}]}},
+  "check_runs_failed": {"rc": 0, "stderr": "", "stdout": {"total_count": 2, "check_runs": [
+    {"id": 31000000001, "name": "test (3.10)", "head_sha": "{head}", "status": "completed", "conclusion": "success",
+     "completed_at": "2026-12-09T10:04:00Z", "app": {"id": 15368, "slug": "github-actions"}},
+    {"id": 31000000002, "name": "test (3.13)", "head_sha": "{head}", "status": "completed", "conclusion": "failure",
+     "completed_at": "2026-12-09T10:05:00Z", "app": {"id": 15368, "slug": "github-actions"}}]}},
+  "check_runs_pending": {"rc": 0, "stderr": "", "stdout": {"total_count": 2, "check_runs": [
+    {"id": 31000000001, "name": "test (3.10)", "head_sha": "{head}", "status": "completed", "conclusion": "success",
+     "completed_at": "2026-12-09T10:04:00Z", "app": {"id": 15368, "slug": "github-actions"}},
+    {"id": 31000000002, "name": "test (3.13)", "head_sha": "{head}", "status": "in_progress", "conclusion": null,
+     "completed_at": null, "app": {"id": 15368, "slug": "github-actions"}}]}},
+  "check_runs_cancelled": {"rc": 0, "stderr": "", "stdout": {"total_count": 1, "check_runs": [
+    {"id": 31000000003, "name": "test (3.13)", "head_sha": "{head}", "status": "completed", "conclusion": "cancelled",
+     "completed_at": "2026-12-09T10:05:00Z", "app": {"id": 15368, "slug": "github-actions"}}]}},
+  "check_runs_rerun_passed": {"rc": 0, "stderr": "", "stdout": {"total_count": 2, "check_runs": [
+    {"id": 31000000002, "name": "test (3.13)", "head_sha": "{head}", "status": "completed", "conclusion": "failure",
+     "completed_at": "2026-12-09T10:05:00Z", "app": {"id": 15368, "slug": "github-actions"}},
+    {"id": 31000000009, "name": "test (3.13)", "head_sha": "{head}", "status": "completed", "conclusion": "success",
+     "completed_at": "2026-12-09T11:05:00Z", "app": {"id": 15368, "slug": "github-actions"}}]}},
+  "check_runs_empty": {"rc": 0, "stderr": "", "stdout": {"total_count": 0, "check_runs": []}},
+  "check_runs_other_commit": {"rc": 0, "stderr": "", "stdout": {"total_count": 1, "check_runs": [
+    {"id": 31000000001, "name": "test (3.10)", "head_sha": "1111111111111111111111111111111111111111", "status": "completed",
+     "conclusion": "success", "completed_at": "2026-12-01T10:04:00Z", "app": {"id": 15368, "slug": "github-actions"}}]}},
+  "check_runs_other_app": {"rc": 0, "stderr": "", "stdout": {"total_count": 1, "check_runs": [
+    {"id": 31000000004, "name": "test (3.10)", "head_sha": "{head}", "status": "completed", "conclusion": "success",
+     "completed_at": "2026-12-09T10:04:00Z", "app": {"id": 999, "slug": "some-other-app"}}]}},
+  "check_runs_truncated": {"rc": 0, "stderr": "", "stdout": {"total_count": 150, "check_runs": []}},
+  "http_401": {"rc": 1, "stdout": {"message": "Bad credentials", "documentation_url": "https://docs.github.com/rest", "status": "401"},
+               "stderr": "gh: Bad credentials (HTTP 401)\n"},
+  "http_403": {"rc": 1, "stdout": {"message": "Resource not accessible by integration", "status": "403"},
+               "stderr": "gh: Resource not accessible by integration (HTTP 403)\n"},
+  "http_502": {"rc": 1, "stdout": "", "stderr": "gh: Server Error (HTTP 502)\n"},
+  "network": {"rc": 1, "stdout": "", "stderr": "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n"},
+  "rules_required": {"rc": 0, "stderr": "", "stdout": [
+    {"type": "deletion", "ruleset_source_type": "Repository", "ruleset_source": "o/r", "ruleset_id": 29160461},
+    {"type": "non_fast_forward", "ruleset_source_type": "Repository", "ruleset_source": "o/r", "ruleset_id": 29160461},
+    {"type": "required_status_checks", "ruleset_source_type": "Repository", "ruleset_source": "o/r", "ruleset_id": 29160461,
+     "parameters": {"strict_required_status_checks_policy": true, "do_not_enforce_on_create": false,
+                    "required_status_checks": [{"context": "test (3.10)", "integration_id": 15368},
+                                               {"context": "test (3.13)", "integration_id": 15368}]}}]},
+  "rules_required_any_app": {"rc": 0, "stderr": "", "stdout": [
+    {"type": "required_status_checks", "ruleset_source_type": "Repository", "ruleset_source": "o/r", "ruleset_id": 29160462,
+     "parameters": {"strict_required_status_checks_policy": false, "required_status_checks": [{"context": "test (3.10)"}]}}]},
+  "rules_none": {"rc": 0, "stderr": "", "stdout": []},
+  "classic_required": {"rc": 0, "stderr": "", "stdout": {"url": "https://api.github.com/repos/o/r/branches/main/protection",
+    "required_status_checks": {"strict": true, "contexts": ["test (3.10)"], "checks": [{"context": "test (3.10)", "app_id": 15368}]}}},
+  "classic_not_protected": {"rc": 1, "stdout": {"message": "Branch not protected", "status": "404"},
+                            "stderr": "gh: Branch not protected (HTTP 404)\n"},
+  "plan_limited": {"rc": 1, "stdout": {"message": "Upgrade to GitHub Pro or make this repository public to enable this feature.", "status": "403"},
+                   "stderr": "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)\n"},
+  "pr_view_status_only": {"rc": 0, "stderr": "", "stdout": {"state": "MERGED", "url": "https://github.com/example/app/pull/7", "headRefOid": "{head}",
+    "reviewDecision": "", "reviews": [], "comments": [],
+    "statusCheckRollup": [{"__typename": "StatusContext", "context": "ci/build", "state": "SUCCESS",
+                           "startedAt": "2026-12-09T10:00:00Z", "targetUrl": "https://ci.example.com/build/1"}]}}
+}

@@ -64,7 +64,8 @@ back to `nu-developer` (Stage 10) for the failing ACs only, then re-run `verify 
 findings; `exhausted` → Blocked, back to `nu-sdlc next`. As for the floor, the fix and `verify run` repeat in this Stage 11 run until it passes or the route is exhausted. Stage 11 gives 3 fix rounds; before the
 last one the route answers `reassess`: `nu-code-reviewer` diagnoses, then `nu-developer` fixes.
 
-On PASS: the independent review, by a seat other than the author's.
+On PASS: the independent review, by a seat other than the author's. No reviewer delegates its
+verdict to a savvy-flow worker.
 `nu-qa-reviewer` asks for the code review and `nu-code-reviewer` records it.
 `nu-sdlc review request` comes before every `nu-sdlc new review`. `nu-qa-reviewer` asks for it:
 `nu-sdlc review request <US-id> --kind code --by nu-qa-reviewer` (the CLI records the story's tip

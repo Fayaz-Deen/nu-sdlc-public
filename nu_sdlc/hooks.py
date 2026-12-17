@@ -18,11 +18,13 @@ way, so the two can't drift.
   SessionEnd    logs the matching `ok` event, so `nu-sdlc history --summary`
                 reports session durations alongside stage cycle times.
   PreToolUse    (Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__.*) runs
-                nu_sdlc._hooks.block_handwritten_state; exit 2 blocks the call.
-                Any other exit (nu_sdlc not importable, a crash) runs a shell
-                fallback: a protected action (push, merge, commit, sign-off,
-                state or agent-config write, non-read MCP tool) is blocked,
-                anything else allowed. Fails closed, not wedged.
+                nu_sdlc._hooks.block_handwritten_state; exit 2 blocks the call,
+                exit 0 allows it only with the one-time token the wrapper passed
+                printed back. Anything else (nu_sdlc not importable, a crash, a
+                python3 that exits 0 without deciding) runs a shell fallback: a
+                protected action (push, merge, commit, sign-off, state or
+                agent-config write, non-read MCP tool) is blocked, anything else
+                allowed. Fails closed, not wedged.
   PreToolUse    (Agent|Task) runs nu_sdlc._hooks.agent_run: one `agent-run` event per
                 story or epic id the prompt names, so `nu-sdlc new review` can tell the
                 reviewer agent was started. Never blocks.
@@ -62,22 +64,37 @@ from ._hooks.fallback import PROTECTED as _FALLBACK_PATTERN
 # The guard runs from the project root, never from the folder the session's shell is in: Python puts
 # the working folder first on its path, so in a folder that holds a `nu_sdlc/` of its own the guard
 # that ran would be that one. At the project root the guard refuses such a file (its shadow rule).
-_FALLBACK_TAIL = (
+_OLD_FALLBACK_TAIL = (
     '[ "$rc" -eq 0 ] && exit 0; [ "$rc" -eq 2 ] && exit 2; '
     f"printf '%s' \"$p\" | grep -Eq '{_FALLBACK_PATTERN}|\"tool_name\": *\"mcp__' && "
     '{ echo "nu-sdlc guard did not run (exit $rc): a protected action is blocked until python3 -m nu_sdlc '
     'works; ordinary edits and reads still run" >&2; exit 2; }; exit 0'
 )
+# An allow counts only with this call's one-time token on the guard's stdout: a python3 that exits 0
+# without deciding (a shim, a planted .pth that ends the process) falls to the fallback like a crash.
+# shortcut: code running inside the guard's own interpreter can still read the token; the fix for that
+# is state owned by another OS user (readiness report P0-1).
+_FALLBACK_TAIL = (
+    'case "$o" in *"nu-sdlc-guard-allow $n"*) [ "$rc" -eq 0 ] && [ -n "$n" ] && exit 0;; esac; '
+    '[ "$rc" -eq 2 ] && exit 2; '
+    f"printf '%s' \"$p\" | grep -Eq '{_FALLBACK_PATTERN}|\"tool_name\": *\"mcp__' && "
+    '{ echo "nu-sdlc guard did not run or did not decide (exit $rc): a protected action is blocked until '
+    'python3 -m nu_sdlc works; ordinary edits and reads still run" >&2; exit 2; }; exit 0'
+)
 _PRE_TOOL_USE_CMD = (
-    'p=$(cat); printf \'%s\' "$p" | (cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null; '
-    'python3 -m nu_sdlc._hooks.block_handwritten_state); rc=$?; ' + _FALLBACK_TAIL
+    "p=$(cat); n=$(od -An -N8 -tx1 /dev/urandom 2>/dev/null | tr -d ' \\n'); "
+    'o=$(printf \'%s\' "$p" | (cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null; '
+    'NU_SDLC_GUARD_NONCE="$n" python3 -m nu_sdlc._hooks.block_handwritten_state)); rc=$?; ' + _FALLBACK_TAIL
 )
 # the commands of earlier versions: `merge` replaces each with the one above
 _OLD_PRE_TOOL_USE_CMDS = (
     "python3 -m nu_sdlc._hooks.block_handwritten_state; rc=$?; "
     '[ "$rc" -eq 2 ] && exit 2; exit 0',
     # the guard run from the shell's own folder (before the project-root rule above)
-    'p=$(cat); printf \'%s\' "$p" | python3 -m nu_sdlc._hooks.block_handwritten_state; rc=$?; ' + _FALLBACK_TAIL,
+    'p=$(cat); printf \'%s\' "$p" | python3 -m nu_sdlc._hooks.block_handwritten_state; rc=$?; ' + _OLD_FALLBACK_TAIL,
+    # exit 0 allowed without a token (before the allow token)
+    'p=$(cat); printf \'%s\' "$p" | (cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null; '
+    'python3 -m nu_sdlc._hooks.block_handwritten_state); rc=$?; ' + _OLD_FALLBACK_TAIL,
 )
 
 # When `nu_sdlc` cannot be imported the guard runs only its shell fallback (protected actions blocked).
@@ -135,6 +152,15 @@ PROGRESS_REF = "c871c153ead54ad9547cc717d0f3e5a676c73986"  # the full commit who
 _PINNED_MARKETPLACE = {"source": {"source": "github", "repo": PROGRESS_REPO, "ref": PROGRESS_REF}, "autoUpdate": False}
 _OLD_UNPINNED_MARKETPLACE = {"source": {"source": "github", "repo": PROGRESS_REPO}}   # what earlier versions wrote
 PROGRESS_INSTALL_CMD = f"claude plugin install {PROGRESS_PLUGIN} --scope project"
+# savvy-flow: tiered implementation workers (light, medium, careful, heavy, fable), markdown only, from
+# the same marketplace at the same pinned commit; opt-in (`install --flow`). Never a reviewer or approver.
+FLOW_PLUGIN = f"savvy-flow@{PROGRESS_MARKETPLACE}"
+FLOW_INSTALL_CMD = f"claude plugin install {FLOW_PLUGIN} --scope project"
+# The one place the worker agents are named. Only FLOW_COORDINATOR (the Stage 10 author seat) lists them in
+# its Agent(...) tool; scan flags them on any other agent, and the run hook records their runs (audit only).
+FLOW_COORDINATOR = "nu-developer"
+FLOW_WORKERS = ("savvy-flow:savvy-light", "savvy-flow:savvy-medium", "savvy-flow:savvy-careful",
+                "savvy-flow:savvy-heavy", "savvy-flow:savvy-fable")
 
 
 def _table(settings: dict, key: str) -> dict:
@@ -150,29 +176,50 @@ def _lenient(settings: dict, key: str) -> dict:
     return table if isinstance(table, dict) else {}
 
 
-def _progress_state(settings: dict, note: str | None) -> dict:
+def _plugin_state(settings: dict, plugin: str, install_cmd: str, note: str | None) -> dict:
     market = _lenient(settings, "extraKnownMarketplaces").get(PROGRESS_MARKETPLACE)
     source = market.get("source") if isinstance(market, dict) else None
     ref = source.get("ref") if isinstance(source, dict) else None
     pinned = ref == PROGRESS_REF and isinstance(market, dict) and market.get("autoUpdate") is False
-    return {"plugin": PROGRESS_PLUGIN, "enabled": _lenient(settings, "enabledPlugins").get(PROGRESS_PLUGIN),
-            "ref": ref, "pinned": pinned, "install": PROGRESS_INSTALL_CMD, "note": note}
+    return {"plugin": plugin, "enabled": _lenient(settings, "enabledPlugins").get(plugin),
+            "ref": ref, "pinned": pinned, "install": install_cmd, "note": note}
+
+
+def _progress_state(settings: dict, note: str | None) -> dict:
+    return _plugin_state(settings, PROGRESS_PLUGIN, PROGRESS_INSTALL_CMD, note)
+
+
+def _plugin_report(path: Path, plugin: str, install_cmd: str, flag: str) -> dict | None:
+    """None unless the settings file names this plugin. A marketplace entry with no plugin key of its own
+    counts for savvy-progress only (what earlier versions wrote), and only when savvy-flow is not named:
+    the shared marketplace must not make one plugin's report appear for the other."""
+    settings = _load(path)
+    plugins = _lenient(settings, "enabledPlugins")
+    if plugin not in plugins:
+        orphan_market = (PROGRESS_MARKETPLACE in _lenient(settings, "extraKnownMarketplaces")
+                         and FLOW_PLUGIN not in plugins)
+        if plugin != PROGRESS_PLUGIN or not orphan_market:
+            return None
+    report = _plugin_state(settings, plugin, install_cmd, None)
+    if report["enabled"] is True and not report["pinned"]:
+        report["note"] = ("the plugin is enabled but not pinned to the reviewed commit; "
+                          f"run `nu-sdlc install {flag}` to pin it, or remove both entries")
+    return report
 
 
 def progress_report(path: Path) -> dict | None:
     """What the settings file holds for the plugin, without changing it; None when it holds nothing."""
-    settings = _load(path)
-    if (PROGRESS_PLUGIN not in _lenient(settings, "enabledPlugins")
-            and PROGRESS_MARKETPLACE not in _lenient(settings, "extraKnownMarketplaces")):
+    return _plugin_report(path, PROGRESS_PLUGIN, PROGRESS_INSTALL_CMD, "--progress")
+
+
+def flow_report(path: Path) -> dict | None:
+    """The same for savvy-flow; None unless the settings file names the plugin."""
+    if FLOW_PLUGIN not in _lenient(_load(path), "enabledPlugins"):
         return None
-    report = _progress_state(settings, None)
-    if report["enabled"] is True and not report["pinned"]:
-        report["note"] = ("the plugin is enabled but not pinned to the reviewed commit; "
-                          "run `nu-sdlc install --progress` to pin it, or remove both entries")
-    return report
+    return _plugin_report(path, FLOW_PLUGIN, FLOW_INSTALL_CMD, "--flow")
 
 
-def install_progress(path: Path) -> dict:
+def _install_plugin(path: Path, plugin: str, install_cmd: str) -> dict:
     """Pins the marketplace and enables the plugin when absent; an owner's `false` and a `claude-kit`
     entry of another source stay as they are, and the report's note says so."""
     settings = _load(path)
@@ -184,16 +231,25 @@ def install_progress(path: Path) -> dict:
         changed = True
     elif current != _PINNED_MARKETPLACE:
         kept.append(f"the `{PROGRESS_MARKETPLACE}` marketplace entry with another source")
-    if PROGRESS_PLUGIN not in plugins:
-        settings["enabledPlugins"] = {**plugins, PROGRESS_PLUGIN: True}
+    if plugin not in plugins:
+        settings["enabledPlugins"] = {**plugins, plugin: True}
         changed = True
-    elif plugins[PROGRESS_PLUGIN] is not True:
-        kept.append(f"`{PROGRESS_PLUGIN}` set to {json.dumps(plugins[PROGRESS_PLUGIN])}")
+    elif plugins[plugin] is not True:
+        kept.append(f"`{plugin}` set to {json.dumps(plugins[plugin])}")
     if changed:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
     note = f"left untouched: {' and '.join(kept)}." if kept else None
-    return {**_progress_state(settings, note), "changed": changed}
+    return {**_plugin_state(settings, plugin, install_cmd, note), "changed": changed}
+
+
+def install_progress(path: Path) -> dict:
+    return _install_plugin(path, PROGRESS_PLUGIN, PROGRESS_INSTALL_CMD)
+
+
+def install_flow(path: Path) -> dict:
+    """savvy-flow from the same pinned marketplace commit; same rules as install_progress."""
+    return _install_plugin(path, FLOW_PLUGIN, FLOW_INSTALL_CMD)
 
 
 def _load(path: Path) -> dict:

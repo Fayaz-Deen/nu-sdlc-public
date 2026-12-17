@@ -84,6 +84,10 @@ each exactly, with these three notes for what the skipped stages did not write:
 Nothing else is relaxed for a hotfix. A hard-gate hotfix waits for a human to run
 `nu-sdlc signoff`; with `integration: pr` a human runs `nu-sdlc pr open` and merges.
 
+Stage 10's optional savvy-flow workers (`stages/10-implementation.md`) apply here with the same
+rules: only `nu-developer` starts one, for implementation sub-tasks only; it reviews the diff, the
+commit stays with the Stage 10 seats, and no one may delegate a review verdict to a savvy worker.
+
 **Root cause.** When Stage 12 ends for the story (Done, or held for a pull request or a sign-off),
 invoke `nu-incident-commander` again with the shipped diff. It returns the follow-up for the root
 cause; open it under the same epic, with the hotfix story's tier:

@@ -1,6 +1,7 @@
 """`nu-sdlc dashboard`: one self-contained page from the records on disk. It reads only, escapes every
 piece of text and loads nothing."""
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -65,3 +66,47 @@ def test_model_usage_shows_only_what_was_recorded_and_unknown_cost(repo):
     html = page(repo)
     assert "Model usage (as reported)" in html and "spend 1.25 USD" in html
     assert "runs with no cost on record 1" in html and "model-x" in html and "cost per Done story unknown" in html
+
+
+# ---------- attacks (readiness O1) ----------
+
+HOSTILE = ['<script>alert(1)</script>', '"><img src=x onerror=alert(1)>', "'><svg onload=alert(1)>",
+           '</style><script>alert(2)</script>', '<meta http-equiv="refresh" content="0;url=https://evil.example">',
+           '<a href="javascript:alert(3)">x</a>', '<iframe srcdoc="<script>alert(4)</script>"></iframe>',
+           '<base href="https://evil.example/">', '<link rel="stylesheet" href="https://evil.example/x.css">']
+
+
+class _Tags(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.tags, self.attrs = set(), []
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.add(tag)
+        self.attrs += [(tag, k, v or "") for k, v in attrs]
+
+
+def _parsed(text):
+    p = _Tags()
+    p.feed(text)
+    return p
+
+
+def test_hostile_text_in_every_channel_stays_text(repo):
+    """Every place an agent can put text (titles, fields, decisions, ledger agent, stage and note, a usage
+    model) carries markup that would load, run or redirect. The page holds only its own tags."""
+    clean = _parsed(page(repo))
+    epic = artifacts.new_artifact(repo, "epic", HOSTILE[0])
+    story = artifacts.new_artifact(repo, "story", HOSTILE[1], fields={"Epic": epic.id, "Blast-Radius": HOSTILE[2]},
+                                   acs=[(HOSTILE[3], "shell true")])
+    decisions.defer(repo, story.id, HOSTILE[4], [HOSTILE[5], HOSTILE[6]], asked_by=HOSTILE[7])
+    for i, text in enumerate(HOSTILE):
+        memory.log_event(repo, "10-implementation" if i % 2 else text, text, story.id, "info", note=text)
+    memory.log_event(repo, "10-implementation", "nu-developer", story.id, "fail", note=HOSTILE[8])
+    html = page(repo)
+    got = _parsed(html)
+    assert got.tags <= clean.tags | {"span", "br"}, got.tags - clean.tags
+    assert [a for a in got.attrs if a[1].startswith("on") or a[1] in ("src", "href", "srcdoc", "action")] == []
+    assert [a for a in got.attrs if a[0] == "meta" and a[1] == "http-equiv"] == [
+        ("meta", "http-equiv", "Content-Security-Policy")]
+    assert html.count("&lt;script&gt;alert(1)&lt;/script&gt;") >= 2      # it was shown, as text

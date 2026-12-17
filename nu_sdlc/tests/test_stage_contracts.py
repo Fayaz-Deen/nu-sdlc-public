@@ -304,6 +304,18 @@ def test_an_agent_cannot_forge_a_plan_record(repo):
 # ---------- Stage 02-04 and 07 evidence; Stage 06 ticket check ----------
 
 BRD = "# BRD: x\n\n## Problem\np\n\n## Target users / stakeholders\nu\n\n## Success metric\nm\n\n## Business rules drawn from `business-context/`\nR1: refunds within 30 days\n"
+PRD = "# PRD: x\n\n## Acceptance criteria\na\n\n## Out of scope\no\n"
+
+
+def interviewed(root):
+    """An epic whose interview is closed: `02-brd ok` traces to 01-clarify, whose `ok` `interview close` writes."""
+    ep = epic(root)
+    for area in interview.AREAS:
+        interview.record(root, ep, area, f"About {area}?", "yes")
+    interview.human_turn(root)
+    interview.confirm(root, ep, by="Fayaz")
+    interview.close(root, ep)
+    return ep
 
 
 def test_a_document_stage_ok_names_its_evidence(repo):
@@ -315,7 +327,7 @@ def test_a_document_stage_ok_names_its_evidence(repo):
 
 
 def test_the_evidence_document_must_exist_and_have_the_contract_sections(repo):
-    ep = epic(repo)
+    ep = interviewed(repo)
     with pytest.raises(SystemExit, match="is not a file"):
         log(repo, "02-brd", "nu-prd-creator", ep, "ok", "--note", "doc=docs/brd.md")
     (repo / "docs").mkdir()
@@ -324,6 +336,8 @@ def test_the_evidence_document_must_exist_and_have_the_contract_sections(repo):
         log(repo, "02-brd", "nu-prd-creator", ep, "ok", "--note", "engagement_name=shop doc=docs/brd.md")
     (repo / "docs" / "brd.md").write_text(BRD)
     assert log(repo, "02-brd", "nu-prd-creator", ep, "ok", "--note", "engagement_name=shop doc=docs/brd.md") == 0
+    (repo / "docs" / "prd.md").write_text(PRD)
+    assert log(repo, "03-prd", "nu-prd-creator", ep, "ok", "--note", "doc=docs/prd.md") == 0
     (repo / "docs" / "frd.md").write_text("# FRD\n\n## Behaviour\nFR-1: a refund\n\n## Edge cases\ne\n")
     assert log(repo, "04-frd", "nu-prd-creator", ep, "ok", "--note", f"doc={repo / 'docs' / 'frd.md'}") == 0
     (repo / "docs" / "spec.md").write_text("# Spec\n\n## Components\nc\n")
@@ -332,16 +346,38 @@ def test_the_evidence_document_must_exist_and_have_the_contract_sections(repo):
 
 
 def test_traces_must_name_ids_the_requirement_documents_contain(repo):
-    ep = epic(repo)
+    ep = interviewed(repo)
     (repo / "docs").mkdir()
     (repo / "docs" / "brd.md").write_text(BRD)
+    (repo / "docs" / "prd.md").write_text(PRD)
     (repo / "docs" / "frd.md").write_text("# FRD\n\n## Behavior\nFR-1: a refund\n\n## Edge cases\ne\n")
     assert log(repo, "02-brd", "nu-prd-creator", ep, "ok", "--note", "doc=docs/brd.md") == 0
+    assert log(repo, "03-prd", "nu-prd-creator", ep, "ok", "--note", "doc=docs/prd.md") == 0
     assert log(repo, "04-frd", "nu-prd-creator", ep, "ok", "--note", "doc=docs/frd.md") == 0
     sid = story(repo, ep, **{"Blast-Radius": "src/", "Traces": "FR-1, docs/frd.md#FR-9"})
     assert stages.ticket_problems(repo, ep) == [f"{sid}: Traces docs/frd.md#FR-9 not found in the epic's BRD, PRD or FRD"]
     artifacts.set_field(artifacts.find(repo, sid), "Traces", "docs/frd.md#FR-1, BRD#R1")
     assert stages.ticket_problems(repo, ep) == []
+
+
+def test_a_requirement_document_cannot_skip_the_stage_it_traces_to(repo):
+    """Attack (readiness R2): an agent writes the PRD or the FRD first, or the BRD on an open interview,
+    each document with the right headings. Its `ok` traces to nothing, so it is refused until the
+    stage before it has its own `ok`."""
+    ep = epic(repo)
+    (repo / "docs").mkdir()
+    for name, text in (("brd", BRD), ("prd", PRD), ("frd", "# FRD\n\n## Behavior\nFR-1\n\n## Edge cases\ne\n")):
+        (repo / "docs" / f"{name}.md").write_text(text)
+    for stage, prior in (("04-frd", "03-prd"), ("03-prd", "02-brd"), ("02-brd", "01-clarify")):
+        with pytest.raises(SystemExit, match=f"traces to {prior}"):
+            log(repo, stage, "nu-prd-creator", ep, "ok", "--note", f"doc=docs/{stage[3:]}.md")
+    log(repo, "01-clarify", "nu-interviewer", ep, "info", "--note", "01-clarify ok")      # a look-alike note is no `ok`
+    with pytest.raises(SystemExit, match="traces to 01-clarify"):
+        log(repo, "02-brd", "nu-prd-creator", ep, "ok", "--note", "doc=docs/brd.md")
+    closed = interviewed(repo)
+    for stage in ("02-brd", "03-prd", "04-frd"):
+        assert log(repo, stage, "nu-prd-creator", closed, "ok", "--note", f"doc=docs/{stage[3:]}.md") == 0
+    assert [e["stage"] for e in memory.read_events(repo, artifact_id=ep) if e["outcome"] == "ok"] == []
 
 
 def test_ticket_check_refuses_missing_fields_cycles_and_open_decisions(repo):

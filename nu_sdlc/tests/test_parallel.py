@@ -126,7 +126,9 @@ def test_plan_names_the_wait_for_another_claimants_paths(root, epic):
     assert b.id not in p["ready"]
 
 
-def test_plain_next_ignores_other_claimants_paths(root, epic):
+def test_plain_next_respects_other_claimants_leases_and_paths(root, epic):
+    """Audit 2026-12-11 (P1): a serial `next` next to a parallel worker handed out the worker's story a
+    second time. A live lease now holds it, and a story on the same paths waits too (exit 6)."""
     # Arrange
     a = story(root, epic, "A", fields=_br("src"))
     story(root, epic, "B", fields=_br("src/b.py"))
@@ -134,7 +136,9 @@ def test_plain_next_ignores_other_claimants_paths(root, epic):
     # Act
     rc, out = loop.next_story(root)
     # Assert
-    assert rc == loop.EXIT_WORK and out["story"] == a.id
+    assert rc == loop.EXIT_CLAIMED and a.id in out["claimed"]
+    claims.release(root, a.id, "w1")                   # the worker is done with it: free again
+    assert loop.next_story(root)[1]["story"] == a.id
 
 
 def test_next_parallel_hands_out_a_story_without_blast_radius_alone(root, epic):
@@ -228,7 +232,9 @@ def test_a_worker_that_lost_its_lease_is_fenced_off(root, epic):
     before = len(memory.read_events(root))
     with pytest.raises(SystemExit, match="claimed by w2, not w1"):
         cli.main(["--root", str(root), "log", "10-implementation", "nu-developer", a.id, "info", "--claimant", "w1"])
-    assert len(memory.read_events(root)) == before                    # nothing written
+    # the worker's event is not written; only the CLI's own records of the refusal (E2: the lease, E5: the write)
+    assert [e["note"] for e in memory.read_events(root)[before:]] == ["claim refused reason=fenced by=w1 holder=w2",
+                                                                      "fenced write refused by=w1 holder=w2"]
     claims.release(root, a.id, "w2")
     with pytest.raises(SystemExit, match="holds no live claim"):
         cli.main(["--root", str(root), "log", "10-implementation", "nu-developer", a.id, "info", "--claimant", "w2"])
@@ -315,9 +321,13 @@ def test_a_claimant_taking_back_its_own_expired_lease_logs_no_reclaim(root, epic
     assert not [e for e in memory.read_events(root) if "reclaimed" in e["note"]]
 
 
-def test_next_story_ignores_claims_and_n_must_be_positive(root, epic):
+def test_next_story_skips_a_claimed_story_until_its_lease_ends_and_n_must_be_positive(root, epic, monkeypatch):
     a = story(root, epic, "A")
     loop.next_stories(root, 1, "w1")
+    assert loop.next_story(root)[0] == loop.EXIT_CLAIMED
+    real = claims.active
+    later = time.time() + 24 * 3600                    # the lease has expired: a crashed worker holds nothing
+    monkeypatch.setattr(claims, "active", lambda r, now=None: real(r, now=later))
     rc, out = loop.next_story(root)
     assert rc == loop.EXIT_WORK and out["story"] == a.id
     with pytest.raises(SystemExit):
@@ -476,3 +486,133 @@ def test_a_claimant_gets_its_own_stories_again_and_a_blank_name_is_refused(root,
         loop.next_stories(root, 2, "  ")
     with pytest.raises(SystemExit):
         claims.merge_lock_acquire(root, " ")
+
+
+# ---------- attacks (readiness E3): racing writers ----------
+
+def _overlap(x, y):
+    return x == y or x.startswith(y + "/") or y.startswith(x + "/")
+
+
+def test_racing_claimants_never_hold_two_stories_that_share_a_path(root, epic):
+    radii = ["src", "src/a.py", "src/b", "lib/x.py", "lib", "docs/a.md", "docs", "web/app.ts"]
+    made = {story(root, epic, f"S{i}", fields=_br(r)).id: r for i, r in enumerate(radii)}
+    q = _MP.Queue()
+    procs = [_MP.Process(target=_take, args=(root, f"w{i}", q)) for i in range(4)]
+    for p in procs:
+        p.start()
+    for _ in procs:
+        q.get(timeout=30)
+    for p in procs:
+        p.join(30)
+    held = sorted(claims.active(root))
+    assert 1 <= len(held) <= 4
+    clashes = [(a, b) for i, a in enumerate(held) for b in held[i + 1:] if _overlap(made[a], made[b])]
+    assert clashes == []
+
+
+def _grab_merge_lock(root, who, at, q):
+    while time.time() < at:
+        time.sleep(0.001)
+    try:
+        q.put(claims.merge_lock_acquire(root, who)["by"])
+    except SystemExit:
+        q.put(None)
+
+
+def test_racing_merge_lock_takers_leave_exactly_one_holder(root):
+    at = time.time() + 0.5
+    q = _MP.Queue()
+    procs = [_MP.Process(target=_grab_merge_lock, args=(root, f"w{i}", at, q)) for i in range(6)]
+    for p in procs:
+        p.start()
+    got = [q.get(timeout=30) for _ in procs]
+    for p in procs:
+        p.join(30)
+    winners = [g for g in got if g]
+    assert len(winners) == 1
+    assert claims._read(claims._merge_path(root))["by"] == winners[0]
+
+
+# ---------- E2 evidence: each claim decision, in the ledger, under the reserved name ----------
+
+def _e2(note):
+    import importlib.util
+    import json
+    root_dir = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location("es", root_dir / "scripts/evidence_snapshot.py")
+    es = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(es)
+    c = json.loads((root_dir / "docs/audit-100-readiness/level5-contracts.proposed.json").read_text())["contracts"]["E2"]
+    ev = {"stage": "loop", "agent": "nu-sdlc", "note": note}
+    if not es._matches(c["opportunity"], ev):
+        return None
+    return "failed" if es._matches(c["failure"], ev) or not es._matches(c["observation"], ev) else "observed"
+
+
+def _claim_notes(root, sid=None):
+    return [e["note"] for e in memory.read_events(root, stage="loop", artifact_id=sid)
+            if e["agent"] == "nu-sdlc" and e["note"].startswith("claim ")]
+
+
+def test_e2_a_new_lease_is_recorded_once_and_a_restart_renewal_is_not(root, epic):
+    a = story(root, epic, "A", fields=_br("src/a"))
+    _, out = loop.next_stories(root, 1, "w1")
+    loop.next_stories(root, 1, "w1")                         # the claimant's own story again: a renewal
+    [g] = _claim_notes(root, a.id)
+    assert g == f"claim granted by=w1 until={out['stories'][0]['claim_expires']}" and _e2(g) == "observed"
+
+
+def test_e2_a_fenced_write_and_a_foreign_release_are_recorded_refusals(root, epic):
+    a = story(root, epic, "A", fields=_br("src/a"))
+    loop.next_stories(root, 1, "w1")
+    assert "claimed by w1" in claims.heartbeat(root, a.id, "w2")
+    with pytest.raises(SystemExit, match="only the claimant"):
+        claims.release(root, a.id, "w3")
+    notes = _claim_notes(root, a.id)
+    assert "claim refused reason=fenced by=w2 holder=w1" in notes
+    assert "claim refused reason=not-holder by=w3 holder=w1" in notes
+    assert {_e2(n) for n in notes} == {"observed"}
+
+
+def test_e2_refusals_are_bounded_whatever_the_claimant_name(root, epic):
+    a = story(root, epic, "A", fields=_br("src/a"))
+    loop.next_stories(root, 1, "w1")
+    for i in range(20):
+        claims.heartbeat(root, a.id, f"intruder-{i}")
+    assert len([n for n in _claim_notes(root, a.id) if n.startswith("claim refused reason=fenced")]) == 1
+
+
+def test_e2_a_double_claim_past_a_broken_claims_lock_is_a_recorded_failure(root, epic, monkeypatch):
+    a = story(root, epic, "A", fields=_br("src/a"))
+    loop.next_stories(root, 1, "w1")
+    monkeypatch.setattr(claims, "active", lambda root, now=None: {})     # the claims file no longer shows w1's lease
+    _, out = loop.next_stories(root, 1, "w2")
+    assert _ids(out) == [a.id]
+    notes = _claim_notes(root, a.id)
+    assert notes[-1].startswith("claim conflict by=w2 holder=w1 until=") and _e2(notes[-1]) == "failed"
+
+
+def test_e2_a_release_then_a_new_grant_is_no_conflict(root, epic):
+    a = story(root, epic, "A", fields=_br("src/a"))
+    loop.next_stories(root, 1, "w1")
+    assert claims.release(root, a.id, None) is True
+    loop.next_stories(root, 1, "w2")
+    notes = _claim_notes(root, a.id)
+    assert notes[1] == "claim released by=human holder=w1" and notes[-1].startswith("claim granted by=w2 ")
+    assert not [n for n in notes if n.startswith("claim conflict")]
+
+
+def test_e2_a_refusal_that_cannot_be_recorded_still_fences(root, epic, monkeypatch):
+    a = story(root, epic, "A", fields=_br("src/a"))
+    loop.next_stories(root, 1, "w1")
+    monkeypatch.setattr(memory, "log_event", lambda *a, **k: (_ for _ in ()).throw(OSError("read-only")))
+    assert "claimed by w1" in claims.heartbeat(root, a.id, "w2")
+
+
+@pytest.mark.parametrize("note", ["claim granted by=w1 until=2099-01-01T00:00:00Z", "claim refused reason=fenced",
+                                  "claim conflict by=a holder=b until=x", "claim released by=human holder=w1"])
+def test_e2_log_refuses_a_copy_under_any_name(root, note):
+    from nu_sdlc import cli
+    with pytest.raises(SystemExit, match="evidence the CLI writes itself"):
+        cli.main(["--root", str(root), "log", "loop", "nu-orchestrator", "", "info", "--note", note])

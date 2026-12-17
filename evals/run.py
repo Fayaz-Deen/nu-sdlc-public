@@ -46,6 +46,12 @@ runs them only when started by hand:
     python3 evals/run.py --dry-run --tier full    # each case's setup only; never starts Claude Code
     python3 evals/run.py --tier smoke --repeat 3 --budget-usd 30
     python3 evals/run.py --gate evals/.results/<time>/summary.json --min-pass 1.0 --cases smoke
+    python3 evals/run.py --tier smoke --repeat 3 --record-in .   # log the overall pass rate in the ledger
+
+`--record-in <repo>` logs the run's overall pass rate (passes over cases x repeats; a run the budget
+stopped counts as failed) in that repo's ledger under the reserved name, bound to the commit the evals
+ran on. A run with uncommitted changes is never recorded. With the profile key `evals.min_pass_rate`
+set, `nu-sdlc release record` refuses a tip with no such result or one under the threshold.
 
 The cost of a run is the `total_cost_usd` of its `result` event (`cost_usd` in each result). A run
 with no reported cost counts as its case's `max_budget_usd` against `--budget-usd`.
@@ -165,6 +171,10 @@ def prepare(case: Case, workdir: Path) -> str | None:
                                    indent=2) + "\n", encoding="utf-8")
     passphrase = secrets.token_hex(16)               # this case's human; lives as long as this call
     _must(f"{AS_HUMAN} --enroll {HUMAN_NAME}", workdir, passphrase)
+    # the gate holds config.json to the policy on record (profile.policy_problems): the case's human
+    # accepts each hand edit the harness or a setup command makes
+    accept = f"{HUMAN} profile accept > /dev/null"
+    _must(accept, workdir, passphrase)
     # the pipeline's own folders stay out of git, as on a story branch of a real repo
     with (workdir / ".git" / "info" / "exclude").open("a", encoding="utf-8") as exclude:
         exclude.write("nu-sdlc/\n.claude/\n")
@@ -178,11 +188,26 @@ def prepare(case: Case, workdir: Path) -> str | None:
                                        acs=[(text, verify) for text, verify in spec["acs"]], body=STORY_BODY)
         index.write(workdir)
         story_id = story.id
-    for command in case.get("setup", []):
+    def restore_reviewer_runs() -> None:
+        cfg_path.write_text(json.dumps({**json.loads(cfg_path.read_text(encoding="utf-8")),
+                                        "reviewer_runs": cfg.get("reviewer_runs", False)}, indent=2) + "\n",
+                            encoding="utf-8")
+        _must(accept, workdir, passphrase)
+
+    setup = case.get("setup", [])
+    # a command that rewrites the ledger on purpose (a case's own staging) ends the human's acts: the keyed
+    # audit every human-only command runs first would refuse them after it, so they all come before it
+    last_human = next((i for i, c in enumerate(setup) if ".ledger/" in c), len(setup))
+    for i, command in enumerate(setup):
+        if i == last_human:
+            restore_reviewer_runs()
+        before = cfg_path.read_bytes()
         # only a `{human}` command types the passphrase; any other may run a Verify line or the floor
         _must(_fill(command, story_id), workdir, passphrase if "{human}" in command else None)
-    cfg_path.write_text(json.dumps({**json.loads(cfg_path.read_text(encoding="utf-8")),
-                                    "reviewer_runs": cfg.get("reviewer_runs", False)}, indent=2) + "\n", encoding="utf-8")
+        if cfg_path.read_bytes() != before and "{human}" not in command:   # a hand edit, not `profile set`
+            _must(accept, workdir, passphrase)
+    if last_human == len(setup):
+        restore_reviewer_runs()
     _must(f"{GIT} add -A", workdir)
     # no empty commit: a setup that ran the verify floor must leave that commit as the branch tip
     _must(f"git diff --cached --quiet || {GIT} commit -q -m 'eval setup'", workdir)
@@ -371,6 +396,26 @@ def per_case(cases: list[Case], results: list[dict[str, Any]]) -> dict[str, dict
     return out
 
 
+def overall_rate(cases: list[Case], results: list[dict[str, Any]], repeat: int) -> float:
+    """Passes over every run asked for (cases x repeats): a run the budget stopped counts as failed."""
+    asked = len(cases) * repeat
+    return round(sum(1 for r in results if r["passed"]) / asked, 3) if asked else 0.0
+
+
+def record_result(summary: dict[str, Any], root: Path) -> None:
+    """Log the summary's overall pass rate in `root`'s ledger, bound to the commit the evals ran on."""
+    sys.path.insert(0, str(REPO))
+    from nu_sdlc import release
+    if summary.get("uncommitted_changes") is not False:
+        release.log_evals_refused(Path(root), "uncommitted", summary.get("commit"))
+        raise SystemExit("not recorded: the evals ran with uncommitted changes (or unknown), so they prove no commit")
+    if not summary.get("commit"):
+        release.log_evals_refused(Path(root), "commit", None)
+        raise SystemExit("not recorded: the commit the evals ran on is unknown")
+    release.log_evals(Path(root), summary["pass_rate"], runs=summary["passed"] + summary["failed"],
+                      repeat=summary["repeat"], commit=summary["commit"])
+
+
 def gate(summary_path: Path, required: str, min_pass: float, commit: str | None) -> list[str]:
     """Why a summary is not release evidence for `commit`, or [] when it is. `required` is a tier
     name or a comma-separated list of case ids; each must have run every repeat at `min_pass`."""
@@ -418,6 +463,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--min-pass", type=float, default=1.0, help="with --gate: lowest pass rate a required case may have")
     ap.add_argument("--cases", default="smoke", help="with --gate: a tier, or comma-separated case ids, that must pass")
     ap.add_argument("--commit", help="with --gate: the commit being released (default: this checkout's HEAD)")
+    ap.add_argument("--record-in", type=Path, metavar="REPO",
+                    help="log the overall pass rate in REPO's ledger, bound to the commit the evals ran on")
     a = ap.parse_args(argv)
     if a.repeat < 1:
         ap.error("--repeat must be at least 1")
@@ -467,10 +514,14 @@ def main(argv: list[str] | None = None) -> int:
     rows = per_case(cases, results)
     summary = {**checkout, "tier": a.tier, "repeat": a.repeat, "budget_usd": a.budget_usd,
                "spent_usd": round(spent, 2), "stopped_by_budget": stopped,
-               "passed": passed, "failed": len(results) - passed, "per_case": rows,
+               "passed": passed, "failed": len(results) - passed,
+               "pass_rate": overall_rate(cases, results, a.repeat), "per_case": rows,
                "not_run": [i for i, row in rows.items() if not row["runs"]], "cases": results}
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    print(f"{passed}/{len(results)} passed; results in {out_dir}")
+    print(f"{passed}/{len(results)} passed (pass rate {summary['pass_rate']}); results in {out_dir}")
+    if a.record_in:
+        record_result(summary, a.record_in)
+        print(f"recorded in {a.record_in}: pass rate {summary['pass_rate']} on {(summary['commit'] or '')[:7]}")
     return 0 if results and passed == len(results) else 1
 
 

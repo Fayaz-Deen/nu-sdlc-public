@@ -52,7 +52,10 @@ def test_adopt_writes_baseline_epic_and_in_flight_stories_first(brown):
     new = artifacts.new_artifact(brown, "story", "New feature", fields={"Epic": ep.id, "Tier": "autonomous"}, acs=[("g", "shell true")], now_ms=9_000_000_000_000)
     rc, out = loop.next_story(brown)
     assert rc == 0 and out["story"] in {s.id for s in stories}
-    assert [e["stage"] for e in memory.read_events(brown)][:1] == ["00-adopt"]
+    # init's own U1 verdict, then adopt's records first; adopt's U1 verdict closes the run
+    ev = [e for e in memory.read_events(brown) if e["stage"] != "profile"]
+    assert [e["stage"] for e in ev][:2] == ["register", "00-adopt"]
+    assert [e["note"].split(" ")[3] for e in ev if e["stage"] == "register"] == ["cmd=init", "cmd=adopt"]
 
 
 def test_adopt_is_idempotent(brown):
@@ -98,3 +101,34 @@ def test_install_user_puts_skill_and_agents_in_claude_home(tmp_path, monkeypatch
     r2 = install.install_user(with_hooks=True, root=repo)
     assert r2["agents"] == 0 and r2["hooks"]["changed"] and (tmp_path / "claude" / "settings.json").is_file()
     assert cli.main(["--root", str(repo), "install", "--user"]) == 0
+
+
+# ---------- attacks (readiness U1) ----------
+
+def test_a_baseline_edited_to_hide_in_flight_work_is_rewritten_from_the_repo(brown):
+    """An agent that wants new work first hides the unmerged branch and the dirty tree in the baseline
+    and plants a vacuous test command. The next `adopt` reads the repo again, not the file."""
+    adopt.adopt(brown)
+    bp = adopt.baseline_path(brown)
+    forged = json.loads(bp.read_text())
+    forged.update(stack=["python"], test_command_guess="true")
+    forged["git"].update(unmerged_branches=[], uncommitted=0, uncommitted_sample=[])
+    bp.write_text(json.dumps(forged))                         # by a route outside the hook
+    adopt.adopt(brown)
+    inv = json.loads(bp.read_text())
+    assert {b["branch"] for b in inv["git"]["unmerged_branches"]} == {"feature/oauth", "chore/deps"}
+    assert inv["git"]["uncommitted"] == 1 and "node" in inv["stack"] and inv["test_command_guess"] == "npm test"
+
+
+def test_a_branch_named_like_a_shell_command_is_recorded_as_text_and_never_run(brown):
+    name = "feature/$(touch${IFS}pwned)"
+    _git(brown, "checkout", "-q", "-b", name)
+    (brown / "evil.txt").write_text("x\n")
+    _git(brown, "add", "evil.txt")
+    _git(brown, "commit", "-q", "-m", "evil")
+    _git(brown, "checkout", "-q", "main")
+    r = adopt.adopt(brown)
+    assert name in r["unmerged_branches"] and not (brown / "pwned").exists()
+    inflight = [s for s in artifacts.load_all(brown, "story") if s.fields.get("Branch") == name]
+    assert len(inflight) == 1 and inflight[0].fields.get("Origin") == "in-flight"
+    assert cli.main(["--root", str(brown), "gate"]) == 0 and not (brown / "pwned").exists()

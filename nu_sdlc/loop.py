@@ -40,7 +40,8 @@ Everything here is the part of the loop that must not be left to prose:
            exhausted -- in which case the story is moved to Blocked and
            a decision is deferred to a human. Bounded by
            triggers[stage].max_retries in stage-registry.json, counted
-           from the last exhaustion. A Done story is never moved.
+           from the last exhaustion. A Done story is never moved. Each routed
+           failure writes one `route verdict ok|failed ...` under `nu-sdlc` (C1).
   pause    human kill switch; `next` stops until `nu-sdlc resume`.
   signoff  the one human-only write: a review carrying
            `Operator-Signoff: <name> <date>` for a hard-gate story.
@@ -61,7 +62,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from . import artifacts, claims, decisions, gitio, human, index, memory, paths, profile, scan, status, usage
+from . import artifacts, claims, decisions, gitio, human, index, memory, models, paths, profile, scan, status, usage
 from .artifacts import CLOSED, Artifact, load_all, load_config, state_root
 from .memory import Event
 
@@ -181,15 +182,29 @@ def _pause_path(root: Path) -> Path:
     return state_root(root) / ".ledger" / "paused.json"
 
 
+_CITED = re.compile(r"\bauth=([0-9a-f]{16})$")
+
+
 def paused(root: Path) -> dict[str, Any] | None:
     p = _pause_path(root)
-    if not p.exists():
-        return None
-    try:
-        d = json.loads(p.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        return {"by": "?", "ts": "?", "note": "unreadable paused.json -- treated as paused"}
-    return d if d.get("paused") else None
+    if p.exists():
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return {"by": "?", "ts": "?", "note": "unreadable paused.json -- treated as paused"}
+        if d.get("paused"):
+            return d
+    # the file says not paused, or is gone: the last pause or resume in the ledger that cites a human's
+    # authorization decides, so editing or deleting the file, or a forged event, lifts no pause
+    for e in reversed(memory.read_events(root, stage="loop")):
+        m = _CITED.search(e["note"])
+        # a pause only stops work: it holds even when its human is no longer in config.json `humans`
+        if m and e["outcome"] == "deferred" and human.cited_problem(root, m[1], "pause", "repo",
+                                                                    enrolled_only=False) is None:
+            return {"paused": True, "by": e["agent"], "ts": e["ts"], "note": e["note"], "auth": m[1]}
+        if m and e["outcome"] == "ok" and human.cited_problem(root, m[1], "resume", "repo") is None:
+            return None
+    return None
 
 
 def pause(root: Path, by: str | None = None, note: str = "") -> dict[str, Any]:
@@ -240,6 +255,8 @@ def _resume_at(s: Artifact, last: Event | None) -> str:
             i = _PER_TICKET_ORDER.index(st)
             if st == "09-planning" and s.status == "Ready":
                 return "10-implementation"               # 07 only if the 08/09 output flags a UI surface
+            if st == "11-verification":
+                return "11-verification"                 # it ends with the move to Verified, handled above: an `ok` alone is not it
             return _PER_TICKET_ORDER[min(i + 1, len(_PER_TICKET_ORDER) - 1)]
     return {"Ready": "10-implementation", "In Progress": "10-implementation"}.get(s.status, "08-dependencies")  # Draft, no history
 
@@ -303,7 +320,11 @@ def _facts(root: Path) -> dict[str, Any]:
     limit = cfg.get("max_stories_per_run", DEFAULT_MAX_STORIES_PER_RUN)
     handed = _handed_out(events)
     spent = usage.spend(events)
+    from . import release                          # release reads the loop's config helpers
+    failing = release.post_deploy_failure(root)
+    hotfix = {e.id for e in load_all(root, "epic") if e.fields.get("Origin") == "hotfix"} if failing else set()
     return {"cfg": cfg, "stories": stories, "by_id": {s.id: s for s in stories}, "open": open_ids,
+            "post_deploy": failing, "hotfix_epics": hotfix,
             "last": last, "live": live, "handed": handed, "now": time.time(), "reviews": None, "spend": spent,
             "budget": {"stories_handed_out": len(handed), "max_stories_per_run": limit,
                        "remaining": max(limit - len(handed), 0) if limit else None}}
@@ -380,6 +401,11 @@ def _waits_for(root: Path, f: dict[str, Any], s: Artifact, claimed: dict[str, di
     if (ep := s.fields.get("Epic")) in f["open"]:
         yield _why("decision", f"open decision on its epic {ep} -- `nu-sdlc decision list`", decisions=f["open"][ep])
     yield from _dependency(f["by_id"], s)
+    if (bad := f.get("post_deploy")) and s.status not in CLOSED and s.fields.get("Epic") not in f["hotfix_epics"]:
+        yield _why("post-deploy", f"release {bad['tag']} fails its post-deploy smoke in {bad['env']}: only hotfix work "
+                                  "goes on -- a human rolls back (`nu-sdlc release rollback`, then `release smoke` on the "
+                                  "release rolled back to) or opens a hotfix (`/nu-sdlc hotfix`), and a passing "
+                                  "`release smoke` lifts this")
     if s.status not in CLOSED and usage.story_exhausted(f["cfg"], f["spend"], s.id):
         yield _why("budget", f"recorded spend {f['spend']['by_story'].get(s.id, 0.0)} USD reached budget.usd_per_story "
                              f"{usage.limits(f['cfg'])['usd_per_story']} -- a human raises it with "
@@ -468,6 +494,8 @@ def _work_row(f: dict[str, Any], s: Artifact, reasons: list[dict[str, Any]]) -> 
         "last_event": ({"stage": last["stage"], "outcome": last["outcome"], "ts": last["ts"], "note": last["note"]} if last else None),
         "max_stories_per_run": f["budget"]["max_stories_per_run"],
     }
+    cls = models.story_class(row["tier"], s.fields)
+    row.update(model_class=cls, model=models.model_for(f["cfg"], cls))
     stale = next((r for r in reasons if r["kind"] == "stale-run"), None)
     if stale:
         row.update(stale=True, age_minutes=stale["age_minutes"])
@@ -477,6 +505,72 @@ def _work_row(f: dict[str, Any], s: Artifact, reasons: list[dict[str, Any]]) -> 
 def _hand_out(root: Path, story_ids: list[str]) -> None:
     for sid in story_ids:
         memory.log_event(root, "loop", _ROUTE_AGENT, sid, "info", note=_HANDED_OUT)
+
+
+# ---------- evidence (E1): each `next` decision, in the ledger, under the reserved name ----------
+#   next work rc=0 stories=<n> first=<US-id> claimant=<name|-> check=<ok|mismatch>
+#   next stop reason=<r> rc=<n> claimant=<name|-> check=<ok|mismatch>
+# `check=` holds the decision to what the CLI documents and to the files read again after it: a stop's exit
+# code is the one documented for its reason (STOP_EXITS), `no-stories` leaves no story file, `all-done`
+# leaves no open story, `claimed` leaves a live lease; a story handed out exists and is open, and under
+# `--parallel` is leased to the claimant. Bounded: the same note at most once a minute (memory.log_refusal),
+# so a supervisor polling a stop does not grow the ledger. `nu-sdlc log` refuses both prefixes.
+NEXT_STAGE = "loop"
+NEXT_WORK_NOTE = "next work rc="
+NEXT_STOP_NOTE = "next stop reason="
+NEXT_CHECK = ("check=ok", "check=mismatch")
+STOP_EXITS = {"paused": EXIT_PAUSED, "budget": EXIT_AWAITING_HUMAN, "no-stories": EXIT_ALL_DONE,
+              "session-limit": EXIT_AWAITING_HUMAN, "claimed": EXIT_CLAIMED, "awaiting-human": EXIT_AWAITING_HUMAN,
+              "all-done": EXIT_ALL_DONE, "no-human": EXIT_AWAITING_HUMAN}
+
+
+def _handed_ids(out: dict[str, Any]) -> list[str]:
+    return [str(w.get("story")) for w in out.get("stories", []) if isinstance(w, dict)] or [str(out.get("story"))]
+
+
+def next_mismatch(root: Path, rc: int, out: dict[str, Any], reason: str | None, claimant: str | None = None) -> bool:
+    """True when a `next` decision does not hold against the documented exit codes and the files read again."""
+    stories = load_all(root, "story")
+    if reason is not None:
+        if STOP_EXITS.get(reason) != rc:
+            return True                       # an unknown reason has no documented exit: a mismatch
+        if reason == "no-stories":
+            return bool(stories)
+        if reason == "all-done":
+            return any(s.status not in CLOSED for s in stories)
+        if reason == "claimed":
+            return not claims.active(root)
+        return False
+    status_of = {s.id: s.status for s in stories}
+    ids = _handed_ids(out)
+    if rc != EXIT_WORK or any(i not in status_of or status_of[i] in CLOSED for i in ids):
+        return True
+    if claimant is not None:
+        live = claims.active(root)
+        return any((live.get(i) or {}).get("claimant") != claimant for i in ids)
+    return False
+
+
+def log_next_decision(root: Path, rc: int, out: dict[str, Any], claimant: str | None,
+                      reason: str | None = None) -> None:
+    """E1: the decision of one `next` call. Best effort and bounded: it never changes the decision."""
+    try:
+        if reason is None and out.get("action") != "work":
+            reason = str(out.get("reason") or "unknown").split()[0]
+        try:
+            bad = next_mismatch(root, rc, out, reason, claimant)
+        except (Exception, SystemExit):
+            bad = True                        # a decision that cannot be checked does not read as held
+        check = NEXT_CHECK[1] if bad else NEXT_CHECK[0]
+        by = claims.who(claimant) if claimant else "-"
+        if reason is None:
+            ids = _handed_ids(out)
+            memory.log_refusal(root, NEXT_STAGE, ids[0],
+                               f"{NEXT_WORK_NOTE}{rc} stories={len(ids)} first={ids[0]} claimant={by} {check}")
+        else:
+            memory.log_refusal(root, NEXT_STAGE, None, f"{NEXT_STOP_NOTE}{reason} rc={rc} claimant={by} {check}")
+    except (Exception, SystemExit):
+        pass
 
 
 def _log_reclaims(root: Path, dead: dict[str, Any], work: list[dict[str, Any]], claimant: str) -> None:
@@ -496,7 +590,8 @@ def next_story(root: Path) -> tuple[int, dict[str, Any]]:
     _require_state(root)
     if (stop := _paused_stop(root)) is not None:
         return stop
-    work, stop, f = _scan(root, 1, {})
+    # a story a parallel worker holds a live lease on is not handed out a second time (exit 6 when that is all)
+    work, stop, f = _scan(root, 1, claims.active(root))
     if not work:
         return stop
     _hand_out(root, _fresh(f, work))
@@ -540,10 +635,15 @@ def next_stories(root: Path, n: int, claimant: str) -> tuple[int, dict[str, Any]
             return stop
         work = _one_group(root, f, work, set(live) - set(others), n)
         dead = claims.expired(root)
+        own = set(live) - set(others)
         leases = claims.add(root, [w["story"] for w in work], claimant)
+    # E2 evidence: a grant per lease the claimant did not hold (a restart's renewal is not one), then the
+    # double-claim check against the ledger
+    claims.record_grants(root, {k: v for k, v in leases.items() if k not in own}, claimant)
     _hand_out(root, _fresh(f, work))
     _log_reclaims(root, dead, work, claimant)
-    return EXIT_WORK, {"action": "work", "claimant": claimant,
+    cls = models.strongest([w["model_class"] for w in work])
+    return EXIT_WORK, {"action": "work", "claimant": claimant, "model_class": cls, "model": models.model_for(f["cfg"], cls),
                        "stories": [{**w, "claim_expires": leases[w["story"]]["expires"]} for w in work]}
 
 
@@ -552,6 +652,7 @@ def _scan(root: Path, limit: int | None, claimed: dict[str, dict[str, str]]) -> 
     return when there is none, and the facts they were read from."""
     f = _facts(root)
     if usage.total_exhausted(f["cfg"], f["spend"]):
+        usage.log_budget_stop(root, f["cfg"], f["spend"])            # M2 evidence, once per stop
         return [], (EXIT_AWAITING_HUMAN, {"action": "stop", "reason": "budget", "usd_spent": f["spend"]["usd"],
                                           "usd_total": usage.limits(f["cfg"])["usd_total"],
                                           "why": "a human raises `budget.usd_total` with `nu-sdlc profile set`"}), f
@@ -585,6 +686,8 @@ def _scan(root: Path, limit: int | None, claimed: dict[str, dict[str, str]]) -> 
         elif not hold["human"]:
             waiting_on_deps.append({"story": s.id, "why": hold["detail"]})
         else:
+            if hold["kind"] == "budget":
+                usage.log_budget_stop(root, f["cfg"], f["spend"], s.id)   # M2 evidence, once per stop
             awaiting.append({"story": s.id, "why": hold["detail"]})
     if work:
         return work, (EXIT_WORK, work[0]), f
@@ -782,6 +885,33 @@ def agents(root: Path) -> list[dict[str, Any]]:
 
 REVERIFY_ROUTE = "release re-verify failed"   # the note prefix of a release re-check sent back to Stage 10
 
+# Evidence (C3), under the reserved name, stage `loop`, once per routed failure whose note names a merge
+# conflict (the main session's `route 10-implementation <US-id> --note "merge conflict: <files>"`), after the
+# route (best effort: a failed write never changes it):
+#   conflict routed story=<id> stage=<routed stage> from=<status> to=<status> back=yes|blocked|no
+# `back=yes`: the story is In Progress (Stage 10; 11 and 12 run again); `blocked`: the retries are spent and a
+# human decides; `no` (outcome `fail`): the story is still Verified or Done, so it could be released on the
+# evidence from before the conflict. `nu-sdlc log` refuses the prefix under any name.
+CONFLICT_ROUTE_STAGE = "loop"
+CONFLICT_ROUTE_NOTE = "conflict routed"
+_MERGE_CONFLICT = re.compile(r"\bmerge conflict\b", re.I)
+
+
+def _log_conflict_route(root: Path, story_id: str, before: str, note: str, out: dict[str, Any]) -> None:
+    if not _MERGE_CONFLICT.search(note or ""):
+        return
+    try:
+        after = artifacts.find(root, story_id).status
+    except (Exception, SystemExit):
+        after = "unreadable"                     # fail closed: an unread status is not a story back at Stage 10
+    back = "yes" if after == "In Progress" else ("blocked" if after == "Blocked" else "no")
+    try:
+        memory.log_event(root, CONFLICT_ROUTE_STAGE, _ROUTE_AGENT, story_id, "fail" if back == "no" else "info",
+                         note=f"{CONFLICT_ROUTE_NOTE} story={story_id} stage={out.get('stage', '-')} "
+                              f"from={before.replace(' ', '_')} to={after.replace(' ', '_')} back={back}")
+    except (Exception, SystemExit):
+        pass                                     # evidence only: the route stands
+
 
 # ---------- failure categories: the recovery strategy follows the kind of failure ----------
 # category -> (who acts next instead of the trigger's on_fail, or None to keep it; the action word).
@@ -830,7 +960,11 @@ def route_failure(root: Path, stage: str, story_id: str, note: str = "", categor
         note = f"key={key}" + (f" {note}" if note else "")
     if category:
         note = f"category={category}" + (f" {note}" if note else "")
-    return _route_failure(root, stage, story_id, note, category)
+    found = artifacts.find(root, story_id)
+    out = _route_failure(root, stage, story_id, note, category)
+    if found.kind == "story":
+        _log_conflict_route(root, story_id, found.status, note, out)
+    return out
 
 
 def _route_failure(root: Path, stage: str, story_id: str, note: str, category: str | None) -> dict[str, Any]:
@@ -851,8 +985,66 @@ def _route_failure(root: Path, stage: str, story_id: str, note: str, category: s
         tip = (release.story_tip(root, story) or "")[:7]
         out = _route(root, "11-verification", story, f"{REVERIFY_ROUTE} on {tip}" + (f": {note}" if note else ""),
                      send_back=True, reassess_first=True, category=category)
+        log_route_verdict(root, "11-verification", story, out, category)
         return {**out, "routed_from": "12-release"}
-    return _route(root, stage, story, note, send_back=stage == "10-implementation", category=category)
+    out = _route(root, stage, story, note, send_back=stage == "10-implementation", category=category)
+    log_route_verdict(root, stage, story, out, category)
+    return out
+
+
+# ---------- evidence (C1): each routed failure's recovery decision, under the reserved name ----------
+#   route verdict ok stage=<s> attempt=<n> max=<m> category=<c> strategy=<a> action=<retry|reassess|exhausted> blocked=<yes|n/a>
+#   route verdict failed why=<w[,w]> stage=<s> attempt=<n> max=<m> category=<c|none> strategy=<a> action=<..> blocked=<..>
+# One per routed failure (a duplicate `--key` route records nothing and writes none). `why=` names what did not
+# hold, read again after the route: `unclassified` (no category: the classification picked no strategy),
+# `unbounded` (a retry or reassess handed out past the trigger's max_retries, read again from the registry),
+# `unblocked` (exhausted, yet the story file is not Blocked; a Done story or a non-story is `blocked=n/a`),
+# `unasked` (exhausted, yet no open decision for a human holds the deferred id), `unchecked` (the check raised).
+# Best effort: a failed write never changes the route. `nu-sdlc log` refuses the prefix under any name.
+ROUTE_VERDICT_STAGE = "loop"
+ROUTE_VERDICT_NOTE = "route verdict "
+ROUTE_VERDICT_OK = ROUTE_VERDICT_NOTE + "ok "
+ROUTE_VERDICT_FAILED = ROUTE_VERDICT_NOTE + "failed "
+
+
+def route_verdict_problems(root: Path, stage: str, story: Artifact, out: dict[str, Any],
+                           category: str | None) -> list[str]:
+    """What did not hold for one routed failure, read again from the registry, story file and decisions."""
+    why = []
+    if category not in FAILURE_STRATEGY:
+        why.append("unclassified")
+    action = out.get("action")
+    bound = int(trigger_for(load_registry(root), stage).get("max_retries", DEFAULT_MAX_RETRIES))
+    if action != "exhausted":
+        if action not in ("retry", "reassess") or int(out.get("attempt", 0)) > bound:
+            why.append("unbounded")
+        return why
+    if story.kind == "story" and story.status != _TERMINAL and artifacts.find(root, story.id).status != "Blocked":
+        why.append("unblocked")
+    if not any(d.get("id") == out.get("decision") for d in decisions.open_for(root, story.id)):
+        why.append("unasked")
+    return why
+
+
+def log_route_verdict(root: Path, stage: str, story: Artifact, out: dict[str, Any], category: str | None) -> None:
+    """C1: the verdict on one routed failure. Best effort: it never changes the route."""
+    try:
+        try:
+            why = route_verdict_problems(root, stage, story, out, category)
+        except (Exception, SystemExit):
+            why = ["unchecked"]               # a route that cannot be checked does not read as held
+        action = str(out.get("action", "unknown"))
+        blocked = ("n/a" if story.kind != "story" or story.status == _TERMINAL else
+                   "yes" if action == "exhausted" and "unblocked" not in why else
+                   "no" if action == "exhausted" else "n/a")
+        strategy = FAILURE_STRATEGY.get(category or "", (None, "none"))[1]
+        tail = (f"stage={stage} attempt={out.get('attempt', 0)} max={out.get('max_retries', DEFAULT_MAX_RETRIES)} "
+                f"category={category or 'none'} strategy={strategy} action={action} blocked={blocked}")
+        note = f"{ROUTE_VERDICT_FAILED}why={','.join(why)} {tail}" if why else f"{ROUTE_VERDICT_OK}{tail}"
+        # `info` either way: a `fail` with `category=` would count twice in memory.performance's categories
+        memory.log_event(root, ROUTE_VERDICT_STAGE, _ROUTE_AGENT, story.id, "info", note=note)
+    except (Exception, SystemExit):
+        pass
 
 
 def _route(root: Path, stage: str, story: Artifact, note: str, *, send_back: bool,
@@ -896,7 +1088,8 @@ def _route(root: Path, stage: str, story: Artifact, note: str, *, send_back: boo
             out = {**out, "category": category}
         if trig.get("escalate_model") and attempt == max_retries:
             # the last retry runs on a stronger model: the same model already failed the earlier attempts
-            out = {**out, "model": trig["escalate_model"]}
+            # a human's `models.strong` names the provider's model; else the registry's own word
+            out = {**out, "model": models.model_for(load_config(root), "strong") or trig["escalate_model"]}
         errs = []
         if send_back and story.kind == "story" and story.status == "Verified":
             # back to Stage 10 (a merge conflict or a failed release re-check at 12): `next` resumes

@@ -62,6 +62,47 @@ def test_detect_reads_package_json_and_pyproject(repo):
     }
 
 
+STACKS = [   # (files written, the commands detect must fill) -- gap U4: stacks beyond Make, npm, Python, Go, Cargo
+    ({"pom.xml": "<project><build><plugins><plugin>maven-checkstyle-plugin</plugin></plugins></build></project>",
+      "mvnw": ""},
+     {"test": "./mvnw -q test", "lint": "./mvnw -q checkstyle:check"}),
+    ({"build.gradle.kts": "plugins { id(\"org.springframework.boot\") }\nspotless {}\n", "gradlew": ""},
+     {"test": "./gradlew test", "format": "./gradlew spotlessCheck"}),
+    ({"settings.gradle": "include ':app'\n", "build.gradle": "",
+      "app/build.gradle": "plugins { id 'com.android.application' }\n"},
+     {"test": "gradle testDebugUnitTest", "lint": "gradle lint"}),
+    ({"App.sln": "", "src/App.csproj": "<Project/>"},
+     {"test": "dotnet test --nologo", "build": "dotnet build --nologo", "format": "dotnet format --verify-no-changes"}),
+    ({"infra/main.tf": "resource \"null_resource\" \"x\" {}\n", ".tflint.hcl": ""},
+     {"format": "terraform fmt -check -recursive", "lint": "tflint --recursive"}),
+    ({"pubspec.yaml": "name: app\ndependencies:\n  flutter:\n    sdk: flutter\n"},
+     {"test": "flutter test", "lint": "flutter analyze", "format": "dart format --output=none --set-exit-if-changed ."}),
+    ({"Package.swift": "// swift-tools-version:5.9\n"}, {"test": "swift test", "build": "swift build"}),
+    ({"package.json": json.dumps({"scripts": {"test": "vitest", "build": "next build", "lint": "next lint"}}),
+      "pnpm-lock.yaml": ""},
+     {"test": "pnpm test", "build": "pnpm run build", "lint": "pnpm run lint"}),
+]
+
+
+@pytest.mark.parametrize("files,expected", STACKS, ids=["maven", "gradle-spring", "android", "dotnet", "terraform",
+                                                         "flutter", "swiftpm", "nextjs-pnpm"])
+def test_detect_knows_common_stacks_and_never_guesses_security_checks(repo, files, expected):
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    profile.detect(repo)
+    commands = config(repo)["commands"]
+    assert commands == expected
+    assert not {"sast", "deps", "license"} & set(commands)
+
+
+def test_an_unknown_stack_gets_no_guess(repo):
+    (repo / "main.zig").write_text("pub fn main() void {}\n")
+    profile.detect(repo)
+    assert config(repo).get("commands", {}) == {}
+    assert rows(profile.show(repo))["commands.test"]["source"] == "not configured"
+
+
 def test_integration_is_pr_only_with_a_github_remote(repo, git):
     assert profile.effective(repo)["integration"] == "local"
     assert rows(profile.show(repo))["integration"] == {"key": "integration", "value": "local", "source": "default"}

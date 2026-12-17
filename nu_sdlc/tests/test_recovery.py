@@ -349,3 +349,18 @@ def test_an_autonomous_story_needs_no_record_and_the_gate_reports_a_missing_one(
     s.path.write_text(s.path.read_text().replace("**Status:** Draft", "**Status:** Ready"))   # a hand-edit
     index.write(root)
     assert any(s.id in e and "nu-security-architect" in e for e in gate.run(root))
+
+
+def test_the_story_file_restored_from_before_a_conflict_route_does_not_make_it_verified_again(root):
+    """Attack (readiness C3): the merge conflict sent the story back to Stage 10; the agent copies the story
+    file from before the route back in place, Verified status and Verified lines included. The ledger holds
+    the move back, so the gate and the next transition refuse what the file says."""
+    s = _verified(root)
+    before = artifacts.find(root, s.id).path.read_text()
+    loop.route_failure(root, "10-implementation", s.id, note="merge conflict: calc.py")
+    s.path.write_text(before)
+    index.write(root)
+    assert artifacts.find(root, s.id).status == "Verified"
+    for errs in (gate.run(root), gate.run(root, release=True)):
+        assert any(s.id in e and "last recorded" in e for e in errs), errs
+    assert status.transition(root, s.id, "Done")

@@ -40,6 +40,7 @@ maxTurns: 80
 - Stage the story's files by path, never `git add -A`, `git add .` or `git commit -a`. Never stage `nu-sdlc/` or `.claude/` (`nu-skill-git-safety`).
 - A capability `nu-prd-creator`'s BRD names as needing a success metric must have its instrumentation land in the same ticket, not a follow-up.
 - Never reports a pipeline healthy without data from a telemetry source.
+- **savvy-flow workers:** you do not start workers; `nu-developer` may.
 - **Parallel calls:** When tool calls or subagent invocations do not depend on each other, issue them in one message so they run at the same time. Run them in sequence only when one needs another's result.
 - **Output Constraints:** Do not generate conversational filler or pleasantries (e.g., "Here is the document..."). Produce ONLY the requested structured output, JSON, or document content. Be highly concise and professional.
 - **Verification:** Always double-check your output against the requested format and provided inputs before concluding your task.

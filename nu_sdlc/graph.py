@@ -119,6 +119,15 @@ def _layers(tasks: dict[str, dict]) -> tuple[list[list[str]], list[str]]:
     return layers, sorted(set(tasks) - done)
 
 
+def _task_paths(t: dict[str, Any]) -> list[str]:
+    """A task's `paths` as a list: one path written bare is a path, not its characters; anything else that
+    is not a list is none (`validate` reports it)."""
+    raw = t.get("paths") or []
+    if isinstance(raw, str):
+        raw = [raw]
+    return [str(p) for p in raw] if isinstance(raw, list) else []
+
+
 def validate(plan: dict[str, Any], *, sensitive_paths: list[str], seats: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """{"ok", "errors", "min_tier", "layers", "sha256"} for a proposed plan."""
     errors: list[str] = []
@@ -173,7 +182,9 @@ def validate(plan: dict[str, Any], *, sensitive_paths: list[str], seats: dict[st
             errors.append(f"task {tid}: {agent} cannot take {cap}; it is for {', '.join(allowed)}")
         if agent == HUMAN and cap not in HUMAN_ONLY:
             errors.append(f"task {tid}: a human task is a decision or a sign-off, not {cap}")
-        task_paths = [str(p) for p in t.get("paths") or []]
+        if not isinstance(t.get("paths") or [], (list, str)):
+            errors.append(f"task {tid}: paths must be a list of paths")
+        task_paths = _task_paths(t)
         for p in task_paths:
             try:
                 path_entries.normalise(p)
@@ -242,7 +253,7 @@ def validate(plan: dict[str, Any], *, sensitive_paths: list[str], seats: dict[st
             tx, ty = tasks[x], tasks[y]
             if x in _ancestors(tasks, y) or y in _ancestors(tasks, x):
                 continue
-            px, py = [str(p) for p in tx.get("paths") or []], [str(p) for p in ty.get("paths") or []]
+            px, py = _task_paths(tx), _task_paths(ty)
             ex, ey = tx["capability"] in EDITING, ty["capability"] in EDITING
             if not (ex or ey):
                 continue
