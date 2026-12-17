@@ -3,6 +3,9 @@ name: ci
 # Actions minutes are billed on this private repository: a branch runs only through its pull request,
 # a newer commit cancels the older run of the same pull request, and a pull request tests one Python.
 # main tests both supported versions (3.10, the floor, and 3.13).
+# The suite runs in 8 parallel shards per environment (scripts/test-shard.py: every test in exactly one
+# shard, sliced by measured time); `checks` runs the rest of scripts/validate.sh. The job named
+# `test (<python>)` passes only when every shard and the checks passed: it is the required status check.
 on:
   push:
     branches: [main]
@@ -16,7 +19,29 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  shard:
+    name: tests ${{ matrix.python-version }} · ${{ matrix.claudecode && 'CLAUDECODE=1' || 'no CLAUDECODE' }} · ${{ matrix.shard }}/8
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ github.event_name == 'pull_request' && fromJSON('["3.13"]') || fromJSON('["3.10", "3.13"]') }}
+        claudecode: [false, true]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install
+        run: python -m pip install -e . pytest
+      - name: Tests
+        run: |
+          if [ "${{ matrix.claudecode }}" = true ]; then export CLAUDECODE=1; else unset CLAUDECODE; fi
+          python scripts/test-shard.py $(( ${{ matrix.shard }} - 1 )) 8
+
+  checks:
+    name: checks ${{ matrix.python-version }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -29,7 +54,20 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install
         run: python -m pip install -e . pytest
-      # validate.sh runs the tests (with and without CLAUDECODE), scan and gate, then the consistency
-      # and end-to-end checks; it exits non-zero on any finding
+      # scan and gate, then the consistency and end-to-end checks; it exits non-zero on any finding
       - name: Convergence check
-        run: scripts/validate.sh
+        run: VALIDATE_TESTS=sharded scripts/validate.sh
+
+  test:
+    name: test (${{ matrix.python-version }})
+    needs: [shard, checks]
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ${{ github.event_name == 'pull_request' && fromJSON('["3.13"]') || fromJSON('["3.10", "3.13"]') }}
+    steps:
+      - name: Every shard and the checks passed
+        run: |
+          echo "shards: ${{ needs.shard.result }}, checks: ${{ needs.checks.result }}"
+          [ "${{ needs.shard.result }}" = success ] && [ "${{ needs.checks.result }}" = success ]

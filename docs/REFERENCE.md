@@ -242,7 +242,7 @@ nu-sdlc/                        ← this repo: HOW agents think (Layer 1). No ap
 │   ├── nu-sdlc-workflow/       # the orchestration skill: SKILL.md + stages/00..13, discover, hotfix, quick, maintain, run-parallel
 │   └── nu-skill-*/             # 43 knowledge modules (EARS, INVEST, TDD, STRIDE, …)
 ├── evals/                         # eval cases, the sample app they run on, the runner (run by hand)
-├── .github/workflows/ci.yml       # tests, scan, gate and validate.sh on every push and pull request
+├── .github/workflows/ci.yml       # the suite in parallel shards, then scan, gate and validate.sh
 ├── business-context/              # per-product / per-engagement rules agents ground in
 ├── architecture-principles/       # normative, engagement-agnostic constraints
 ├── seats/                         # five seat cards: engineering, qa, product, architect, security
@@ -1286,8 +1286,15 @@ intended, a stale-text sweep, registry consistency, and a fresh install with a h
 driven end to end — including an agent's refused sign-off and a human's accepted one.
 
 `nu_sdlc/tests/test_memory_scan.py::test_real_repo_passes_scan` runs `scan` against this repo's own
-`agents/` — any agent file that regresses fails the suite. Suggested CI: the three commands above,
-in that order.
+`agents/` — any agent file that regresses fails the suite.
+
+**CI runs it in parallel.** `.github/workflows/ci.yml` splits the suite into 8 shards per environment
+(16 jobs on a pull request), with `python3 scripts/test-shard.py <k> <n>`: it collects the suite once
+and cuts the test ids into contiguous slices of about equal time (per-file times in
+`scripts/test-durations.json`; refresh it from a full run's junit files when files grow), so every test
+runs in exactly one shard. A `checks` job runs the rest of `validate.sh` (`VALIDATE_TESTS=sharded`
+skips its test step). The required status check `test (<python>)` passes only when every shard and
+the checks passed. Locally, `scripts/platform-evidence.sh host <python> <shards>` shards by file.
 
 ---
 
