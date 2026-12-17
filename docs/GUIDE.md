@@ -2,7 +2,7 @@
 
 This guide explains what nu-sdlc is, how it is built, and how a piece of work travels from a one-line
 request to a release. It is written for developers, tech leads, product owners and anyone joining a
-team that uses it. The [README](../README.md) is the full reference; start here.
+team that uses it. The [README](../README.md) is the one-page start; [REFERENCE.md](REFERENCE.md) is the full reference. Start here.
 
 ---
 

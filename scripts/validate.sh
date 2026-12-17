@@ -14,7 +14,7 @@ python3 - <<'PYEOF' || bad "prompt/CLI/hook consistency"
 import re, pathlib, sys; sys.path.insert(0, ".")
 from nu_sdlc import cli; from nu_sdlc._hooks import block_handwritten_state as h
 verbs = set(cli.build()._subparsers._group_actions[0].choices); problems = []
-files = list(pathlib.Path("skills/enterprise-skills/nu-sdlc-workflow").rglob("*.md")) + list(pathlib.Path("agents").glob("nu-*.md")) + [pathlib.Path("README.md")]
+files = list(pathlib.Path("skills/enterprise-skills/nu-sdlc-workflow").rglob("*.md")) + list(pathlib.Path("agents").glob("nu-*.md")) + [pathlib.Path("README.md"), pathlib.Path("docs/REFERENCE.md")]
 for p in files:
     for m in re.finditer(r"`((?:python3 -m nu_sdlc|nu-sdlc) ([a-z-]+)[^`]*)`", p.read_text()):
         if m.group(2) not in verbs: problems.append(f"{p.name}: unknown verb {m.group(2)}")
@@ -24,7 +24,7 @@ for p in files:
 print("  " + ("; ".join(problems) if problems else "consistent")); sys.exit(1 if problems else 0)
 PYEOF
 echo "== stale text (excluding the Status section's history) =="
-g=$(grep -rnE "audit (trail|log)|ships silently|editing (that|the) line directly|WORKFLOW-STAGE-MAPPING|[0-9]+ tests" README.md CLAUDE.md AGENTS.md agents/nu-*.md agents/_contracts skills/enterprise-skills 2>/dev/null | grep -v "nothing ships silently")
+g=$(grep -rnE "audit (trail|log)|ships silently|editing (that|the) line directly|WORKFLOW-STAGE-MAPPING|[0-9]+ tests" README.md docs/REFERENCE.md CLAUDE.md AGENTS.md agents/nu-*.md agents/_contracts skills/enterprise-skills 2>/dev/null | grep -v "nothing ships silently")
 [ -z "$g" ] && echo "  none" || { echo "$g" | head; bad "stale text"; }
 echo "== registry consistent with agents and stage prompts =="
 python3 - <<'PYEOF' || bad "registry"
